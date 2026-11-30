@@ -529,7 +529,6 @@ vstacklet::setup::download() {
 	if [[ -d "${vstacklet_base_path}/.git" ]]; then
 		# @script-note: update vStacklet: a fresh clone replaces the checkout, so it stays a real git checkout of the branch (the installer's repair text relies on that); only the installer's own state in config/system is carried over
 		local vs_new vs_old
-		umask 022
 		vs_new="$(mktemp -d "${vstacklet_base_path%/*}/.vstacklet-new.XXXXXX")" || { printf -- "%s\n" "Error: Unable to create a temporary folder beside ${vstacklet_base_path}" && exit 1; }
 		chmod 755 "${vs_new}"
 		git clone --quiet --branch "${vstacklet_git_branch}" "${vstacklet_git}" "${vs_new}/vstacklet" || { rm -rf "${vs_new}"; printf -- "%s\n" "Error: Unable to update vStacklet from GitHub" && exit 1; }
@@ -647,6 +646,8 @@ vstacklet::setup::main() {
 	vstacklet::setup::download
 }
 
+# @script-note: the checkout and everything the bootstrap writes get the same modes whatever the caller's umask (under 077 the clone was private and its modes reached /etc/nginx); files that must stay private set their own modes
+umask 022
 # @script-note: call the main function
 vstacklet::setup::main "$@"
 # @script-note: unset the variables

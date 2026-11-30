@@ -175,6 +175,9 @@ vstacklet::lib::load() {
 vstacklet::lib::load
 # <<< vstacklet modules
 
+# @script-note: every install gets the same modes whatever the caller's umask (under 077 the web root's parent folders were left at 700 and the site answered 404); files that must stay private (the log, /root/.my.cnf, the rollback record) set their own modes
+umask 022
+
 trap '[[ -n ${pg_pid} ]] && kill -9 "${pg_pid}" 2>/dev/null; vstacklet::error::display' SIGINT SIGTERM SIGHUP
 
 ################################################################################
