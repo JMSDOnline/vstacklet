@@ -60,7 +60,7 @@
 
 vStacklet is a kit to quickly install a [LEMP Stack](https://lemp.io) and perform basic configurations of new Debian 12 and Debian 13 servers.
 
-vStacklet 4.0 installs Nginx from nginx.org, your choice of PHP 8.3, 8.4 or 8.5 (on Debian 13, PHP 8.4 only for now), MariaDB from the release's own archive (10.11 on Debian 12, 11.8 on Debian 13) and WordPress. Varnish, phpMyAdmin, Sendmail, CSF, ionCube Loader, an FTP server, MySQL, PostgreSQL, Redis and Let's Encrypt certificates are not offered in vStacklet 4.0 (see [Not offered in vStacklet 4.0](#not-offered-in-vstacklet-40-back-to-top)).
+vStacklet 4.0 installs Nginx from nginx.org, your choice of PHP 8.3, 8.4 or 8.5, MariaDB from the release's own archive (10.11 on Debian 12, 11.8 on Debian 13) and WordPress. Varnish, phpMyAdmin, Sendmail, CSF, ionCube Loader, an FTP server, MySQL, PostgreSQL, Redis and Let's Encrypt certificates are not offered in vStacklet 4.0 (see [Not offered in vStacklet 4.0](#not-offered-in-vstacklet-40-back-to-top)).
 
 ---
 
@@ -73,7 +73,7 @@ vStacklet 4.0 installs Nginx from nginx.org, your choice of PHP 8.3, 8.4 or 8.5 
 - Each run writes its own log to `/var/log/vstacklet/` for additional observations; earlier logs are kept.
 - Color Coding for emphasis on install processes.
 - Nginx from nginx.org, with HTTP/2 and IPv6, and a self-signed certificate on 443 to start with.
-- Your choice of PHP 8.3, 8.4 or 8.5 (on Debian 13, PHP 8.4 only for now), with OPcache, and the Memcached, igbinary and Imagick PHP extensions where the release offers them.
+- Your choice of PHP 8.3, 8.4 or 8.5, with OPcache, and the Memcached, igbinary and Imagick PHP extensions where the release offers them.
 - MariaDB from the release's own archive, with a database and user staged for WordPress.
 - WordPress installed and staged in your web root (`-wp`).
 - Vendor packages only with repository keys whose fingerprints vStacklet pins.
@@ -151,7 +151,7 @@ Once the script has been downloaded and made executable, you can then run the sc
 > - set the web root (`-wr`),
 > - install WordPress (`-wp`).
 >
-> The `-mariadbU` flag sets the MariaDB database username. (**When setting the username for the database, do not use `root` as the username.** The database is installed with a `root` user by default bound to the localhost.) The `-mariadbPw` flag sets the MariaDB database password. On Debian 12 you can choose `-php '8.3'`, `-php '8.4'` or `-php '8.5'`; on Debian 13, `-php '8.4'` for now.
+> The `-mariadbU` flag sets the MariaDB database username. (**When setting the username for the database, do not use `root` as the username.** The database is installed with a `root` user by default bound to the localhost.) The `-mariadbPw` flag sets the MariaDB database password. You can choose `-php '8.3'`, `-php '8.4'` or `-php '8.5'`; 8.4 is the default.
 
 ```bash
 vstacklet -hn 'server.example.com' -nginx -php '8.4' -mariadb -mariadbU 'db_username' -mariadbPw 'db_password' -wr '/var/www/html/vsapp' -wp
@@ -183,7 +183,7 @@ To view the available options, run the script with the `-h` option (`vstacklet -
 > Installing vStacklet on a release that has reached end of life is not recommended and may cause issues.
 
 **Q:** Which PHP versions can I choose?<br>
-**A:** PHP 8.3, 8.4 or 8.5 on Debian 12, and PHP 8.4 on Debian 13 for now. The installer refuses any other version before making any change.
+**A:** PHP 8.3, 8.4 or 8.5 on Debian 12 and Debian 13. The installer refuses any other version before making any change.
 
 **Q:** Why is there no option to install Apache?<br>
 **A:** vStacklet is designed to be a lightweight and fast install. Apache is not included in the script as it is not needed. Nginx is a high-performance web server that is designed to be lightweight and fast. It is a better choice for most web applications. If you are having reservations about using Nginx due to the lack of familiarity, I would recommend using the script on a test server to get a feel for it. vStacklet will handle the setting up of the necessary configurations for you.
@@ -226,7 +226,6 @@ The last 3.x release is the tag v3.1.2239, which is no longer maintained.
 - [x] Rollback of a failed install
 - [x] Automagically build and setup a WordPress site
 - [ ] Ubuntu 24.04 and 26.04
-- [ ] PHP 8.3 and 8.5 on Debian 13
 - [ ] Let's Encrypt certificates, with DNS-based verification
 - [ ] Varnish
 - [ ] phpMyAdmin

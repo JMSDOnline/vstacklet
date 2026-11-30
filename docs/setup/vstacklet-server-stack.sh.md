@@ -9,7 +9,7 @@ vStacklet 4.0 installs and configures a LEMP stack and WordPress on a fresh Debi
 
 vStacklet 4.0 installs and configures the following:
 - Nginx from nginx.org, with HTTP/2 and IPv6, and a self-signed certificate on 443 to start with
-- PHP 8.3, 8.4 (default) or 8.5 (FPM) on Debian 12; PHP 8.4 on Debian 13; with OPcache, and the Memcached, igbinary and Imagick PHP extensions where the release offers them
+- PHP 8.3, 8.4 (default) or 8.5 (FPM); with OPcache, and the Memcached, igbinary and Imagick PHP extensions where the release offers them
 - MariaDB from the release's own archive (10.11 on Debian 12, 11.8 on Debian 13), with a database and user staged for WordPress
 - WordPress, staged in your web root
 
@@ -28,7 +28,7 @@ Options offered in vStacklet 4.0:
 | -http | --http_port | port to use for the HTTP server |
 | -https | --https_port | port to use for the HTTPS server |
 | -nginx | --nginx | install Nginx |
-| -php | --php | PHP version to install (8.3, 8.4 or 8.5 on Debian 12; 8.4 on Debian 13; default 8.4) |
+| -php | --php | PHP version to install (8.3, 8.4 or 8.5; default 8.4) |
 | -mariadb | --mariadb | install MariaDB |
 | -mariadbP | --mariadb_port | port to use for the MariaDB server |
 | -mariadbU | --mariadb_user | the MariaDB admin account to create (do not use root) |

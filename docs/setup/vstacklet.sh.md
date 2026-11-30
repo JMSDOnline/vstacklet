@@ -15,7 +15,7 @@ This script is designed to be run as root on a fresh Debian 12 (bookworm) or Deb
 
 vStacklet 4.0 installs and configures the following:
 - Nginx from nginx.org (HTTP server)
-- PHP 8.3, 8.4 (default) or 8.5 (FPM) on Debian 12; PHP 8.4 on Debian 13
+- PHP 8.3, 8.4 (default) or 8.5 (FPM)
 - MariaDB from the release's own archive (10.11 on Debian 12, 11.8 on Debian 13)
 - WordPress
 

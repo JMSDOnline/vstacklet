@@ -25,7 +25,7 @@ vstacklet::apt::pins() {
 	)
 	# @script-note: the Origin field of each vendor's Release file, as apt reports it (o=)
 	declare -gA VS_REPO_ORIGIN=([nginx]="nginx" [sury]="deb.sury.org")
-	# @script-note: vendor libraries that may replace an installed release package, per release and PHP, read from the vendor's package index; none is needed for bookworm with PHP 8.4 (read 2026-11-24), and none for bookworm with 8.3 or 8.5 (lab install and rollback, 2026-11-24), and none for trixie with PHP 8.4 (lab install and rollback, 2026-11-25); trixie with 8.3 or 8.5 is refused until its own run. A pair whose plan replaces any other installed package from a vendor is refused.
+	# @script-note: vendor libraries that may replace an installed release package, per release and PHP, read from the vendor's package index; none is needed for bookworm with PHP 8.4 (read 2026-11-24), and none for bookworm with 8.3 or 8.5 (lab install and rollback, 2026-11-24), none for trixie with PHP 8.4 (lab install and rollback, 2026-11-25), and none for trixie with 8.3 or 8.5 (read 2026-11-29: their library needs are met by Debian 13's own versions). A pair whose plan replaces any other installed package from a vendor is refused.
 	declare -gA VS_PHP_LIBS=()
 }
 
