@@ -34,6 +34,11 @@ vstacklet::rollback::installed() {
 	dpkg-query -W -f='${db:Status-Status} ${binary:Package}\n' | awk '$1 != "not-installed" && $1 != "config-files" {print $2}' | LC_ALL=C sort -u
 }
 
+# @script-note: packages dpkg marks reinstall-required (an operation cut off while unpacking): dpkg --configure -a cannot finish them and dpkg refuses to remove them, so they are reinstalled first
+vstacklet::rollback::reinstreq() {
+	dpkg-query -W -f='${Status}\t${binary:Package}\n' | awk -F'\t' '{split($1, s, " ")} s[2] == "reinstreq" {print $2}' | LC_ALL=C sort -u
+}
+
 vstacklet::rollback::units() {
 	systemctl list-unit-files --state=enabled --no-legend | awk '{print $1}' | LC_ALL=C sort -u
 }
@@ -251,6 +256,9 @@ vstacklet::rollback::plan() {
 	else
 		vstacklet::shell::text::white "vStacklet will bring this server back to the state it recorded on $(sed -n 's/^recorded=//p' "${b}/complete") (the bootstrap's own tools stay). It will:"
 	fi
+	local -a reinst=()
+	mapfile -t reinst < <(vstacklet::rollback::reinstreq)
+	((${#reinst[@]})) && vstacklet::shell::text::white " - first reinstall, from the current sources, ${#reinst[@]} packages an interrupted package operation left needing a reinstall (dpkg --configure -a cannot finish them): ${reinst[*]}; any of them added since then is removed with the rest below"
 	vstacklet::shell::text::white " - remove ${#rb_purge[@]} packages added since then: ${rb_purge[*]:-none}"
 	((${#rb_kept[@]})) && vstacklet::shell::text::white " - leave in place ${#rb_kept[@]} boot, kernel, SSH or package-manager packages added since then (remove them yourself if you do not want them): ${rb_kept[*]}"
 	((${#rb_needed[@]})) && vstacklet::shell::text::white " - leave in place ${#rb_needed[@]} packages added since then that packages from before now need (an OS update brought them in): ${rb_needed[*]}"
@@ -275,7 +283,7 @@ vstacklet::rollback::plan() {
 
 ################################################################################
 # @name: vstacklet::rollback::restore
-# @description: Applies the plan: finishes any interrupted dpkg run, swaps the recorded apt sources back in, disables the services added since the record, removes exactly the planned packages, reinstalls recorded packages that went missing, applies only the differences in the manual marks, deletes the planned installer paths, restores the files, root's crontab and the SSH listener, then compares packages, units, paths and sources with the record. Succeeds only when nothing differs.
+# @description: Applies the plan: finishes any interrupted dpkg run (reinstalling first any package dpkg left reinstall-required), swaps the recorded apt sources back in, disables the services added since the record, removes exactly the planned packages, reinstalls recorded packages that went missing, applies only the differences in the manual marks, deletes the planned installer paths, restores the files, root's crontab and the SSH listener, then compares packages, units, paths and sources with the record. Succeeds only when nothing differs.
 ################################################################################
 vstacklet::rollback::restore() {
 	local -x LC_ALL=C DEBIAN_FRONTEND=noninteractive
@@ -285,12 +293,36 @@ vstacklet::rollback::restore() {
 	local -a apt_opts=(-y -o DPkg::Lock::Timeout=300 -o Dpkg::Options::=--force-confdef -o Dpkg::Options::=--force-confold) missing=()
 	vstacklet::rollback::check || { vstacklet::shell::text::error "the install record changed after it was checked; nothing was changed." && return 1; }
 	vstacklet::shell::text::white "finishing any interrupted package operation ..."
-	local dpkg_err
-	if ! dpkg_err="$(dpkg --configure -a 2>&1 >/dev/null)" || [[ -n $(dpkg --audit 2>&1) ]]; then
+	local dpkg_err re_out dpkg_rc=0 lock_msg="another package operation is running (apt or dpkg holds its lock); wait for it to finish, then run vstacklet --rollback again. Nothing was changed."
+	local -a reinst=() reinst_added=()
+	dpkg_err="$(dpkg --configure -a 2>&1 >/dev/null)" || dpkg_rc=1
+	if ((dpkg_rc)) && [[ ${dpkg_err} == *lock* ]]; then
+		vstacklet::shell::text::error "${lock_msg}"
+		return 1
+	fi
+	# @script-note: a package left reinstall-required is reinstalled from the current sources (before they are swapped back), then dpkg finishes the rest; when apt cannot fetch it, the rollback stops and names the commands that clear it
+	mapfile -t reinst < <(vstacklet::rollback::reinstreq)
+	if ((${#reinst[@]})); then
+		vstacklet::shell::text::white "reinstalling ${#reinst[@]} packages an interrupted package operation left needing a reinstall: ${reinst[*]} ..."
+		if ! re_out="$(apt-get "${apt_opts[@]}" --no-install-recommends install --reinstall "${reinst[@]}" 2>&1)"; then
+			if [[ ${re_out} == *"Could not get lock"* || ${re_out} == *"Unable to acquire"* ]]; then
+				vstacklet::shell::text::error "${lock_msg}"
+				return 1
+			fi
+			mapfile -t reinst_added < <(printf '%s\n' "${reinst[@]}" | comm -23 - <(sort -u "${b}/packages"))
+			vstacklet::shell::text::error "apt could not reinstall ${reinst[*]}, which an interrupted package operation left needing a reinstall (the current sources may no longer offer that version). Reinstall each from its .deb (dpkg -i FILE), or remove one added since the record with dpkg --purge --force-remove-reinstreq NAME (added since the record: ${reinst_added[*]:-none}), then run vstacklet --rollback again. The rollback stopped before changing anything else."
+			printf '%s\n' "${re_out}" | grep -E '^(E:|W:)' | head -n 5 | while IFS= read -r p; do vstacklet::shell::text::white "   ${p}"; done
+			return 1
+		fi
+		dpkg_rc=0
+		dpkg_err="$(dpkg --configure -a 2>&1 >/dev/null)" || dpkg_rc=1
+	fi
+	if ((dpkg_rc)) || [[ -n $(dpkg --audit 2>&1) ]]; then
 		if [[ ${dpkg_err} == *lock* ]]; then
-			vstacklet::shell::text::error "another package operation is running (apt or dpkg holds its lock); wait for it to finish, then run vstacklet --rollback again. Nothing was changed."
+			vstacklet::shell::text::error "${lock_msg}"
 		else
-			vstacklet::shell::text::error "dpkg could not finish an interrupted package operation (see dpkg --audit); nothing else was changed."
+			vstacklet::shell::text::error "dpkg could not finish an interrupted package operation; the rollback stopped before changing anything else. dpkg --audit says:"
+			dpkg --audit 2>&1 | head -n 5 | while IFS= read -r p; do vstacklet::shell::text::white "   ${p}"; done
 		fi
 		return 1
 	fi
