@@ -8,7 +8,7 @@
 # @return_code: 1 - the record could not be written; nothing was changed.
 ################################################################################
 vstacklet::rollback::paths() {
-	printf '%s\n' /etc/vstacklet /etc/nginx /etc/nginx-pre-vstacklet /etc/systemd/system/nginx.service.d /etc/php /etc/mysql /var/lib/mysql /etc/varnish /etc/redis /var/lib/redis /etc/postgresql /var/lib/postgresql /etc/phpmyadmin /usr/share/phpmyadmin /etc/iptables /etc/vsftpd.conf /etc/vsftpd.chroot_list /etc/vsftpd /etc/mail /root/.my.cnf /root/.acme.sh /root/acme.sh /usr/local/bin/wp /var/www /usr/share/keyrings/nginx-archive-keyring.gpg /usr/share/keyrings/redis-archive-keyring.gpg
+	printf '%s\n' /etc/vstacklet /etc/nginx /etc/nginx-pre-vstacklet /etc/systemd/system/nginx.service.d /etc/php /etc/mysql /var/lib/mysql /etc/varnish /etc/redis /var/lib/redis /etc/postgresql /var/lib/postgresql /etc/phpmyadmin /usr/share/phpmyadmin /etc/iptables /etc/fail2ban /var/lib/fail2ban /etc/vsftpd.conf /etc/vsftpd.chroot_list /etc/vsftpd /etc/mail /root/.my.cnf /root/.acme.sh /root/acme.sh /usr/local/bin/wp /var/www /usr/share/keyrings/nginx-archive-keyring.gpg /usr/share/keyrings/redis-archive-keyring.gpg
 }
 
 vstacklet::rollback::files() {
@@ -296,7 +296,7 @@ vstacklet::rollback::plan() {
 
 ################################################################################
 # @name: vstacklet::rollback::restore
-# @description: Applies the plan: finishes any interrupted dpkg run (reinstalling first any package dpkg left reinstall-required), swaps the recorded apt sources back in, disables the services added since the record, removes the installer's firewall rules (while iptables is still installed), removes exactly the planned packages, reinstalls recorded packages that went missing, applies only the differences in the manual marks, deletes the planned installer paths, restores the files, root's crontab and the SSH listener, then compares packages, units, paths and sources with the record. Succeeds only when nothing differs.
+# @description: Applies the plan: finishes any interrupted dpkg run (reinstalling first any package dpkg left reinstall-required), swaps the recorded apt sources back in, disables the services added since the record, removes the installer's firewall rules and any fail2ban chains left behind (while iptables is still installed), removes exactly the planned packages, reinstalls recorded packages that went missing, applies only the differences in the manual marks, deletes the planned installer paths, restores the files, root's crontab and the SSH listener, then compares packages, units, paths and sources with the record. Succeeds only when nothing differs.
 ################################################################################
 vstacklet::rollback::restore() {
 	local -x LC_ALL=C DEBIAN_FRONTEND=noninteractive
@@ -382,6 +382,16 @@ vstacklet::rollback::restore() {
 	for u in iptables ip6tables; do
 		while "${u}" -D INPUT -j vstacklet-input 2>/dev/null; do :; done
 		if "${u}" -F vstacklet-input 2>/dev/null; then "${u}" -X vstacklet-input || rc=1; fi
+		# @script-note: fail2ban removes its own f2b- chains when it stops (services are disabled above); when fail2ban was added since the record, any it left are removed here
+		if printf '%s\n' "${rb_purge[@]}" | grep -qE '^fail2ban(:|$)'; then
+			while read -r p; do
+				# shellcheck disable=2086 # each rule is split into its words on purpose
+				"${u}" -D ${p#-A } 2>/dev/null || rc=1
+			done < <("${u}" -S INPUT 2>/dev/null | grep -E -- '-j f2b-[A-Za-z0-9_-]+$')
+			while read -r p; do
+				if ! { "${u}" -F "${p}" && "${u}" -X "${p}"; } 2>/dev/null; then rc=1; fi
+			done < <("${u}" -S 2>/dev/null | awk '$1 == "-N" && $2 ~ /^f2b-/ {print $2}')
+		fi
 	done
 	vstacklet::shell::text::white "removing the ${#rb_purge[@]} packages added since the record ..."
 	if ((${#rb_purge[@]})); then

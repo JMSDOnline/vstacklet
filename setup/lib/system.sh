@@ -163,6 +163,45 @@ vstacklet::firewall::set() {
 }
 
 ##################################################################################
+# @name: vstacklet::fail2ban::set (19.2)
+# @description: Sets up fail2ban for sshd: after repeated failed logins
+# an address is refused on the SSH ports, the same ports the firewall
+# opens (after -ssh). fail2ban reads sshd's lines from the systemd
+# journal (python3-systemd), which works whether or not the server also
+# writes /var/log/auth.log, and matches them by the ssh unit or by the
+# sshd and sshd-session processes, so OpenSSH 9 and 10 and socket
+# activation are covered. Bans go through iptables and ip6tables, which
+# vStacklet installs, ahead of the vstacklet-input chain. The jail is
+# /etc/fail2ban/jail.d/vstacklet.local; fail2ban's own ban time, find
+# time and retry count are kept and shown.
+# @noargs
+# @nooptions
+# @return_code: 16 - failed to set up fail2ban for SSH.
+# @break
+##################################################################################
+vstacklet::fail2ban::set() {
+	local jail=/etc/fail2ban/jail.d/vstacklet.local i ssh_list
+	local -a ssh_ports=()
+	mapfile -t ssh_ports < <(vstacklet::firewall::ssh_ports)
+	((${#ssh_ports[@]})) || ssh_ports=(22)
+	ssh_list="$(printf '%s, ' "${ssh_ports[@]}")"
+	vstacklet::shell::text::white "setting up fail2ban for SSH (${ssh_list%, }), reading sshd's log from the journal ... "
+	mkdir -p /etc/fail2ban/jail.d || vstacklet::error::display 16
+	printf '%s\n' "# vStacklet: fail2ban for sshd on the SSH ports vStacklet set up. Edit this file, then run: systemctl restart fail2ban" "[sshd]" "enabled = true" "port = $(printf '%s,' "${ssh_ports[@]}" | sed 's/,$//')" "backend = systemd" "journalmatch = _SYSTEMD_UNIT=ssh.service + _SYSTEMD_UNIT=sshd.service + _COMM=sshd + _COMM=sshd-session" "banaction = iptables-multiport" >"${jail}.tmp" || vstacklet::error::display 16
+	chmod 644 "${jail}.tmp" || vstacklet::error::display 16
+	mv -f "${jail}.tmp" "${jail}" || vstacklet::error::display 16
+	vstacklet::log systemctl enable fail2ban || vstacklet::error::display 16
+	vstacklet::log systemctl restart fail2ban || vstacklet::error::display 16
+	# @script-note: the server takes a moment to open its socket after a restart
+	for i in {1..20}; do
+		fail2ban-client status sshd >/dev/null 2>&1 && break
+		sleep 0.5
+	done
+	fail2ban-client status sshd >>"${vslog}" 2>&1 || vstacklet::error::display 16
+	vstacklet::shell::text::white "fail2ban: an address is refused on SSH for $(fail2ban-client get sshd bantime 2>/dev/null) seconds after $(fail2ban-client get sshd maxretry 2>/dev/null) failed logins within $(fail2ban-client get sshd findtime 2>/dev/null) seconds."
+}
+
+##################################################################################
 # @name: vstacklet::locale::set (22)
 # @description: This function sets the locale to en_US.UTF-8
 # and sets the timezone to UTC. [see function](https://github.com/JMSDOnline/vstacklet/blob/main/setup/vstacklet-server-stack.sh#L1381-L1401)

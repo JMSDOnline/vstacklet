@@ -51,7 +51,7 @@ vstacklet::php::origin() {
 ##################################################################################
 vstacklet::dependencies::array() {
 	declare -ga vs_packages=() vs_php_required=() vs_php_optional=() vs_php_skipped=()
-	vs_packages=("lsb-release" "curl" "wget" "git" "gpg" "bind9-dnsutils" "dialog" "ssl-cert" "openssl" "ca-certificates" "apache2-utils" "sudo" "debconf-utils" "locales" "net-tools" "iproute2" "rsync" "dos2unix" "jq" "bc" "nano" "zip" "unzip" "htop" "vnstat" "vnstati" "iptables" "iptables-persistent" "openssh-server")
+	vs_packages=("lsb-release" "curl" "wget" "git" "gpg" "bind9-dnsutils" "dialog" "ssl-cert" "openssl" "ca-certificates" "apache2-utils" "sudo" "debconf-utils" "locales" "net-tools" "iproute2" "rsync" "dos2unix" "jq" "bc" "nano" "zip" "unzip" "htop" "vnstat" "vnstati" "iptables" "iptables-persistent" "openssh-server" "fail2ban" "python3-systemd")
 	[[ ${distro} == "Ubuntu" ]] && vs_packages+=("language-pack-en-base")
 	if [[ -n ${php} ]]; then
 		vs_php_required=("fpm" "cli" "common" "xml" "mbstring" "curl" "zip" "gd" "intl")
