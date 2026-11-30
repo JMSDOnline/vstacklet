@@ -39,6 +39,19 @@ vstacklet::rollback::reinstreq() {
 	dpkg-query -W -f='${Status}\t${binary:Package}\n' | awk -F'\t' '{split($1, s, " ")} s[2] == "reinstreq" {print $2}' | LC_ALL=C sort -u
 }
 
+# @script-note: before the install, dpkg must have nothing unfinished; prints why when it has (packages left reinstall-required by name, with the command that clears them, since dpkg --configure -a cannot finish them) and returns 0, or returns 1 when dpkg is clear
+vstacklet::rollback::dpkg_unfinished() {
+	local -a reinst=()
+	[[ -n $(dpkg --audit 2>&1) ]] || return 1
+	mapfile -t reinst < <(vstacklet::rollback::reinstreq)
+	if ((${#reinst[@]})); then
+		printf '%s\n' "an interrupted package operation left ${#reinst[@]} packages needing a reinstall: ${reinst[*]}. dpkg --configure -a cannot finish them; reinstall them with apt-get install --reinstall ${reinst[*]} (when apt no longer offers a package's version, install its .deb with dpkg -i FILE, or remove one you do not need with dpkg --purge --force-remove-reinstreq NAME), then run the installer again."
+		return 0
+	fi
+	printf '%s\n' "apt or dpkg is busy, or a package is half-installed. Wait for it to finish (or run dpkg --configure -a), then run the installer again."
+	return 0
+}
+
 vstacklet::rollback::units() {
 	systemctl list-unit-files --state=enabled --no-legend | awk '{print $1}' | LC_ALL=C sort -u
 }
@@ -103,9 +116,9 @@ vstacklet::rollback::baseline() {
 	local -x LC_ALL=C
 	local - p
 	set -o pipefail
-	local root=/root/vstacklet b=/root/vstacklet/baseline t=/root/vstacklet/baseline.new
-	if [[ -n $(dpkg --audit 2>&1) ]]; then
-		vstacklet::shell::text::error "apt or dpkg is busy, or a package is half-installed. Wait for it to finish (or run dpkg --configure -a), then run the installer again."
+	local root=/root/vstacklet b=/root/vstacklet/baseline t=/root/vstacklet/baseline.new why
+	if why="$(vstacklet::rollback::dpkg_unfinished)"; then
+		vstacklet::shell::text::error "${why}"
 		return 1
 	fi
 	if [[ -L ${root} || -L ${b} ]]; then

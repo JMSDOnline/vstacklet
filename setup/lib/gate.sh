@@ -74,7 +74,7 @@ vstacklet::gate::rollback_first() {
 
 ##################################################################################
 # @name: vstacklet::gate::install (3.i)
-# @description: Runs after the options are read and before anything on the server is changed: the PHP version's support dates, ionCube on arm64, fresh servers only (no earlier vStacklet install, no apache2, no nginx site of its own, the web ports free), then the package check (vstacklet::apt::gate: the server's sources, the vendor keys, and a simulated install of the whole package list in a private apt state).
+# @description: Runs after the options are read and before anything on the server is changed: the PHP version's support dates, ionCube on arm64, fresh servers only (no earlier vStacklet install, no apache2, no nginx site of its own, the web ports free), then dpkg's state (nothing unfinished; packages left reinstall-required are named with the command that clears them), then the package check (vstacklet::apt::gate: the server's sources, the vendor keys, and a simulated install of the whole package list in a private apt state).
 ##################################################################################
 # @script-note: a vStacklet 3.x install leaves its install record or its log folder, never /etc/vstacklet or a 4.0 install record (vStacklet 4 writes /etc/vstacklet before its first log), so the installer can name a 3.x server, most likely after 3.x's own --check_update
 vstacklet::gate::is_v3() {
@@ -112,10 +112,12 @@ vstacklet::gate::install() {
 			[[ -n $(ss -Hltn "sport = :${p}" 2>/dev/null) ]] && vstacklet::gate::refuse "port ${p} is already in use on this server."
 		done
 	fi
-	local t
+	local t why
 	for t in gpg curl; do
 		command -v "${t}" >/dev/null 2>&1 || vstacklet::gate::refuse "${t} is not installed on this server; install it with apt-get install ${t}, then run vstacklet again."
 	done
+	# @script-note: apt's simulated install passes over a package dpkg left reinstall-required, so dpkg's own state is read first
+	why="$(vstacklet::rollback::dpkg_unfinished)" && vstacklet::gate::refuse "${why}"
 	vstacklet::apt::gate
 	return 0
 }
