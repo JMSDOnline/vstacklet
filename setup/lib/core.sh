@@ -124,6 +124,8 @@ vstacklet::error::display() {
 		12) error="failed to save iptables rules." ;;
 		# vstacklet::locale::set (22)
 		13) error="failed to set locale." ;;
+		# vstacklet::firewall::set (19.1)
+		14) error="failed to set up the firewall." ;;
 		# vstacklet::php::install (23)
 		15) error="failed to install PHP dependencies." ;;
 		# vstacklet::nginx::install (25)

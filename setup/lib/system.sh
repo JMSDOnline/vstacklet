@@ -102,6 +102,67 @@ vstacklet::block::ssdp() {
 }
 
 ##################################################################################
+# @name: vstacklet::firewall::set (19.1)
+# @description: Sets up the firewall for IPv4 and IPv6: inbound traffic
+# is dropped unless it is loopback, a reply to the server's own
+# connections, ICMP, a DHCP reply, or TCP to the SSH, HTTP or HTTPS
+# ports. The SSH ports are those sshd is configured for (after -ssh),
+# those it listens on and ssh.socket's when active, so a session is not
+# cut off. The rules live in their own chain, vstacklet-input, joined
+# to INPUT only once complete; INPUT's policy stays ACCEPT. Saved to
+# /etc/iptables/rules.v4 and rules.v6, which netfilter-persistent loads
+# at boot. Outbound traffic is not limited.
+# @noargs
+# @nooptions
+# @return_code: 14 - failed to set up the firewall.
+# @break
+##################################################################################
+vstacklet::firewall::ssh_ports() {
+	{
+		[[ -n ${ssh_port} ]] && printf '%s\n' "${ssh_port}"
+		sshd -T 2>/dev/null | awk '$1 == "port" {print $2}'
+		ss -Hltnp 2>/dev/null | awk '/users:\(\("sshd"/ {sub(/.*:/, "", $4); print $4}'
+		systemctl is-active --quiet ssh.socket 2>/dev/null && systemctl show -P Listen ssh.socket 2>/dev/null | awk '{sub(/.*:/, "", $1); print $1}'
+	} | grep -xE '[0-9]+' | sort -nu
+}
+vstacklet::firewall::set() {
+	local fw p r ssh_list
+	local -a ssh_ports=() tcp_ports=() rules=()
+	mapfile -t ssh_ports < <(vstacklet::firewall::ssh_ports)
+	((${#ssh_ports[@]})) || ssh_ports=(22)
+	mapfile -t tcp_ports < <(printf '%s\n' "${ssh_ports[@]}" "${http_port:-80}" "${https_port:-443}" | sort -nu)
+	ssh_list="$(printf '%s, ' "${ssh_ports[@]}")"
+	vstacklet::shell::text::white "setting up the firewall: inbound open on SSH (${ssh_list%, }), HTTP (${http_port:-80}) and HTTPS (${https_port:-443}) only ... "
+	mkdir -p /etc/iptables/
+	for fw in iptables ip6tables; do
+		if [[ ${fw} == "ip6tables" ]] && ! ip6tables -S INPUT >/dev/null 2>&1; then
+			vstacklet::shell::text::yellow "IPv6 filtering is not available on this server; the firewall covers IPv4 only."
+			continue
+		fi
+		rules=("-i lo -j ACCEPT" "-m conntrack --ctstate ESTABLISHED,RELATED -j ACCEPT")
+		if [[ ${fw} == "iptables" ]]; then
+			rules+=("-p icmp -j ACCEPT" "-p udp --sport 67 --dport 68 -j ACCEPT")
+		else
+			# @script-note: ICMPv6 carries neighbour discovery, without which IPv6 stops working
+			rules+=("-p ipv6-icmp -j ACCEPT" "-p udp -s fe80::/10 --sport 547 -d fe80::/10 --dport 546 -j ACCEPT")
+		fi
+		for p in "${tcp_ports[@]}"; do rules+=("-p tcp --dport ${p} -j ACCEPT"); done
+		rules+=("-j DROP")
+		"${fw}" -N vstacklet-input >>"${vslog}" 2>&1 || "${fw}" -F vstacklet-input >>"${vslog}" 2>&1 || vstacklet::error::display 14
+		for r in "${rules[@]}"; do
+			# shellcheck disable=2086 # each rule is split into its words on purpose
+			"${fw}" -A vstacklet-input ${r} >>"${vslog}" 2>&1 || vstacklet::error::display 14
+		done
+		"${fw}" -C INPUT -j vstacklet-input >/dev/null 2>&1 || "${fw}" -A INPUT -j vstacklet-input >>"${vslog}" 2>&1 || vstacklet::error::display 14
+		if [[ ${fw} == "iptables" ]]; then
+			iptables-save >/etc/iptables/rules.v4 || vstacklet::error::display 12
+		else
+			ip6tables-save >/etc/iptables/rules.v6 || vstacklet::error::display 12
+		fi
+	done
+}
+
+##################################################################################
 # @name: vstacklet::locale::set (22)
 # @description: This function sets the locale to en_US.UTF-8
 # and sets the timezone to UTC. [see function](https://github.com/JMSDOnline/vstacklet/blob/main/setup/vstacklet-server-stack.sh#L1381-L1401)

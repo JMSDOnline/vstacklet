@@ -296,7 +296,7 @@ vstacklet::rollback::plan() {
 
 ################################################################################
 # @name: vstacklet::rollback::restore
-# @description: Applies the plan: finishes any interrupted dpkg run (reinstalling first any package dpkg left reinstall-required), swaps the recorded apt sources back in, disables the services added since the record, removes exactly the planned packages, reinstalls recorded packages that went missing, applies only the differences in the manual marks, deletes the planned installer paths, restores the files, root's crontab and the SSH listener, then compares packages, units, paths and sources with the record. Succeeds only when nothing differs.
+# @description: Applies the plan: finishes any interrupted dpkg run (reinstalling first any package dpkg left reinstall-required), swaps the recorded apt sources back in, disables the services added since the record, removes the installer's firewall rules (while iptables is still installed), removes exactly the planned packages, reinstalls recorded packages that went missing, applies only the differences in the manual marks, deletes the planned installer paths, restores the files, root's crontab and the SSH listener, then compares packages, units, paths and sources with the record. Succeeds only when nothing differs.
 ################################################################################
 vstacklet::rollback::restore() {
 	local -x LC_ALL=C DEBIAN_FRONTEND=noninteractive
@@ -375,6 +375,14 @@ vstacklet::rollback::restore() {
 		systemctl disable --now "${u}" >/dev/null 2>&1 || rc=1
 		vstacklet::shell::text::white " - ${u}"
 	done
+	# @script-note: the installer's firewall rules come out while iptables is still installed (the purge below may remove it, and the rules would stay live until a reboot)
+	vstacklet::shell::text::white "removing the installer's firewall rules ..."
+	while iptables -D INPUT -p udp -m udp --dport 1900 -j DROP 2>/dev/null; do :; done
+	while iptables -D INPUT -p tcp --destination-port 10090:10100 -j ACCEPT 2>/dev/null; do :; done
+	for u in iptables ip6tables; do
+		while "${u}" -D INPUT -j vstacklet-input 2>/dev/null; do :; done
+		if "${u}" -F vstacklet-input 2>/dev/null; then "${u}" -X vstacklet-input || rc=1; fi
+	done
 	vstacklet::shell::text::white "removing the ${#rb_purge[@]} packages added since the record ..."
 	if ((${#rb_purge[@]})); then
 		apt-get "${apt_opts[@]}" purge "${rb_purge[@]}" >/dev/null 2>&1 || { rc=1 && vstacklet::shell::text::warning "apt-get purge reported a problem; the comparison below shows what is left."; }
@@ -408,8 +416,6 @@ vstacklet::rollback::restore() {
 		crontab -r -u root || rc=1
 	fi
 	[[ -f /etc/hostname ]] && { hostnamectl set-hostname "$(cat /etc/hostname)" >/dev/null 2>&1 || rc=1; }
-	while iptables -D INPUT -p udp -m udp --dport 1900 -j DROP 2>/dev/null; do :; done
-	while iptables -D INPUT -p tcp --destination-port 10090:10100 -j ACCEPT 2>/dev/null; do :; done
 	systemctl daemon-reload >/dev/null 2>&1
 	for u in "${rb_units_on[@]}"; do systemctl enable "${u}" >/dev/null 2>&1 || rc=1; done
 	if systemctl is-enabled --quiet ssh.socket 2>/dev/null; then systemctl restart ssh.socket >/dev/null 2>&1 || rc=1; else systemctl restart ssh.service >/dev/null 2>&1 || rc=1; fi

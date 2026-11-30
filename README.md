@@ -78,6 +78,7 @@ vStacklet 4.0 installs Nginx from nginx.org, your choice of PHP 8.3, 8.4 or 8.5,
 - WordPress installed and staged in your web root (`-wp`).
 - With `-wp`, `wp-config.php` (it holds the database password) is set to mode 600, readable by the PHP-FPM user (`www-data`) only, and stays so whenever vStacklet adjusts the web root's permissions.
 - With `-wp`, Nginx refuses PHP files in uploads folders and blocks `xmlrpc.php`. Jetpack and other apps or tools that publish over XML-RPC need it: to allow it, remove the `xmlrpc.php` block from `/etc/nginx/restrictions.conf` and reload Nginx.
+- A firewall for IPv4 and IPv6 that drops inbound traffic except SSH (the ports sshd is set to and listens on, including a port moved with `-ssh`), HTTP and HTTPS (80 and 443, or the `-http` and `-https` ports); ping and other ICMP, DHCP replies and replies to the server's own connections pass, and outbound traffic is not limited. The rules are in their own chain, `vstacklet-input`, saved to `/etc/iptables/rules.v4` and `rules.v6`, which netfilter-persistent loads at boot. To open another port, for example 8080: `iptables -I vstacklet-input 1 -p tcp --dport 8080 -j ACCEPT`, the same with `ip6tables`, then `netfilter-persistent save`. `vstacklet --rollback` removes the rules.
 - Vendor packages only with repository keys whose fingerprints vStacklet pins.
 - No Apache - Full throttle!
 - Dynamic rollback built-in should the install fail: run `vstacklet --rollback` on its own. It removes the packages and directories the installer added. On the first install on a fresh server, run within six hours of the bootstrap, it also removes the tools the bootstrap installed for itself (git, gpg and the like), while tools that were already on the server, and anything you installed between the bootstrap and the installer, stay. These always stay: sudo, the vStacklet command and its folders (/opt/vstacklet, /usr/local/bin/vstacklet, /root/vstacklet) and the empty /backup folders. It also works after a release leaves regular support, while its packages are still on the Debian mirrors; once a release has moved to archive.debian.org, the rollback cannot restore its package sources and the server must be rebuilt from a fresh image. A server upgraded to a new release since its install cannot be rolled back and must be rebuilt from a fresh image.
@@ -227,12 +228,12 @@ The last 3.x release is the tag v3.1.2239, which is no longer maintained.
 - [x] Vendor repository keys pinned by fingerprint
 - [x] Rollback of a failed install
 - [x] Automagically build and setup a WordPress site
+- [x] A firewall for IPv4 and IPv6, inbound open on SSH, HTTP and HTTPS only
 - [ ] Ubuntu 24.04 and 26.04
 - [ ] Let's Encrypt certificates, with DNS-based verification
 - [ ] Varnish
 - [ ] phpMyAdmin
 - [ ] Sendmail
-- [ ] A firewall
 - [ ] ionCube Loader
 - [ ] FTP server
 
