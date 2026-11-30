@@ -202,6 +202,8 @@ vstacklet::wordpress::install() {
 			vs::stat::progress::start # @script-note: start progress status
 			# @script-note: create the wp-config.php file
 			vstacklet::log cp -f "${web_root:-/var/www/html/vsapp}/public/wp-config-sample.php" "${web_root:-/var/www/html/vsapp}/public/wp-config.php" || vstacklet::error::display 100
+			# @script-note: wp-config.php holds the database password: readable by its owner (the PHP-FPM user, www-data) only, from before the password goes in
+			vstacklet::log chmod 600 "${web_root:-/var/www/html/vsapp}/public/wp-config.php" || vstacklet::error::display 100
 			# @script-note: modify the wp-config.php file
 			sed -i \
 				-e "s/database_name_here/${wp_db_name}/g" \

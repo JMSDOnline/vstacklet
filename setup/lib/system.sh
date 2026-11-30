@@ -145,6 +145,7 @@ vstacklet::locale::set() {
 #   - `644` (file)
 #   - `g+rw` (group read/write)
 #   - `g+s` (group sticky)
+#   - `600` for `public/wp-config.php` when it exists (it holds the database password; owner www-data, the PHP-FPM user)
 # @nooptions
 # @noargs
 # @break
@@ -157,4 +158,7 @@ vstacklet::permissions::adjust() {
 	sh -c "find ${web_root:-/var/www/html/vsapp} -type f -print0 | sudo xargs -0 chmod 644"
 	chmod -R g+rw "${web_root:-/var/www/html/vsapp}"
 	sh -c "find ${web_root:-/var/www/html/vsapp} -type d -print0 | sudo xargs -0 chmod g+s"
+	if [[ -f "${web_root:-/var/www/html/vsapp}/public/wp-config.php" ]]; then
+		chmod 600 "${web_root:-/var/www/html/vsapp}/public/wp-config.php"
+	fi
 }

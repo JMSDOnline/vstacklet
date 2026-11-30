@@ -76,6 +76,7 @@ vStacklet 4.0 installs Nginx from nginx.org, your choice of PHP 8.3, 8.4 or 8.5,
 - Your choice of PHP 8.3, 8.4 or 8.5, with OPcache, and the Memcached, igbinary and Imagick PHP extensions where the release offers them.
 - MariaDB from the release's own archive, with a database and user staged for WordPress.
 - WordPress installed and staged in your web root (`-wp`).
+- With `-wp`, `wp-config.php` (it holds the database password) is set to mode 600, readable by the PHP-FPM user (`www-data`) only, and stays so whenever vStacklet adjusts the web root's permissions.
 - With `-wp`, Nginx refuses PHP files in uploads folders and blocks `xmlrpc.php`. Jetpack and other apps or tools that publish over XML-RPC need it: to allow it, remove the `xmlrpc.php` block from `/etc/nginx/restrictions.conf` and reload Nginx.
 - Vendor packages only with repository keys whose fingerprints vStacklet pins.
 - No Apache - Full throttle!
