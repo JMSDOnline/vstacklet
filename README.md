@@ -73,6 +73,7 @@ vStacklet 4.0 installs Nginx from nginx.org, your choice of PHP 8.3, 8.4 or 8.5,
 - Each run writes its own log to `/var/log/vstacklet/` for additional observations; earlier logs are kept.
 - Color Coding for emphasis on install processes.
 - Nginx from nginx.org, with HTTP/2 and IPv6, and a self-signed certificate on 443 to start with.
+- Certificates you issue yourself with web-root verification (certbot `--webroot`, acme.sh `--webroot`): give the tool either your web root (`-wr`, `/var/www/html/vsapp` by default) or its `public` folder, the document root. Nginx answers the challenge files from both, as plain text, ahead of the rules that refuse hidden files, so issuance and renewal work. vStacklet 4.0 does not issue certificates itself (see [Not offered in vStacklet 4.0](#not-offered-in-vstacklet-40-back-to-top)): to use yours, point `ssl_certificate` and `ssl_certificate_key` in the site's file in `/etc/nginx/sites-available/` at the full-chain certificate and the key the tool wrote, then run `nginx -t` and reload Nginx.
 - Your choice of PHP 8.3, 8.4 or 8.5, with OPcache, and the Memcached, igbinary and Imagick PHP extensions where the release offers them.
 - MariaDB from the release's own archive, with a database and user staged for WordPress.
 - WordPress installed and staged in your web root (`-wp`).
