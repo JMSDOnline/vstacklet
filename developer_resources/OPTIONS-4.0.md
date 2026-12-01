@@ -16,7 +16,7 @@ What each installer option and each always-run step does in this build. Every ro
 | `-hn` | Rewritten for 4.0: sets the hostname and the 127.0.1.1 line only when given |
 | `-e` | Accepted: stored for the steps that use it |
 | `-http`, `-https` | Accepted: the ports the nginx site listens on, checked free by the gate |
-| `-ssh` | Runs as 3.x code on Debian, accepted because it edits one `Port` line the rollback restores and restarts ssh, which keeps open sessions; refused on Ubuntu until ssh.socket is handled |
+| `-ssh` | Rewritten for 4.0: sets the `Port` line (adds one when there is none), checked by sshd -t and sshd -T; restarts SSH through ssh.socket after a daemon-reload where sshd starts from the socket (Ubuntu 24.04), through ssh.service otherwise, keeping open sessions; puts the previous sshd_config back and restarts SSH on it when sshd does not listen on the port; the rollback restores sshd_config and the port |
 | `-r` | Accepted: reboots at the end only when given (or on an explicit yes at a terminal) |
 | `-d`, `--dns` | Refused until the TLS step (acme.sh pinned at a release at or above 3.1.7) |
 | `-ftp` | Refused until its own step |

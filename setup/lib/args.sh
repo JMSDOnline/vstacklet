@@ -192,7 +192,6 @@ vstacklet::args::process() {
 			vstacklet::args::not_yet "$1"
 			;;
 		-ssh | --ssh_port)
-			[[ ${distro} == "Ubuntu" ]] && vstacklet::shell::text::error "-ssh is not offered on Ubuntu in vStacklet 4.0." && exit 1
 			vstacklet::args::need_value "$1" $# "${2-}"
 			vstacklet::args::port "$1" "$2"
 			declare -gi ssh_port=$((10#$2))
