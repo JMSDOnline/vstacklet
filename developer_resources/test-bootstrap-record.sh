@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # shellcheck disable=2016,2317
-# Checks offline: the bootstrap's TERM line is added once as a line of its own (vstacklet::setup::term_line), and the installer's record takes the bootstrap's earlier record only when it is valid (vstacklet::rollback::pre_ok), and the branch guard reads the chosen branch's version before anything is installed and checks the checkout again after the clone (vstacklet::setup::branch_gate, clone_ok), and a server with a vStacklet 3.x install is refused before apt runs (vstacklet::setup::v3_gate).
+# Checks offline: the bootstrap's TERM line is added once as a line of its own (vstacklet::setup::term_line), and the installer's record takes the bootstrap's earlier record only when it is valid (vstacklet::rollback::pre_ok), while the undo of a bootstrap after a refused install needs it whole at any age (vstacklet::rollback::pre_intact), and the branch guard reads the chosen branch's version before anything is installed and checks the checkout again after the clone (vstacklet::setup::branch_gate, clone_ok), and a server with a vStacklet 3.x install is refused before apt runs (vstacklet::setup::v3_gate).
 # Usage: bash developer_resources/test-bootstrap-record.sh
 set -uo pipefail
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
@@ -32,8 +32,8 @@ printf 'echo hi\nexport TERM=xtermPS1=x\n' >"${f}"
 vstacklet::setup::term_line "${f}"
 check "a line joined to another by an earlier version is not taken as the line" "1" "$(grep -cxF 'export TERM=xterm' "${f}")"
 
-# pre_ok: the function alone, with its paths pointed at the test folder
-sed -n '/^vstacklet::rollback::pre_ok() {$/,/^}$/p' "${here}/setup/lib/rollback.sh" | sed -e "s#/etc/machine-id#${tmp}/machine-id#g" >"${tmp}/pre.sh"
+# pre_intact and pre_ok: the two functions alone, with their paths pointed at the test folder
+sed -n -e '/^vstacklet::rollback::pre_intact() {$/,/^}$/p' -e '/^vstacklet::rollback::pre_ok() {$/,/^}$/p' "${here}/setup/lib/rollback.sh" | sed -e "s#/etc/machine-id#${tmp}/machine-id#g" >"${tmp}/pre.sh"
 # shellcheck source=/dev/null
 source "${tmp}/pre.sh"
 stat() { if [[ $* == *"%u %a"* ]]; then printf '0 %s\n' "$(command stat -c '%a' "${@: -1}")"; else command stat "$@"; fi; }
@@ -57,6 +57,19 @@ check "a record from another machine is not taken" "no" "${r}"
 make_pre abc "$(($(date +%s) - 30000))"
 vstacklet::rollback::pre_ok "${pre}" "${tmp}/now" && r=yes || r=no
 check "a record older than 6 hours is not taken" "no" "${r}"
+vstacklet::rollback::pre_intact "${pre}" && r=yes || r=no
+check "a record older than 6 hours is whole for the undo of a bootstrap" "yes" "${r}"
+make_pre other "$(($(date +%s) - 30000))"
+vstacklet::rollback::pre_intact "${pre}" && r=yes || r=no
+check "a record from another machine is not whole for the undo of a bootstrap" "no" "${r}"
+make_pre
+printf 'apt
+base-files
+dpkg
+foo
+' >"${pre}/packages"
+vstacklet::rollback::pre_intact "${pre}" && r=yes || r=no
+check "a record changed after its hash was taken is not whole for the undo of a bootstrap" "no" "${r}"
 make_pre abc "$(($(date +%s) + 600))"
 vstacklet::rollback::pre_ok "${pre}" "${tmp}/now" && r=yes || r=no
 check "a record from the future is not taken" "no" "${r}"

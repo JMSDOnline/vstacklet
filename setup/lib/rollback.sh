@@ -60,10 +60,10 @@ vstacklet::rollback::identity() {
 	printf 'machine-id=%s\nrelease=%s %s\narch=%s\n' "$(cat /etc/machine-id 2>/dev/null)" "${distro}" "${codename}" "${vstacklet_arch}"
 }
 
-# @script-note: the record setup/vstacklet.sh takes before and after the bootstrap installs its tools is used only when it is a real root-only folder from this machine, at most 6 hours old, complete (every file a regular file, the lists not empty, dpkg, apt and base-files in the list from before, each file's SHA-256 as recorded), and nothing in the list from before has been removed since
-vstacklet::rollback::pre_ok() {
+# @script-note: the record setup/vstacklet.sh takes before and after the bootstrap installs its tools is whole when it is a real root-only folder from this machine, complete (every file a regular file, the lists not empty, dpkg, apt and base-files in the list from before, each file's SHA-256 as recorded)
+vstacklet::rollback::pre_intact() {
 	local -x LC_ALL=C
-	local pre="$1" now_pkgs="$2" mid rec aft f h p
+	local pre="$1" mid rec aft f h p
 	[[ -d ${pre} && ! -L ${pre} && -f ${pre}/complete && ! -L ${pre}/complete ]] || return 1
 	for f in packages packages.manual packages.after packages.manual.after; do
 		[[ -f ${pre}/${f} && ! -L ${pre}/${f} && -s ${pre}/${f} ]] || return 1
@@ -73,7 +73,7 @@ vstacklet::rollback::pre_ok() {
 	rec="$(sed -n 's/^recorded=//p' "${pre}/complete")"
 	aft="$(sed -n 's/^after=//p' "${pre}/complete")"
 	[[ -n ${mid} && ${mid} == "$(cat /etc/machine-id 2>/dev/null)" && ${rec} =~ ^[0-9]+$ && ${aft} =~ ^[0-9]+$ ]] || return 1
-	(($(date +%s) - rec >= 0 && $(date +%s) - rec <= 21600 && aft >= rec)) || return 1
+	((aft >= rec)) || return 1
 	for f in packages packages.manual packages.after packages.manual.after files_root_.bashrc files_root_.bashrc.after; do
 		h="$(sed -n "s/^sha256=\\([0-9a-f]\\{64\\}\\) ${f}\$/\\1/p" "${pre}/complete")"
 		if [[ -e ${pre}/${f} ]]; then
@@ -85,6 +85,15 @@ vstacklet::rollback::pre_ok() {
 	for p in dpkg apt base-files; do
 		grep -qxE "${p}(:[a-z0-9]+)?" "${pre}/packages" || return 1
 	done
+}
+
+# @script-note: the installer's record uses the bootstrap's record only when it is whole (pre_intact), at most 6 hours old, and nothing in the list from before has been removed since
+vstacklet::rollback::pre_ok() {
+	local -x LC_ALL=C
+	local pre="$1" now_pkgs="$2" rec
+	vstacklet::rollback::pre_intact "${pre}" || return 1
+	rec="$(sed -n 's/^recorded=//p' "${pre}/complete")"
+	(($(date +%s) - rec >= 0 && $(date +%s) - rec <= 21600)) || return 1
 	[[ -z $(comm -23 <(sort -u "${pre}/packages") <(sort -u "${now_pkgs}")) ]] || return 1
 }
 
@@ -192,12 +201,13 @@ vstacklet::rollback::check() {
 vstacklet::rollback::system_pkg() {
 	[[ ${1%%:*} =~ ^(linux-(image|modules|headers)|linux-.*-signed|grub|shim|initramfs-tools|firmware-|openssh-|systemd|cloud-init|qemu-guest-agent|sudo$|apt$|dpkg$) ]]
 }
-# @script-note: added packages that a recorded package (or one kept for it) depends on, to a fixed point: an OS upgrade's new dependency must stay
+# @script-note: candidates (the arguments after KEEP) that a package listed in the file KEEP (or a candidate kept for one) depends on, to a fixed point: an OS upgrade's new dependency, or a package installed later, must keep what it needs
 vstacklet::rollback::needed() {
 	local -x LC_ALL=C
-	local b=/root/vstacklet/baseline round pairs keep_set
-	local -a cand=("${@%%:*}") need=() more=()
-	keep_set="$(sed 's/:.*//' "${b}/packages" | sort -u)"
+	local round pairs keep_set
+	local -a cand=("${@:2}") need=() more=()
+	cand=("${cand[@]%%:*}")
+	keep_set="$(sed 's/:.*//' "$1" | sort -u)"
 	for round in 1 2 3 4 5 6 7 8; do
 		((${#cand[@]})) || break
 		# @script-note: "candidate depender" pairs, then the candidates whose depender is recorded (or already kept)
@@ -223,7 +233,7 @@ vstacklet::rollback::plan() {
 	for p in "${added[@]}"; do
 		if vstacklet::rollback::system_pkg "${p}"; then rb_kept+=("${p}"); else cand+=("${p}"); fi
 	done
-	((${#cand[@]})) && mapfile -t need < <(vstacklet::rollback::needed "${cand[@]}")
+	((${#cand[@]})) && mapfile -t need < <(vstacklet::rollback::needed "${b}/packages" "${cand[@]}")
 	for p in "${cand[@]}"; do
 		if printf '%s\n' "${need[@]}" | grep -qxF -- "${p%%:*}"; then rb_needed+=("${p}"); else rb_purge+=("${p}"); fi
 	done
@@ -446,7 +456,7 @@ vstacklet::rollback::restore() {
 
 ################################################################################
 # @name: vstacklet::rollback
-# @description: Brings a server back to the state recorded before vStacklet's first change. It refuses, changing nothing, when the record is missing (a server set up by an earlier vStacklet version), damaged or from another server. It shows the full plan first, including any sites and databases it would delete, and goes ahead only on the word yes. A lock stops a second rollback, a dropped connection does not stop this one, and the run is logged in /root/vstacklet. The install markers are cleared, so the installer can run again, only when nothing differs from the record afterwards.
+# @description: Brings a server back to the state recorded before vStacklet's first change. When the installer stopped before its first change, so there is no install record, it undoes the bootstrap from the bootstrap's own record instead (vstacklet::rollback::boot). It refuses, changing nothing, when the record is missing (a server set up by an earlier vStacklet version), damaged or from another server. It shows the full plan first, including any sites and databases it would delete, and goes ahead only on the word yes. A lock stops a second rollback, a dropped connection does not stop this one, and the run is logged in /root/vstacklet. The install markers are cleared, so the installer can run again, only when nothing differs from the record afterwards.
 # @nooptions
 # @noargs
 #
@@ -490,6 +500,151 @@ vstacklet::rollback::versions_restore() {
 	return "${rc}"
 }
 
+################################################################################
+# @name: vstacklet::rollback::boot
+# @description: Undoes the bootstrap alone, from its own record (/root/vstacklet/pre-bootstrap), when the installer stopped before its first change (an option or check refused, or the owner left at the prompt), so there is no install record. It removes the packages the bootstrap added, except boot, kernel, SSH and package-manager packages (sudo among them) and any that a package installed since depends on, and a simulated purge must remove nothing else; it puts back the manual marks the bootstrap changed, and /root/.bashrc unless the file was missing before the bootstrap or was edited after it. The vStacklet command, its folders and the empty /backup folders stay, as after a full rollback. It shows the plan first and goes ahead only on the word yes. The record is kept afterwards as /root/vstacklet/pre-bootstrap.undone; the next bootstrap records the server afresh.
+################################################################################
+# @script-note: the bootstrap can be undone when there is no install record, nothing of the installer started (no /etc/vstacklet) and the bootstrap's record is whole; its age does not matter, since only what the bootstrap itself added is removed
+vstacklet::rollback::boot_ready() {
+	[[ ! -e /root/vstacklet/baseline && ! -L /root/vstacklet/baseline && ! -e /etc/vstacklet && ! -L /etc/vstacklet ]] || return 1
+	[[ -d /root/vstacklet && ! -L /root/vstacklet && $(stat -c '%u %a' /root/vstacklet) == "0 700" ]] || return 1
+	vstacklet::rollback::pre_intact /root/vstacklet/pre-bootstrap
+}
+
+# @script-note: the bootstrap's additions still installed (dpkg's names)
+vstacklet::rollback::boot_added() {
+	local -x LC_ALL=C
+	local pre=/root/vstacklet/pre-bootstrap
+	comm -23 <(sort -u "${pre}/packages.after") <(sort -u "${pre}/packages") | comm -12 - <(vstacklet::rollback::installed)
+}
+
+vstacklet::rollback::boot_plan() {
+	local -x LC_ALL=C
+	local - p out at
+	set -o pipefail
+	local pre=/root/vstacklet/pre-bootstrap
+	local -a added=() cand=() need=() lost=()
+	declare -ga bt_purge=() bt_kept=() bt_needed=() bt_auto=() bt_manual=()
+	declare -g bt_bashrc=""
+	mapfile -t added < <(vstacklet::rollback::boot_added)
+	for p in "${added[@]}"; do
+		if vstacklet::rollback::system_pkg "${p}"; then bt_kept+=("${p}"); else cand+=("${p}"); fi
+	done
+	# @script-note: everything installed now except the candidates is kept, so a package installed since the bootstrap keeps what it depends on
+	((${#cand[@]})) && mapfile -t need < <(vstacklet::rollback::needed <(vstacklet::rollback::installed | comm -23 - <(printf '%s\n' "${cand[@]}" | sort -u)) "${cand[@]}")
+	for p in "${cand[@]}"; do
+		if printf '%s\n' "${need[@]}" | grep -qxF -- "${p%%:*}"; then bt_needed+=("${p}"); else bt_purge+=("${p}"); fi
+	done
+	if ((${#bt_purge[@]})); then
+		if ! out="$(apt-get -s purge "${bt_purge[@]}" 2>&1)"; then
+			vstacklet::shell::text::error "apt could not plan the removal of the packages the bootstrap added; nothing was changed."
+			printf '%s\n' "${out}" | tail -n 5
+			return 1
+		fi
+		mapfile -t lost < <(printf '%s\n' "${out}" | awk '$1 == "Purg" || $1 == "Remv" {print $2}' | sed 's/:.*//' | sort -u | comm -23 - <(printf '%s\n' "${bt_purge[@]%%:*}" | sort -u))
+		if ((${#lost[@]})); then
+			vstacklet::shell::text::error "removing the packages the bootstrap added would also remove packages it did not add: ${lost[*]}. Nothing was changed."
+			return 1
+		fi
+	fi
+	# @script-note: manual marks keep apt-mark's names: those the bootstrap set that are still set go back to auto (a package being removed needs none), those it cleared that are installed and auto now go back to manual
+	mapfile -t bt_auto < <(comm -23 <(sort -u "${pre}/packages.manual.after") <(sort -u "${pre}/packages.manual") | comm -12 - <(apt-mark showmanual | sort -u) | comm -23 - <(printf '%s\n' "${bt_purge[@]%%:*}" | sort -u))
+	mapfile -t bt_manual < <(comm -13 <(sort -u "${pre}/packages.manual.after") <(sort -u "${pre}/packages.manual") | comm -12 - <(dpkg-query -W -f='${Package}\n' | sort -u) | comm -23 - <(apt-mark showmanual | sort -u))
+	if [[ ! -f ${pre}/files_root_.bashrc ]]; then
+		bt_bashrc=missing
+	elif cmp -s "${pre}/files_root_.bashrc" /root/.bashrc; then
+		bt_bashrc=same
+	elif [[ -f ${pre}/files_root_.bashrc.after ]] && cmp -s "${pre}/files_root_.bashrc.after" /root/.bashrc; then
+		bt_bashrc=restore
+	else
+		bt_bashrc=edited
+	fi
+	[[ ${1-} == "quiet" ]] && return 0
+	at="$(sed -n 's/^recorded=//p' "${pre}/complete")"
+	vstacklet::shell::misc::nl
+	vstacklet::shell::text::white "No install record was found: the installer stopped before its first change. vStacklet will undo the bootstrap from its own record of this server ($(date -d "@${at}" '+%F %H:%M %Z')), so the server is as it was before the bootstrap added its tools; anything installed since stays. It will:"
+	vstacklet::shell::text::white " - remove ${#bt_purge[@]} packages the bootstrap added: ${bt_purge[*]:-none}"
+	((${#bt_kept[@]})) && vstacklet::shell::text::white " - leave in place ${#bt_kept[@]} boot, kernel, SSH or package-manager packages the bootstrap added (remove them yourself if you do not want them): ${bt_kept[*]}"
+	((${#bt_needed[@]})) && vstacklet::shell::text::white " - leave in place ${#bt_needed[@]} packages the bootstrap added that packages installed since need: ${bt_needed[*]}"
+	vstacklet::shell::text::white " - put back the manual marks the bootstrap changed: to auto ${bt_auto[*]:-none}; to manual ${bt_manual[*]:-none}"
+	case "${bt_bashrc}" in
+	restore) vstacklet::shell::text::white " - restore /root/.bashrc from before the bootstrap (it removes the bootstrap's TERM line)" ;;
+	missing) vstacklet::shell::text::white " - keep /root/.bashrc as it is, with the bootstrap's TERM line (export TERM=xterm): the file was missing before the bootstrap" ;;
+	edited) vstacklet::shell::text::white " - keep /root/.bashrc as it is, with the bootstrap's TERM line (export TERM=xterm): the file was edited after the bootstrap" ;;
+	esac
+	vstacklet::shell::text::white " - keep the vStacklet command and its folders (/opt/vstacklet, /usr/local/bin/vstacklet, /root/vstacklet) and the empty /backup folders, as a full rollback does"
+	return 0
+}
+
+vstacklet::rollback::boot_restore() {
+	local -x LC_ALL=C DEBIAN_FRONTEND=noninteractive
+	local - p rc=0 left marks bashrc_left=0
+	set -o pipefail
+	local pre=/root/vstacklet/pre-bootstrap
+	local -a apt_opts=(-y -o DPkg::Lock::Timeout=300 -o Dpkg::Options::=--force-confdef -o Dpkg::Options::=--force-confold) now=()
+	vstacklet::rollback::boot_ready || { vstacklet::shell::text::error "the bootstrap's record changed after it was checked; nothing was changed." && return 1; }
+	if [[ -n $(dpkg --audit 2>&1) ]]; then
+		vstacklet::shell::text::error "a package operation is unfinished (dpkg --audit lists it); finish it with dpkg --configure -a, then run vstacklet --rollback again. Nothing was changed."
+		return 1
+	fi
+	vstacklet::rollback::boot_plan quiet || return 1
+	vstacklet::shell::text::white "removing the ${#bt_purge[@]} packages the bootstrap added ..."
+	if ((${#bt_purge[@]})); then
+		apt-get "${apt_opts[@]}" purge "${bt_purge[@]}" >/dev/null 2>&1 || { rc=1 && vstacklet::shell::text::warning "apt-get purge reported a problem; the comparison below shows what is left."; }
+	fi
+	vstacklet::shell::text::white "putting back the manual marks the bootstrap changed ..."
+	comm -12 <(printf '%s\n' "${bt_auto[@]}" | sort -u) <(apt-mark showmanual | sort -u) | xargs -r apt-mark auto >/dev/null 2>&1 || rc=1
+	comm -12 <(printf '%s\n' "${bt_manual[@]}" | sort -u) <(dpkg-query -W -f='${Package}\n' | sort -u) | xargs -r apt-mark manual >/dev/null 2>&1 || rc=1
+	if [[ ${bt_bashrc} == restore ]]; then
+		cp -a "${pre}/files_root_.bashrc" /root/.bashrc || rc=1
+		vstacklet::shell::text::white " - restored /root/.bashrc"
+	fi
+	apt-get -y autoclean >/dev/null 2>&1
+	# @script-note: compare with the bootstrap's record, so "undone" means nothing it changed is left, apart from what the plan keeps on purpose
+	mapfile -t now < <(vstacklet::rollback::boot_added)
+	left="$(printf '%s\n' "${now[@]}" | grep -vxF -f <(printf '%s\n' "${bt_kept[@]}" "${bt_needed[@]}" | grep .) | grep -c . || true)"
+	marks=$(($(comm -12 <(printf '%s\n' "${bt_auto[@]}" | sort -u) <(apt-mark showmanual | sort -u) | grep -c . || true) + $(comm -23 <(printf '%s\n' "${bt_manual[@]}" | sort -u) <(apt-mark showmanual | sort -u) | grep -c . || true)))
+	if [[ ${bt_bashrc} == restore ]] && ! cmp -s "${pre}/files_root_.bashrc" /root/.bashrc; then bashrc_left=1; fi
+	vstacklet::shell::text::white "differences from the bootstrap's record: packages it added ${left} still installed (${#bt_kept[@]} boot or system and ${#bt_needed[@]} needed by packages installed since left in place on purpose), manual marks ${marks}, /root/.bashrc ${bashrc_left}"
+	[[ ${rc} -eq 0 && ${left} -eq 0 && ${marks} -eq 0 && ${bashrc_left} -eq 0 ]]
+}
+
+vstacklet::rollback::boot() {
+	local confirm rc=0 pre=/root/vstacklet/pre-bootstrap
+	vstacklet::rollback::boot_plan || exit 1
+	vstacklet::shell::misc::nl
+	vstacklet::shell::text::white "Type yes to undo the bootstrap as listed above (run this inside screen or tmux if your connection may drop):"
+	vstacklet::shell::text::white::sl "> "
+	read -r confirm || confirm=""
+	[[ ${confirm} == "yes" ]] || { vstacklet::shell::text::error "Rollback cancelled; nothing was changed." && exit 1; }
+	vstacklet::rollback::begin
+	if vstacklet::rollback::boot_restore; then
+		if ! { rm -rf "${pre}.undone" && mv "${pre}" "${pre}.undone"; }; then vstacklet::shell::text::warning "could not move ${pre} to ${pre}.undone; the next bootstrap records the server afresh all the same."; fi
+		vstacklet::shell::text::success "The bootstrap was undone: this server is as it was before the bootstrap added its tools. To install, run the bootstrap again; it adds back the tools it needs."
+	else
+		rc=1
+		vstacklet::shell::text::error "The undo stopped before the server matched the bootstrap's record (see above). Run vstacklet --rollback again, or rebuild the server from a fresh image."
+	fi
+	vstacklet::rollback::apt_resume
+	exit "${rc}"
+}
+
+# @script-note: after the word yes: one rollback at a time, a dropped connection does not stop it, the run is logged in /root/vstacklet, and apt's own timers and unattended-upgrades wait until it ends (vstacklet::rollback::apt_resume)
+vstacklet::rollback::begin() {
+	local u
+	local -a held=()
+	exec 9>/root/vstacklet/rollback.lock
+	flock -n 9 || { vstacklet::shell::text::error "a rollback is already running on this server." && exit 1; }
+	trap '' SIGHUP
+	declare -gi rollback_started=1
+	exec > >(tee -a "/root/vstacklet/rollback-$(date +%Y%m%d-%H%M%S).log") 2>&1
+	for u in apt-daily.timer apt-daily-upgrade.timer unattended-upgrades.service; do
+		systemctl is-active --quiet "${u}" 2>/dev/null && held+=("${u}")
+	done
+	((${#held[@]})) && systemctl stop "${held[@]}" >/dev/null 2>&1
+	return 0
+}
+
 vstacklet::rollback::apt_resume() {
 	local u
 	for u in apt-daily.timer apt-daily-upgrade.timer unattended-upgrades.service; do
@@ -498,12 +653,16 @@ vstacklet::rollback::apt_resume() {
 }
 
 vstacklet::rollback() {
-	local confirm u rc=0 from_pre=0
-	local -a held=()
+	local confirm rc=0 from_pre=0
 	[[ -f /root/vstacklet/baseline/source ]] && from_pre=1
 	if ! vstacklet::rollback::check; then
 		if [[ -e /root/vstacklet/baseline ]]; then
 			vstacklet::shell::text::error "this server's install record (/root/vstacklet/baseline) is damaged or belongs to another server; nothing was changed. Rebuild the server from a fresh image."
+		elif vstacklet::rollback::boot_ready; then
+			vstacklet::rollback::boot
+		elif [[ ! -e /etc/vstacklet && -d /root/vstacklet/pre-bootstrap.undone && ! -e /root/vstacklet/pre-bootstrap ]]; then
+			vstacklet::shell::text::white "The bootstrap was already undone and nothing was installed since, so there is nothing to roll back; nothing was changed. To install, run the bootstrap again."
+			exit 0
 		else
 			vstacklet::shell::text::error "No install record was found on this server (it was set up by an earlier vStacklet version, or the record was removed). vStacklet 4 cannot roll it back safely; nothing was changed. Rebuild the server from a fresh image."
 		fi
@@ -515,15 +674,7 @@ vstacklet::rollback() {
 	vstacklet::shell::text::white::sl "> "
 	read -r confirm || confirm=""
 	[[ ${confirm} == "yes" ]] || { vstacklet::shell::text::error "Rollback cancelled; nothing was changed." && exit 1; }
-	exec 9>/root/vstacklet/rollback.lock
-	flock -n 9 || { vstacklet::shell::text::error "a rollback is already running on this server." && exit 1; }
-	trap '' SIGHUP
-	declare -gi rollback_started=1
-	exec > >(tee -a "/root/vstacklet/rollback-$(date +%Y%m%d-%H%M%S).log") 2>&1
-	for u in apt-daily.timer apt-daily-upgrade.timer unattended-upgrades.service; do
-		systemctl is-active --quiet "${u}" 2>/dev/null && held+=("${u}")
-	done
-	((${#held[@]})) && systemctl stop "${held[@]}" >/dev/null 2>&1
+	vstacklet::rollback::begin
 	if vstacklet::rollback::restore; then
 		rm -rf /root/vstacklet/setup_temp >/dev/null 2>&1
 		rm -f /opt/vstacklet/config/system/.install_complete "${VSTACKLET_MARKER}" "${VSTACKLET_STARTED}" >/dev/null 2>&1
