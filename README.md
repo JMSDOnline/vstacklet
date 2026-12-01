@@ -19,7 +19,7 @@
 
 | Debian | [![Debian 12 Supported](https://img.shields.io/badge/Debian%2012-supported-green.svg?style=flat-square)](https://github.com/JMSDOnline/vstacklet) | [![Debian 13 Supported](https://img.shields.io/badge/Debian%2013-supported-green.svg?style=flat-square)](https://github.com/JMSDOnline/vstacklet) |
 |--------------|--|--|
-| Ubuntu | [![Ubuntu 24.04 Not yet](https://img.shields.io/badge/Ubuntu%2024.04-not%20yet-lightgrey.svg?style=flat-square)](https://github.com/JMSDOnline/vstacklet) | [![Ubuntu 26.04 Not yet](https://img.shields.io/badge/Ubuntu%2026.04-not%20yet-lightgrey.svg?style=flat-square)](https://github.com/JMSDOnline/vstacklet) |
+| Ubuntu | [![Ubuntu 24.04 Supported](https://img.shields.io/badge/Ubuntu%2024.04-supported-green.svg?style=flat-square)](https://github.com/JMSDOnline/vstacklet) | [![Ubuntu 26.04 Not yet](https://img.shields.io/badge/Ubuntu%2026.04-not%20yet-lightgrey.svg?style=flat-square)](https://github.com/JMSDOnline/vstacklet) |
 
 </div>
 
@@ -52,15 +52,15 @@
 
 > [!WARNING]
 >
-> vStacklet 4.0 installs on Debian 12 (bookworm) and Debian 13 (trixie) only. Ubuntu 24.04 and 26.04 are not supported yet; the installer refuses them before making any change. Older releases (Ubuntu 16.04 to 22.04, Debian 8 to 11) are not supported.
+> vStacklet 4.0 installs on Debian 12 (bookworm), Debian 13 (trixie) and Ubuntu 24.04 (noble) only. Ubuntu 26.04 is not supported yet; the installer refuses it before making any change. Older releases (Ubuntu 16.04 to 22.04, Debian 8 to 11) are not supported.
 >
 > vStacklet is a utility for quickly getting a server with WordPress deployed. It is a full kit that installs what a WordPress server needs in one run, not a tool for installing components one at a time. If you are looking for a modular script, [Quick LEMP](https://github.com/jbradach/quick-lemp/) is the script that inspired vStacklet. Do note that Quick LEMP is not actively maintained and I wouldn't recommend using it for production use.
 
 ## What is vStacklet? <sup><sub>([Back to top](#vstacklet---a-buff-lemp-stack-kit))</sub></sup>
 
-vStacklet is a kit to quickly install a [LEMP Stack](https://lemp.io) and perform basic configurations of new Debian 12 and Debian 13 servers.
+vStacklet is a kit to quickly install a [LEMP Stack](https://lemp.io) and perform basic configurations of new Debian 12, Debian 13 and Ubuntu 24.04 servers.
 
-vStacklet 4.0 installs Nginx from nginx.org, your choice of PHP 8.3, 8.4 or 8.5, MariaDB from the release's own archive (10.11 on Debian 12, 11.8 on Debian 13) and WordPress. Varnish, phpMyAdmin, Sendmail, CSF, ionCube Loader, an FTP server, MySQL, PostgreSQL, Redis and Let's Encrypt certificates are not offered in vStacklet 4.0 (see [Not offered in vStacklet 4.0](#not-offered-in-vstacklet-40-back-to-top)).
+vStacklet 4.0 installs Nginx from nginx.org, your choice of PHP 8.3, 8.4 or 8.5, MariaDB from the release's own archive (10.11 on Debian 12 and Ubuntu 24.04, 11.8 on Debian 13) and WordPress. Varnish, phpMyAdmin, Sendmail, CSF, ionCube Loader, an FTP server, MySQL, PostgreSQL, Redis and Let's Encrypt certificates are not offered in vStacklet 4.0 (see [Not offered in vStacklet 4.0](#not-offered-in-vstacklet-40-back-to-top)).
 
 ---
 
@@ -78,7 +78,7 @@ vStacklet 4.0 installs Nginx from nginx.org, your choice of PHP 8.3, 8.4 or 8.5,
 - WordPress installed and staged in your web root (`-wp`).
 - With `-wp`, `wp-config.php` (it holds the database password) is set to mode 600, readable by the PHP-FPM user (`www-data`) only, and stays so whenever vStacklet adjusts the web root's permissions.
 - With `-wp`, Nginx refuses PHP files in uploads folders and blocks `xmlrpc.php`. Jetpack and other apps or tools that publish over XML-RPC need it: to allow it, remove the `xmlrpc.php` block from `/etc/nginx/restrictions.conf` and reload Nginx.
-- A firewall for IPv4 and IPv6 that drops inbound traffic except SSH (the ports sshd is set to and listens on, including a port moved with `-ssh`), HTTP and HTTPS (80 and 443, or the `-http` and `-https` ports); ping and other ICMP, DHCP replies and replies to the server's own connections pass, and outbound traffic is not limited. The rules are in their own chain, `vstacklet-input`, saved to `/etc/iptables/rules.v4` and `rules.v6`, which netfilter-persistent loads at boot. To open another port, for example 8080: `iptables -I vstacklet-input 1 -p tcp --dport 8080 -j ACCEPT`, the same with `ip6tables`, then save the rules with fail2ban stopped, so its bans are not saved with them: `systemctl stop fail2ban && netfilter-persistent save; systemctl start fail2ban`. A ban saved with the rules comes back at every boot beside the one fail2ban restores, and lifting the ban then leaves the saved copy in place. `vstacklet --rollback` removes the rules.
+- A firewall for IPv4 and IPv6 that drops inbound traffic except SSH (the ports sshd is set to and listens on, including a port moved with `-ssh`), HTTP and HTTPS (80 and 443, or the `-http` and `-https` ports); ping and other ICMP, DHCP replies and replies to the server's own connections pass, and outbound traffic is not limited. The rules are in their own chain, `vstacklet-input`, saved to `/etc/iptables/rules.v4` and `rules.v6`, which netfilter-persistent loads at boot. To open another port, for example 8080: `iptables -I vstacklet-input 1 -p tcp --dport 8080 -j ACCEPT`, the same with `ip6tables`, then save the rules with fail2ban stopped, so its bans are not saved with them: `systemctl stop fail2ban && netfilter-persistent save; systemctl start fail2ban`. A ban saved with the rules comes back at every boot beside the one fail2ban restores, and lifting the ban then leaves the saved copy in place. `vstacklet --rollback` removes the rules. The package that saves the rules (iptables-persistent) removes ufw: on a server where ufw is installed but inactive, as on a fresh Ubuntu, the installer says so and `vstacklet --rollback` reinstalls ufw; an active ufw stops the installer before it changes anything.
 - fail2ban for SSH: after repeated failed logins (fail2ban's defaults: 5 within 10 minutes) an address is refused on the SSH ports for 10 minutes, on IPv4 and IPv6. It follows the same SSH ports as the firewall, including a port moved with `-ssh`, and reads sshd's log from the systemd journal, so it works on servers without `/var/log/auth.log` (Debian 12 and 13 write none unless rsyslog is installed). The jail is `/etc/fail2ban/jail.d/vstacklet.local`; to change the ban time or retries, or after moving SSH to another port, edit it and run `systemctl restart fail2ban`. `fail2ban-client status sshd` lists banned addresses, and `fail2ban-client set sshd unbanip <address>` lifts a ban. Save firewall rules only with fail2ban stopped (see the firewall above). `vstacklet --rollback` removes fail2ban.
 - Vendor packages only with repository keys whose fingerprints vStacklet pins.
 - No Apache - Full throttle!
@@ -100,6 +100,7 @@ These options are not offered in vStacklet 4.0. Passing one stops the installer 
 - MySQL (`-mysql`, `-mysqlU`, `-mysqlPw`, `-mysqlP`), PostgreSQL (`-postgre` and its options) and Redis (`-redis` and its options)
 - Let's Encrypt certificates (`-d`, `--dns`) and the email they registered with (`-e`)
 - HHVM (`-hhvm`)
+- Moving SSH to another port (`-ssh`) on Ubuntu
 
 The 3.x helper tools `vs-backup` and `vs-perms` are not installed by vStacklet 4.0.
 
@@ -113,7 +114,7 @@ The 3.x helper tools `vs-backup` and `vs-perms` are not installed by vStacklet 4
 
 **You can review the setup script documentation [here](https://github.com/JMSDOnline/vstacklet/blob/main/docs/setup/vstacklet-server-stack.sh.md)**
 
-**Setup** must be run as **root** on a fresh **Debian 12** or **Debian 13** installation. **Stack** should be run on a server without any existing LEMP or LAMP components.
+**Setup** must be run as **root** on a fresh **Debian 12**, **Debian 13** or **Ubuntu 24.04** installation. **Stack** should be run on a server without any existing LEMP or LAMP components.
 
 ---
 
@@ -182,18 +183,18 @@ To view the available options, run the script with the `-h` option (`vstacklet -
 **A:** vStacklet is a utility for quickly getting a server with WordPress deployed. It is a full kit that installs what a WordPress server needs in one run, not a tool for installing components one at a time.
 
 **Q:** Which releases does vStacklet 4.0 support?<br>
-**A:** Debian 12 (bookworm) and Debian 13 (trixie). Ubuntu 24.04 and 26.04 are not supported yet; the installer refuses them before making any change. Older releases (Ubuntu 16.04 to 22.04, Debian 8 to 11) are not supported.
+**A:** Debian 12 (bookworm), Debian 13 (trixie) and Ubuntu 24.04 (noble). Ubuntu 26.04 is not supported yet; the installer refuses it before making any change. Older releases (Ubuntu 16.04 to 22.04, Debian 8 to 11) are not supported.
 > [!CAUTION]
 > Installing vStacklet on a release that has reached end of life is not recommended and may cause issues.
 
 **Q:** Which PHP versions can I choose?<br>
-**A:** PHP 8.3, 8.4 or 8.5 on Debian 12 and Debian 13. The installer refuses any other version before making any change.
+**A:** PHP 8.3, 8.4 or 8.5 on Debian 12, Debian 13 and Ubuntu 24.04. The installer refuses any other version before making any change.
 
 **Q:** Why is there no option to install Apache?<br>
 **A:** vStacklet is designed to be a lightweight and fast install. Apache is not included in the script as it is not needed. Nginx is a high-performance web server that is designed to be lightweight and fast. It is a better choice for most web applications. If you are having reservations about using Nginx due to the lack of familiarity, I would recommend using the script on a test server to get a feel for it. vStacklet will handle the setting up of the necessary configurations for you.
 
 **Q:** Did you say the script is actively maintained?<br>
-**A:** Yes, the script is actively maintained. Updates are added when stable and when I have time to sit down and test. vStacklet 4.0 is tested on Debian 12 and Debian 13 amd64 lab servers; arm64 installs but has not had the same test run yet. If you have any issues with the script, please let me know and I will do my best to fix them. If you have any suggestions for improvements, please let me know and I will do my best to implement them.
+**A:** Yes, the script is actively maintained. Updates are added when stable and when I have time to sit down and test. vStacklet 4.0 is tested on Debian 12, Debian 13 and Ubuntu 24.04 amd64 lab servers; arm64 installs but has not had the same test run yet. If you have any issues with the script, please let me know and I will do my best to fix them. If you have any suggestions for improvements, please let me know and I will do my best to implement them.
 
 **Q:** What happens when a vendor's repository key (nginx.org, Sury PHP) expires or changes?<br>
 **A:** vStacklet 4.0 installs vendor packages only with keys whose fingerprints it pins. When a pinned key is within 90 days of expiring, the installer says so during the package check and again in the end summary; after the vendor renews it, run `vstacklet --refresh-keys` to fetch the renewed key, which is accepted only if its fingerprint still matches. When a vendor replaces its key with a new one, vStacklet refuses it on purpose: update vStacklet to a version that pins the new key, then run `vstacklet --refresh-keys`.
@@ -225,13 +226,13 @@ The last 3.x release is the tag v3.1.2239, which is no longer maintained.
 
 - [x] OPcache, and the PHP Memcached extension (the Memcached server itself is not installed)
 - [x] Your choice of PHP 8.3, 8.4 or 8.5
-- [x] Debian 12 and Debian 13
+- [x] Debian 12, Debian 13 and Ubuntu 24.04
 - [x] Vendor repository keys pinned by fingerprint
 - [x] Rollback of a failed install
 - [x] Automagically build and setup a WordPress site
 - [x] A firewall for IPv4 and IPv6, inbound open on SSH, HTTP and HTTPS only
 - [x] fail2ban for SSH, on the SSH ports vStacklet sets
-- [ ] Ubuntu 24.04 and 26.04
+- [ ] Ubuntu 26.04
 - [ ] Let's Encrypt certificates, with DNS-based verification
 - [ ] Varnish
 - [ ] phpMyAdmin
@@ -249,7 +250,7 @@ Quick-Lemp is geared towards python based application installs and using default
 
 My focus was and is to provide a modified version for CMS and typical website server i.e;(WordPress, Joomla!, Drupal, Ghost, Magento ... etc ... ) installations, Updated/Modified/Customized Boilerplate templates to be more 'Nginx mainline' friendly; i.e http/2, as well as the ongoing use of static websites (which the original still handles splendidly!)
 
-vStacklet 4.0 installs on Debian 12 (bookworm) and Debian 13 (trixie). Ubuntu 24.04 (noble) and 26.04 (resolute) are not supported yet; the installer refuses them before making any change.
+vStacklet 4.0 installs on Debian 12 (bookworm), Debian 13 (trixie) and Ubuntu 24.04 (noble). Ubuntu 26.04 (resolute) is not supported yet; the installer refuses it before making any change.
 
 ---
 

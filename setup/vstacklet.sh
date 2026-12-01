@@ -9,7 +9,7 @@
 #
 # @path: /usr/local/bin/vstacklet
 #
-# @brief: This script is designed to be run as root on a fresh Debian 12 (bookworm) or Debian 13 (trixie) server. Ubuntu 24.04 and 26.04 are not supported yet. It records the server before adding its own tools, so `vstacklet --rollback` can remove them again. If you have any questions, comments, or suggestions, please feel free to open an issue on GitHub.
+# @brief: This script is designed to be run as root on a fresh Debian 12 (bookworm), Debian 13 (trixie) or Ubuntu 24.04 (noble) server. Ubuntu 26.04 is not supported yet. It records the server before adding its own tools, so `vstacklet --rollback` can remove them again. If you have any questions, comments, or suggestions, please feel free to open an issue on GitHub.
 #
 # - Documentation is available at: [/docs/](https://github.com/JMSDOnline/vstacklet/tree/main/docs)
 #   - :book: [vStacklet Documentation](https://github.com/JMSDOnline/vstacklet/blob/main/docs/setup/vstacklet.sh.md)
@@ -104,12 +104,12 @@ vstacklet::gate::system() {
 		[[ ${r_id} == "ubuntu" ]] && distro="Ubuntu"
 		return 0
 	done
-	vstacklet::gate::refuse "${os_id:-unknown} ${os_version:-unknown} is not supported. Supported: Debian 12 and 13 (Ubuntu 24.04 and 26.04 not yet). For Debian 11 or Ubuntu 20.04 and 22.04, the last 3.x release is the tag v3.1.2239, which is no longer maintained."
+	vstacklet::gate::refuse "${os_id:-unknown} ${os_version:-unknown} is not supported. Supported: Debian 12 and 13 and Ubuntu 24.04 (Ubuntu 26.04 not yet). For Debian 11 or Ubuntu 20.04 and 22.04, the last 3.x release is the tag v3.1.2239, which is no longer maintained."
 }
 # <<< vstacklet gate
-# @script-note: interim, until the Ubuntu pairs are proven: the 4.0 package sources only add vendor deb822 files (apt.sh), and Debian 12 and 13 are open; Ubuntu stops here before any change
+# @script-note: interim, until the Ubuntu 26.04 pairs are proven: Debian 12 and 13 and Ubuntu 24.04 are open; Ubuntu 26.04 stops here before any change
 vstacklet::gate::interim() {
-	[[ ${1-} == "bookworm" || ${1-} == "trixie" ]] || vstacklet::gate::refuse "vStacklet installs on Debian 12 and 13. Ubuntu 24.04 and 26.04 are not supported yet; vStacklet refuses them before making any change."
+	[[ ${1-} == "bookworm" || ${1-} == "trixie" || ${1-} == "noble" ]] || vstacklet::gate::refuse "vStacklet installs on Debian 12 and 13 and Ubuntu 24.04. Ubuntu 26.04 is not supported yet; vStacklet refuses it before making any change."
 }
 
 ##################################################################################

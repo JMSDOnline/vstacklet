@@ -2,9 +2,9 @@
 # vStacklet installer module: gate. Sourced by setup/vstacklet-server-stack.sh through its loader; defines functions only, nothing runs at load time.
 # shellcheck shell=bash disable=1091,2034,2068,2119,2154,2249,2312,2317
 
-# @script-note: interim, until the Ubuntu pairs are proven: the 4.0 package sources only add vendor deb822 files (apt.sh), and Debian 12 and 13 are open; Ubuntu stops here before any change
+# @script-note: interim, until the Ubuntu 26.04 pairs are proven: Debian 12 and 13 and Ubuntu 24.04 are open; Ubuntu 26.04 stops here before any change
 vstacklet::gate::interim() {
-	[[ ${1-} == "bookworm" || ${1-} == "trixie" ]] || vstacklet::gate::refuse "vStacklet installs on Debian 12 and 13. Ubuntu 24.04 and 26.04 are not supported yet; vStacklet refuses them before making any change."
+	[[ ${1-} == "bookworm" || ${1-} == "trixie" || ${1-} == "noble" ]] || vstacklet::gate::refuse "vStacklet installs on Debian 12 and 13 and Ubuntu 24.04. Ubuntu 26.04 is not supported yet; vStacklet refuses it before making any change."
 }
 
 ##################################################################################
@@ -116,6 +116,10 @@ vstacklet::gate::install() {
 	for t in gpg curl; do
 		command -v "${t}" >/dev/null 2>&1 || vstacklet::gate::refuse "${t} is not installed on this server; install it with apt-get install ${t}, then run vstacklet again."
 	done
+	# @script-note: iptables-persistent, which saves vStacklet's firewall, removes ufw; an active ufw holds the owner's own rules, so the install stops, while an inactive one (Ubuntu's default) is removed and vstacklet --rollback reinstalls it
+	if [[ $(dpkg-query -W -f='${Status}' ufw 2>/dev/null) == *"ok installed"* && $(LC_ALL=C ufw status 2>/dev/null) == *"Status: active"* ]]; then
+		vstacklet::gate::refuse "ufw is active on this server. vStacklet sets up its own firewall, and the package that saves it (iptables-persistent) removes ufw and its rules. Turn ufw off (ufw disable) to let vStacklet replace it, then run vstacklet again."
+	fi
 	# @script-note: apt's simulated install passes over a package dpkg left reinstall-required, so dpkg's own state is read first
 	why="$(vstacklet::rollback::dpkg_unfinished)" && vstacklet::gate::refuse "${why}"
 	vstacklet::apt::gate

@@ -45,7 +45,7 @@ What each installer option and each always-run step does in this build. Every ro
 | `webroot::set` | Runs as 3.x code, accepted because it only creates folders under /var/www, which the rollback removes |
 | `ssh::set` | See `-ssh` |
 | `ftp::set` | Does nothing in this build (`-ftp` is refused) |
-| `block::ssdp` | Runs as 3.x code on Debian, accepted because it adds one iptables rule the rollback removes; to be checked before any Ubuntu release opens (ufw) |
+| `block::ssdp` | Runs as 3.x code on Debian, accepted because it adds one iptables rule the rollback removes; on Ubuntu 24.04 the firewall package removes an inactive ufw (an active one is refused before any change), so the rule stands as on Debian |
 | `locale::set` | Rewritten for 4.0 |
 | `permissions::adjust` | Runs as 3.x code, accepted because it only changes ownership and modes under the web root |
 | Completion message and reboot | Rewritten for 4.0: no reboot without `-r` or an explicit yes |

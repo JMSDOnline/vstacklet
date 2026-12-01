@@ -265,16 +265,17 @@ vstacklet::apt::plan() {
 
 ##################################################################################
 # @name: vstacklet::apt::plan::check
-# @description: The rules every plan must meet: nothing removed; exactly the chosen PHP version, never another; PHP from the origin the matrix picks; nginx from nginx.org; no installed package replaced from a vendor unless the release's library list allows it.
+# @description: The rules every plan must meet: nothing removed but an inactive ufw (the gate refuses an active one; iptables-persistent removes it); exactly the chosen PHP version, never another; PHP from the origin the matrix picks; nginx from nginx.org; no installed package replaced from a vendor unless the release's library list allows it.
 ##################################################################################
 vstacklet::apt::plan::check() {
-	local plan="$1" fail="$2" name ver origin kind want_php os_o o n
+	local plan="$1" fail="$2" name ver origin kind want_php os_o o n removes
 	[[ ${distro} == "Debian" ]] && os_o="Debian" || os_o="Ubuntu"
 	[[ $(vstacklet::php::origin) == "sury" ]] && want_php="${VS_REPO_ORIGIN[sury]}" || want_php="${os_o}"
 	local -a bad=()
 	[[ -s ${plan} ]] || { "${fail}" "apt planned no packages; the package lists may be empty."; return 1; }
 	grep -q '^FAIL' "${plan}" && { "${fail}" "apt cannot install the package list on this server: $(cut -f2 "${plan}" | head -n 1)"; return 1; }
-	grep -q '^REMOVE' "${plan}" && { "${fail}" "installing would remove packages already on this server: $(awk -F'\t' '$1=="REMOVE"{printf "%s ", $2}' "${plan}")"; return 1; }
+	removes="$(awk -F'\t' '$1 == "REMOVE" && $2 !~ /^ufw(:|$)/ {printf "%s ", $2}' "${plan}")"
+	[[ -n ${removes} ]] && { "${fail}" "installing would remove packages already on this server: ${removes}"; return 1; }
 	while IFS=$'\t' read -r name ver origin kind; do
 		o="${origin%@*}" n="${origin#*@}"
 		# @script-note: a package from the release's own archive must come from this release (its own, -updates or -security suite), never from another release the server lists
@@ -338,6 +339,7 @@ vstacklet::apt::gate() {
 	((${#vs_php_skipped[@]})) && vstacklet::gate::notice "PHP ${php} extensions not offered here and skipped: ${vs_php_skipped[*]}."
 	vstacklet::apt::plan priv "${vs_packages[@]}" | LC_ALL=C sort >"${vs_apt_tmp}/plan.gate"
 	vstacklet::apt::plan::check "${vs_apt_tmp}/plan.gate" vstacklet::gate::refuse
+	awk -F'\t' '$1 == "REMOVE" && $2 ~ /^ufw(:|$)/ {f = 1} END {exit !f}' "${vs_apt_tmp}/plan.gate" && vstacklet::gate::notice "ufw is installed and inactive; the package that saves vStacklet's firewall (iptables-persistent) removes it, and vstacklet --rollback reinstalls it."
 	declare -g vs_plan_count
 	vs_plan_count="$(grep -cvE '^(FAIL|REMOVE)' "${vs_apt_tmp}/plan.gate")"
 	# @script-note: only the checked keys and the plan are needed from here on; the private lists and caches can be large and /tmp may be in RAM
