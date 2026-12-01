@@ -315,8 +315,8 @@ vstacklet::apt::gate() {
 		vstacklet::gate::refuse "apt could not update the package lists: $(printf '%s\n' "${out}" | grep -E '^(E|Err):' | head -n 3 | tr '\n' ' ')"
 	fi
 	vstacklet::apt::warnings "${out}" vstacklet::gate::refuse
-	# @script-note: the release's own suites, as apt sees them
-	pol="$(vstacklet::apt::priv apt-cache policy 2>/dev/null | awk '/^ +release / {o=""; n=""; c=""; m=split($2, a, ","); for (i=1;i<=m;i++) {if (a[i] ~ /^o=/) o=substr(a[i],3); if (a[i] ~ /^n=/) n=substr(a[i],3); if (a[i] ~ /^c=/) c=substr(a[i],3)}; print o "|" n "|" c}' | sort -u)"
+	# @script-note: the release's own suites, as apt sees them: Debian names a suite in its codename (n=trixie-security), Ubuntu in its archive (a=noble-security, n=noble), so both are read
+	pol="$(vstacklet::apt::priv apt-cache policy 2>/dev/null | awk '/^ +release / {o=""; n=""; s=""; c=""; m=split($2, a, ","); for (i=1;i<=m;i++) {if (a[i] ~ /^o=/) o=substr(a[i],3); if (a[i] ~ /^n=/) n=substr(a[i],3); if (a[i] ~ /^a=/) s=substr(a[i],3); if (a[i] ~ /^c=/) c=substr(a[i],3)}; print o "|" n "|" c; if (s != "" && s != n) print o "|" s "|" c}' | sort -u)"
 	[[ ${distro} == "Debian" ]] && os_o="Debian" || os_o="Ubuntu"
 	for line in "${os_o}|${codename}|main" "${os_o}|${codename}-security|main"; do
 		grep -qxF "${line}" <<<"${pol}" || missing+=("${line#*|}")
