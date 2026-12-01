@@ -3,15 +3,17 @@
 
 ---
 
-vStacklet 4.0 installs and configures a LEMP stack and WordPress on a fresh Debian 12 (bookworm) or Debian 13 (trixie) server, run as root. Ubuntu 24.04 and 26.04 are not supported yet; the installer refuses them, and every option it does not offer, before making any change. The bootstrap (setup/vstacklet.sh) installs this script as the `vstacklet` command; its functions live in setup/lib/, one file per area, and the loader accepts only the files whose SHA-256 it pins.
+vStacklet 4.0 installs and configures a LEMP stack and WordPress on a fresh Debian 12 (bookworm), Debian 13 (trixie) or Ubuntu 24.04 (noble) server, run as root. Ubuntu 26.04 is not supported yet; the installer refuses it, and every option it does not offer, before making any change. The bootstrap (setup/vstacklet.sh) installs this script as the `vstacklet` command; its functions live in setup/lib/, one file per area, and the loader accepts only the files whose SHA-256 it pins.
 
 ---
 
 vStacklet 4.0 installs and configures the following:
 - Nginx from nginx.org, with HTTP/2 and IPv6, and a self-signed certificate on 443 to start with
 - PHP 8.3, 8.4 (default) or 8.5 (FPM); with OPcache, and the Memcached, igbinary and Imagick PHP extensions where the release offers them
-- MariaDB from the release's own archive (10.11 on Debian 12, 11.8 on Debian 13), with a database and user staged for WordPress
+- MariaDB from the release's own archive (10.11 on Debian 12 and Ubuntu 24.04, 11.8 on Debian 13), with a database and user staged for WordPress
 - WordPress, staged in your web root
+- A firewall for IPv4 and IPv6 that drops inbound traffic except SSH, HTTP and HTTPS, saved for netfilter-persistent
+- fail2ban for SSH, on the SSH ports vStacklet sets
 
 ---
 
@@ -56,11 +58,11 @@ Not offered in vStacklet 4.0 (refused before any change): -e, --email; -d, --dom
 
 ---
 
-Rollback: `vstacklet --rollback` lists what it will do and asks before changing anything. It also works after a release leaves regular support, while its packages are still on the Debian mirrors; once a release has moved to archive.debian.org, it cannot restore the release's package sources, and the server must be rebuilt from a fresh image. A server upgraded to a new release since its install cannot be rolled back.
+Rollback: `vstacklet --rollback` lists what it will do and asks before changing anything; the README's rollback item says what it removes and what stays. It also works after a release leaves regular support, while its packages are still on the Debian mirrors; once a release has moved to archive.debian.org, it cannot restore the release's package sources, and the server must be rebuilt from a fresh image. A server upgraded to a new release since its install cannot be rolled back.
 
 ---
 
-vStacklet 4.0 is tested on Debian 12 and Debian 13 amd64 lab servers; arm64 installs but has not had the same test run yet.
+vStacklet 4.0 is tested on Debian 12, Debian 13 and Ubuntu 24.04 amd64 lab servers; arm64 installs but has not had the same test run yet.
 
 ---
 
