@@ -412,21 +412,92 @@ vstacklet::setup::branch_gate() {
 	return 1
 }
 
-# @script-note: after the clone, checks the checkout in DIR again (a branch can move between the two reads); a checkout that isn't vStacklet 4 is removed, and the refusal says what the bootstrap had already done
-# PATH is "update" (an existing checkout is being replaced; the caller says it was kept) or "fresh"; UPGRADED is set when this run upgraded a fresh server; RECORDED when /root/vstacklet/pre-bootstrap holds this run's record
+# @script-note: after the clone, checks the checkout in DIR again (a branch can move between the two reads); a checkout that isn't vStacklet 4 is removed and refused; the caller says what happens to the rest (the old checkout kept, or the bootstrap's own changes undone)
 vstacklet::setup::clone_ok() {
-	local dir="${1}" branch="${2}" path="${3-fresh}" upgraded="${4-}" recorded="${5-}" found done=""
+	local dir="${1}" branch="${2}" found
 	found="$(vstacklet::setup::version_of "${dir}/setup/vstacklet-server-stack.sh")" || found=""
 	vstacklet::setup::is_v4 "${found}" && return 0
 	rm -rf "${dir}"
-	if [[ ${path} == "update" ]]; then
-		printf -- "%s\n" "Error: Branch '${branch}' changed while installing and now $(vstacklet::setup::holds "${found}"); this bootstrap installs vStacklet 4 only, so the new checkout was removed."
+	printf -- "%s\n" "Error: Branch '${branch}' changed while installing and now $(vstacklet::setup::holds "${found}"); this bootstrap installs vStacklet 4 only, so the new checkout was removed."
+	return 1
+}
+
+# @script-note: boot, kernel, SSH and package-manager packages the bootstrap added stay when it undoes itself; the same rule as vstacklet::rollback::system_pkg in setup/lib/rollback.sh (developer_resources/test-bootstrap-record.sh checks the two match)
+vstacklet::setup::system_pkg() {
+	[[ ${1%%:*} =~ ^(linux-(image|modules|headers)|linux-.*-signed|grub|shim|initramfs-tools|firmware-|openssh-|systemd|cloud-init|qemu-guest-agent|sudo$|apt$|dpkg$) ]]
+}
+
+# @script-note: when a fresh bootstrap stops after installing its tools and before the vstacklet command is in place (the clone failed, or the checkout was refused), no vstacklet command is left to undo it, so it undoes itself from its own record before it exits: it removes the packages it added (boot, kernel, SSH and package-manager packages stay, and nothing is removed when a simulated purge would take another package with them), puts back the manual marks it changed and /root/.bashrc (removed when this run created it), and removes the folders this run created (MADE: /root/vstacklet and the /backup folders, each only when empty) and its record; the package upgrades it ran stay. FRESH is set when this run recorded the server (a fresh server); without it the line says what the bootstrap did and nothing is undone
+vstacklet::setup::undo() {
+	local -x LC_ALL=C DEBIAN_FRONTEND=noninteractive
+	local -
+	set -o pipefail
+	local fresh="${1-}" p=/root/vstacklet/pre-bootstrap out i did="" fail=""
+	local -a made=("${@:2}") added=() purge=() kept=() lost=() auto=() manual=() left=()
+	local -a apt_opts=(-y -o DPkg::Lock::Timeout=300 -o Dpkg::Options::=--force-confdef -o Dpkg::Options::=--force-confold)
+	if [[ -z ${fresh} ]]; then
+		printf -- "%s\n" "The bootstrap had already installed any of its tools that were missing and created /backup; nothing else was installed."
+		return 0
+	fi
+	if [[ -L ${p} || ! -f ${p}/packages || ! -s ${p}/packages.after || ! -s ${p}/packages.manual || ! -s ${p}/packages.manual.after ]]; then
+		printf -- "%s\n" "The bootstrap had already upgraded this server's packages, installed any of its tools that were missing and created /backup; its record of this server is incomplete, so it cannot undo them and left them in place. Nothing else was installed."
 		return 1
 	fi
-	if [[ -n ${upgraded} ]]; then done="upgraded this server's packages, installed any of its tools that were missing and created /backup"; else done="installed any of its tools that were missing and created /backup"; fi
-	[[ -n ${recorded} ]] && done="${done}, and recorded this server in /root/vstacklet/pre-bootstrap"
-	printf -- "%s\n" "Error: Branch '${branch}' changed while installing and now $(vstacklet::setup::holds "${found}"); this bootstrap installs vStacklet 4 only, so the new checkout was removed. The bootstrap had already ${done}; nothing else was installed."
-	return 1
+	# @script-note: the packages this run added that are still installed (dpkg's names)
+	mapfile -t added < <(comm -23 <(sort -u "${p}/packages.after") <(sort -u "${p}/packages") | comm -12 - <(vstacklet::setup::installed))
+	for i in "${added[@]}"; do
+		if vstacklet::setup::system_pkg "${i}"; then kept+=("${i}"); else purge+=("${i}"); fi
+	done
+	if ((${#purge[@]})); then
+		if ! out="$(apt-get -s purge "${purge[@]}" 2>&1)"; then
+			fail="apt could not plan their removal"
+		else
+			mapfile -t lost < <(printf '%s\n' "${out}" | awk '$1 == "Purg" || $1 == "Remv" {print $2}' | sed 's/:.*//' | sort -u | comm -23 - <(printf '%s\n' "${purge[@]%%:*}" | sort -u))
+			((${#lost[@]})) && fail="removing them would also remove packages it did not install: ${lost[*]}"
+		fi
+		if [[ -z ${fail} ]]; then
+			if apt-get "${apt_opts[@]}" purge "${purge[@]}" >/dev/null 2>&1; then did="removed the ${#purge[@]} packages it had installed (${purge[*]})"; else fail="apt-get purge reported a problem"; fi
+		fi
+	fi
+	# @script-note: manual marks keep apt-mark's names: those this run set go back to auto, those it cleared go back to manual
+	mapfile -t auto < <(comm -23 <(sort -u "${p}/packages.manual.after") <(sort -u "${p}/packages.manual") | comm -12 - <(apt-mark showmanual | sort -u))
+	mapfile -t manual < <(comm -13 <(sort -u "${p}/packages.manual.after") <(sort -u "${p}/packages.manual") | comm -12 - <(dpkg-query -W -f='${Package}\n' | sort -u) | comm -23 - <(apt-mark showmanual | sort -u))
+	if ((${#auto[@]} + ${#manual[@]})); then
+		if { ((${#auto[@]} == 0)) || apt-mark auto "${auto[@]}" >/dev/null 2>&1; } && { ((${#manual[@]} == 0)) || apt-mark manual "${manual[@]}" >/dev/null 2>&1; }; then did="${did:+${did}, }put back the manual marks it changed (${auto[*]:+to auto ${auto[*]}}${auto[*]:+${manual[*]:+; }}${manual[*]:+to manual ${manual[*]}})"; else fail="${fail:+${fail}; }apt-mark could not put back the manual marks"; fi
+	fi
+	# @script-note: /root/.bashrc goes back to its copy from before this run when it still holds what this run left (removed when this run created it); a file changed meanwhile is kept
+	if [[ -f ${p}/files_root_.bashrc ]] && cmp -s "${p}/files_root_.bashrc" /root/.bashrc; then
+		:
+	elif [[ ! -f ${p}/files_root_.bashrc && ! -e /root/.bashrc ]]; then
+		:
+	elif [[ -f ${p}/files_root_.bashrc.after ]] && cmp -s "${p}/files_root_.bashrc.after" /root/.bashrc; then
+		if [[ -f ${p}/files_root_.bashrc ]]; then
+			if cp -a "${p}/files_root_.bashrc" /root/.bashrc; then did="${did:+${did}, }put back /root/.bashrc"; else fail="${fail:+${fail}; }/root/.bashrc could not be put back"; fi
+		else
+			if rm -f /root/.bashrc; then did="${did:+${did}, }removed the /root/.bashrc it created"; else fail="${fail:+${fail}; }/root/.bashrc could not be removed"; fi
+		fi
+	else
+		did="${did:+${did}, }kept /root/.bashrc with its TERM line (export TERM=xterm), since the file changed while it ran"
+	fi
+	mapfile -t left < <(comm -12 <(printf '%s\n' "${added[@]}" | grep . | sort -u) <(vstacklet::setup::installed) | grep -vxF -f <(printf '%s\n' "${kept[@]}" | grep .))
+	for ((i = ${#made[@]} - 1; i >= 0; i--)); do
+		if [[ ${made[i]} == /backup* ]]; then rmdir "${made[i]}" 2>/dev/null; fi
+	done
+	if [[ -n ${fail} || ${#left[@]} -gt 0 ]]; then
+		printf -- "%s\n" "The bootstrap had already upgraded this server's packages, installed any of its tools that were missing and created /backup, and could not undo all of it (${fail:-apt-get purge left some of them installed}). ${did:+It ${did}. }${left[*]:+Still installed from this run: ${left[*]}; remove them with: apt-get purge ${left[*]}. }Its record of this server is in ${p}. Nothing else was installed."
+		return 1
+	fi
+	rm -rf "${p}"
+	for ((i = ${#made[@]} - 1; i >= 0; i--)); do
+		if [[ ${made[i]} != /backup* ]]; then rmdir "${made[i]}" 2>/dev/null; fi
+	done
+	printf -- "%s\n" "The bootstrap undid its own changes: it ${did:+${did}, and }removed the folders it created and its record of this server.${kept[*]:+ It left in place ${#kept[@]} boot, kernel, SSH or package-manager packages it had installed (remove them yourself if you do not want them): ${kept[*]}.} The package upgrades it ran first stay; nothing else was changed."
+	return 0
+}
+
+# @script-note: installed and half-installed packages by dpkg's full name, sorted
+vstacklet::setup::installed() {
+	dpkg-query -W -f='${db:Status-Status} ${binary:Package}\n' | awk '$1 != "not-installed" && $1 != "config-files" {print $2}' | LC_ALL=C sort -u
 }
 
 # @script-note: adds "export TERM=xterm" to FILE once, as a line of its own: a file that doesn't end in a newline gets one first, and an exact line already there is left alone
@@ -505,8 +576,11 @@ vstacklet::setup::download() {
 		DEBIAN_FRONTEND=noninteractive apt-get -yqq -o DPkg::Lock::Timeout=300 -o Dpkg::Options::="--force-confdef" -o Dpkg::Options::="--force-confold" upgrade >/dev/null 2>&1 || { printf -- "%s\n" "Error: Unable to run apt-upgrade, please check your apt with 'apt -y update && apt -y upgrade'" && exit 1; }
 	fi
 	# @script-note: on a fresh server, record what is installed before the bootstrap adds its own tools; the installer's record uses it, so a rollback removes those tools too (tools that were already here stay)
-	local vs_pre_taken=""
+	local vs_pre_taken="" vs_p
+	# @script-note: the folders this run creates, so the bootstrap can remove them again when it undoes itself (vstacklet::setup::undo)
+	local -a vs_made=()
 	if [[ ! -e /root/vstacklet/baseline/complete && ! -e /etc/vstacklet ]]; then
+		[[ -e /root/vstacklet || -L /root/vstacklet ]] || vs_made+=(/root/vstacklet)
 		vstacklet::setup::pre_record || { printf -- "%s\n" "Error: Unable to record this server's packages in /root/vstacklet/pre-bootstrap before adding the bootstrap's tools; nothing was installed" && exit 1; }
 		vs_pre_taken=1
 	fi
@@ -524,6 +598,9 @@ vstacklet::setup::download() {
 	# @script-note: source the .bashrc
 	source "${HOME}/.bashrc"
 	# @script-note: create vstacklet & backup directory strucutre
+	for vs_p in /backup /backup/files /backup/databases; do
+		[[ -e ${vs_p} || -L ${vs_p} ]] || vs_made+=("${vs_p}")
+	done
 	mkdir -p /backup/{files,databases} || { printf -- "%s\n" "Error: Unable to create /backup/{files,databases}" && exit 1; }
 	# @script-note: download vStacklet
 	if [[ -d "${vstacklet_base_path}/.git" ]]; then
@@ -532,7 +609,7 @@ vstacklet::setup::download() {
 		vs_new="$(mktemp -d "${vstacklet_base_path%/*}/.vstacklet-new.XXXXXX")" || { printf -- "%s\n" "Error: Unable to create a temporary folder beside ${vstacklet_base_path}" && exit 1; }
 		chmod 755 "${vs_new}"
 		git clone --quiet --branch "${vstacklet_git_branch}" "${vstacklet_git}" "${vs_new}/vstacklet" || { rm -rf "${vs_new}"; printf -- "%s\n" "Error: Unable to update vStacklet from GitHub" && exit 1; }
-		vstacklet::setup::clone_ok "${vs_new}/vstacklet" "${vstacklet_git_branch}" update || { rm -rf "${vs_new}"; printf -- "%s\n" "The current ${vstacklet_base_path} was kept." && exit 1; }
+		vstacklet::setup::clone_ok "${vs_new}/vstacklet" "${vstacklet_git_branch}" || { rm -rf "${vs_new}"; printf -- "%s\n" "The current ${vstacklet_base_path} was kept." && exit 1; }
 		if [[ -d ${vstacklet_base_path}/config/system ]]; then
 			if ! { mkdir -p "${vs_new}/vstacklet/config/system" && cp -a "${vstacklet_base_path}/config/system/." "${vs_new}/vstacklet/config/system/"; }; then
 				rm -rf "${vs_new}"
@@ -556,8 +633,16 @@ vstacklet::setup::download() {
 	else
 		# @script-note: install vStacklet
 		[[ -d ${vstacklet_base_path} ]] && rm -rf "${vstacklet_base_path}"
-		git clone --quiet --branch "${vstacklet_git_branch}" "${vstacklet_git}" "${vstacklet_base_path}" || { printf -- "%s\n" "Error: Unable to clone vStacklet from GitHub" && exit 1; }
-		vstacklet::setup::clone_ok "${vstacklet_base_path}" "${vstacklet_git_branch}" fresh "${vs_pre_taken}" "$([[ -n ${vs_pre_taken} && -d /root/vstacklet/pre-bootstrap ]] && echo 1)" || exit 1
+		# @script-note: a failed clone or a refused checkout leaves no vstacklet command to undo the bootstrap with, so the bootstrap undoes itself before it exits
+		if ! git clone --quiet --branch "${vstacklet_git_branch}" "${vstacklet_git}" "${vstacklet_base_path}"; then
+			printf -- "%s\n" "Error: Unable to clone vStacklet from GitHub."
+			vstacklet::setup::undo "${vs_pre_taken}" "${vs_made[@]}"
+			exit 1
+		fi
+		if ! vstacklet::setup::clone_ok "${vstacklet_base_path}" "${vstacklet_git_branch}"; then
+			vstacklet::setup::undo "${vs_pre_taken}" "${vs_made[@]}"
+			exit 1
+		fi
 	fi
 	# @script-note: the 3.x tools (bin/backup/vs-backup, bin/www-permissions.sh) stay frozen for 3.x servers and are not installed here
 	# @script-note: send vStacklet server stack script to /usr/local/bin

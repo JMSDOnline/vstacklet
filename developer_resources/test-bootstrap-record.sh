@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # shellcheck disable=2016,2317
-# Checks offline: the bootstrap's TERM line is added once as a line of its own (vstacklet::setup::term_line), and the installer's record takes the bootstrap's earlier record only when it is valid (vstacklet::rollback::pre_ok), while the undo of a bootstrap after a refused install needs it whole at any age (vstacklet::rollback::pre_intact), and the branch guard reads the chosen branch's version before anything is installed and checks the checkout again after the clone (vstacklet::setup::branch_gate, clone_ok), and a server with a vStacklet 3.x install is refused before apt runs (vstacklet::setup::v3_gate).
+# Checks offline: the bootstrap's TERM line is added once as a line of its own (vstacklet::setup::term_line), and the installer's record takes the bootstrap's earlier record only when it is valid (vstacklet::rollback::pre_ok), while the undo of a bootstrap after a refused install needs it whole at any age (vstacklet::rollback::pre_intact), and the branch guard reads the chosen branch's version before anything is installed and checks the checkout again after the clone (vstacklet::setup::branch_gate, clone_ok), a fresh bootstrap that stops at the clone undoes its own changes (vstacklet::setup::undo), and a server with a vStacklet 3.x install is refused before apt runs (vstacklet::setup::v3_gate).
 # Usage: bash developer_resources/test-bootstrap-record.sh
 set -uo pipefail
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
@@ -184,12 +184,10 @@ co="${tmp}/checkout" && mkdir -p "${co}/setup" && cp "${fx}/four" "${co}/setup/v
 vstacklet::setup::clone_ok "${co}" devops >/dev/null && r=kept || r=refused
 check "after the clone, a vStacklet 4 checkout is kept" "kept $([[ -d ${co} ]] && echo there)" "${r} $([[ -d ${co} ]] && echo there)"
 cp "${fx}/three" "${co}/setup/vstacklet-server-stack.sh"
-o="$(vstacklet::setup::clone_ok "${co}" devops fresh 1 1)" && r=kept || r=refused
-check "after the clone, a branch that moved to vStacklet 3 is refused, its checkout removed, and the line says what the bootstrap had done" "refused gone Error: Branch 'devops' changed while installing and now holds vStacklet 3.1.1897; this bootstrap installs vStacklet 4 only, so the new checkout was removed. The bootstrap had already upgraded this server's packages, installed any of its tools that were missing and created /backup, and recorded this server in /root/vstacklet/pre-bootstrap; nothing else was installed." "${r} $([[ -d ${co} ]] && echo there || echo gone) ${o}"
-mkdir -p "${co}/setup" && cp "${fx}/three" "${co}/setup/vstacklet-server-stack.sh"
-check "after the clone on a server vStacklet already changed, the line names only the tools and /backup" "Error: Branch 'devops' changed while installing and now holds vStacklet 3.1.1897; this bootstrap installs vStacklet 4 only, so the new checkout was removed. The bootstrap had already installed any of its tools that were missing and created /backup; nothing else was installed." "$(vstacklet::setup::clone_ok "${co}" devops fresh)"
+o="$(vstacklet::setup::clone_ok "${co}" devops)" && r=kept || r=refused
+check "after the clone, a branch that moved to vStacklet 3 is refused and its checkout removed" "refused gone Error: Branch 'devops' changed while installing and now holds vStacklet 3.1.1897; this bootstrap installs vStacklet 4 only, so the new checkout was removed." "${r} $([[ -d ${co} ]] && echo there || echo gone) ${o}"
 mkdir -p "${co}/setup" && cp "${fx}/none" "${co}/setup/vstacklet-server-stack.sh"
-check "after the clone on the update path, the line says the checkout was removed and no more (the caller says the old one was kept)" "Error: Branch 'devops' changed while installing and now has no vStacklet version this bootstrap can read; this bootstrap installs vStacklet 4 only, so the new checkout was removed." "$(vstacklet::setup::clone_ok "${co}" devops update)"
+check "after the clone, a checkout with no version line is refused with its own words" "Error: Branch 'devops' changed while installing and now has no vStacklet version this bootstrap can read; this bootstrap installs vStacklet 4 only, so the new checkout was removed." "$(vstacklet::setup::clone_ok "${co}" devops)"
 check "the refusal never says to run the bootstrap again" "0" "$(grep -c 'Run the bootstrap again' "${here}/setup/vstacklet.sh")"
 mkdir -p "${co}/setup"
 vstacklet::setup::clone_ok "${co}" devops >/dev/null && r=kept || r=refused
@@ -223,6 +221,90 @@ check "the bootstrap runs the guard before its download step" "yes" "$([[ -n ${g
 vl="$(grep -n 'vstacklet::setup::v3_gate' <<<"${mainfn}" | head -1 | cut -d: -f1)"
 check "the bootstrap runs the 3.x guard before its download step" "yes" "$([[ -n ${vl} && -n ${dl} && ${vl} -lt ${dl} ]] && echo yes || echo no)"
 check "both clone paths check the checkout after the clone" "2" "$(grep -c 'vstacklet::setup::clone_ok "' "${here}/setup/vstacklet.sh")"
+dlfn="$(sed -n '/^vstacklet::setup::download() {$/,/^}$/p' "${here}/setup/vstacklet.sh")"
+check "the fresh path undoes the bootstrap after a failed clone and after a refused checkout" "2" "$(grep -c 'vstacklet::setup::undo "${vs_pre_taken}" "${vs_made\[@\]}"' <<<"${dlfn}")"
+check "the update path keeps the old checkout and undoes nothing" "1" "$(grep -c 'clone_ok "${vs_new}/vstacklet" "${vstacklet_git_branch}" || { rm -rf "${vs_new}"; printf -- "%s\\n" "The current ${vstacklet_base_path} was kept." && exit 1; }' <<<"${dlfn}")"
+check "the folders the bootstrap creates are noted before it creates them" "yes" "$(awk '/vs_made\+=\(\/root\/vstacklet\)/ {a = NR} /vstacklet::setup::pre_record \|\|/ {b = NR} /vs_made\+=\("\$\{vs_p\}"\)/ {c = NR} /mkdir -p \/backup/ {d = NR} END {print (a && b && c && d && a < b && c < d) ? "yes" : "no"}' <<<"${dlfn}")"
+
+# the undo: the bootstrap's own copy of the system-package rule matches the rollback's
+check "the bootstrap's system-package rule is the rollback's" "same" "$([[ $(sed -n '/^vstacklet::setup::system_pkg() {$/,/^}$/p' "${here}/setup/vstacklet.sh" | sed 1d) == "$(sed -n '/^vstacklet::rollback::system_pkg() {$/,/^}$/p' "${here}/setup/lib/rollback.sh" | sed 1d)" ]] && echo same || echo differs)"
+# the undo itself: the three functions alone, their /root and /backup paths moved into the test folder, with stand-ins for dpkg-query, apt-mark and apt-get that keep their state in files
+ut="${tmp}/undo"
+for fn in system_pkg installed undo; do sed -n "/^vstacklet::setup::${fn}() {\$/,/^}\$/p" "${here}/setup/vstacklet.sh"; done | sed -e "s#/root/#${ut}/root/#g" -e "s#/backup#${ut}/backup#g" >"${tmp}/undo.sh"
+# shellcheck source=/dev/null
+source "${tmp}/undo.sh"
+st="${tmp}/state"
+dpkg-query() { if [[ $* == *'${db:Status-Status}'* ]]; then sed 's/^/installed /' "${st}/installed"; else sed 's/:.*//' "${st}/installed"; fi; }
+apt-mark() {
+	local a="$1"; shift
+	case "${a}" in
+	showmanual) cat "${st}/manual" ;;
+	auto) printf '%s\n' "$@" | sort -u | comm -23 "${st}/manual" - >"${st}/m.new" && mv "${st}/m.new" "${st}/manual" ;;
+	manual) printf '%s\n' "$@" | sort -u -m - "${st}/manual" | sort -u >"${st}/m.new" && mv "${st}/m.new" "${st}/manual" ;;
+	esac
+}
+apt-get() {
+	local sim=0 a
+	local -a pk=()
+	for a in "$@"; do case "${a}" in -s) sim=1 ;; -*|purge|DPkg::*|Dpkg::*) ;; *) pk+=("${a}") ;; esac; done
+	if ((sim)); then printf 'Purg %s\n' "${pk[@]}"; cat "${st}/extra" 2>/dev/null; return "$(cat "${st}/sim_rc")"; fi
+	printf '%s\n' "${pk[@]}" >>"${st}/purged"
+	[[ $(cat "${st}/purge_rc") == 0 ]] || return 100
+	printf '%s\n' "${pk[@]}" | sort -u | comm -23 "${st}/installed" - >"${st}/i.new" && mv "${st}/i.new" "${st}/installed"
+	printf '%s\n' "${pk[@]%%:*}" | sort -u | comm -23 "${st}/manual" - >"${st}/m.new" && mv "${st}/m.new" "${st}/manual"
+}
+# a fresh server: apt base-files curl dpkg before (curl auto); the bootstrap added git, gnupg and sudo, marked curl and git manual and added the TERM line to .bashrc; BASHRC is before (keep a copy), missing (no file before) or edited (changed after the bootstrap)
+make_undo() {
+	local bashrc="${1:-before}"
+	rm -rf "${ut}" "${st}" && mkdir -p "${ut}/root/vstacklet/pre-bootstrap" "${ut}/backup/files" "${ut}/backup/databases" "${st}"
+	local q="${ut}/root/vstacklet/pre-bootstrap"
+	printf 'apt\nbase-files\ncurl\ndpkg\n' >"${q}/packages"; printf 'apt\n' >"${q}/packages.manual"
+	printf 'apt\nbase-files\ncurl\ndpkg\ngit\ngnupg\nsudo\n' >"${q}/packages.after"; printf 'apt\ncurl\ngit\n' >"${q}/packages.manual.after"
+	cp "${q}/packages.after" "${st}/installed"; cp "${q}/packages.manual.after" "${st}/manual"
+	printf '0\n' >"${st}/sim_rc"; printf '0\n' >"${st}/purge_rc"; : >"${st}/purged"
+	if [[ ${bashrc} != missing ]]; then printf 'alias ll=ls\n' >"${q}/files_root_.bashrc"; fi
+	{ cat "${q}/files_root_.bashrc" 2>/dev/null; printf 'export TERM=xterm\n'; } >"${q}/files_root_.bashrc.after"
+	cp "${q}/files_root_.bashrc.after" "${ut}/root/.bashrc"
+	if [[ ${bashrc} == edited ]]; then printf 'alias la=ls\n' >>"${ut}/root/.bashrc"; fi
+}
+made=("${ut}/root/vstacklet" "${ut}/backup" "${ut}/backup/files" "${ut}/backup/databases")
+# the output with the test folder taken out of its paths, so the lines read as on a server
+undo() { local o rc; o="$(vstacklet::setup::undo "$@" 2>&1)" && rc=0 || rc=$?; printf '%s\nrc=%s' "${o//${ut}/}" "${rc}"; }
+make_undo
+check "a fresh bootstrap stopped at the clone undoes itself and says what it did" "The bootstrap undid its own changes: it removed the 2 packages it had installed (git gnupg), put back the manual marks it changed (to auto curl), put back /root/.bashrc, and removed the folders it created and its record of this server. It left in place 1 boot, kernel, SSH or package-manager packages it had installed (remove them yourself if you do not want them): sudo. The package upgrades it ran first stay; nothing else was changed."$'\nrc=0' "$(undo 1 "${made[@]}")"
+check "its packages are gone, sudo stays" $'apt\nbase-files\ncurl\ndpkg\nsudo' "$(cat "${st}/installed")"
+check "the manual marks are as before" "apt" "$(cat "${st}/manual")"
+check "/root/.bashrc is as before" "alias ll=ls" "$(cat "${ut}/root/.bashrc")"
+check "the folders it created and its record are gone" "gone" "$([[ -e ${ut}/backup || -e ${ut}/root/vstacklet ]] && echo left || echo gone)"
+make_undo missing
+o="$(undo 1 "${made[@]}")"
+check "a /root/.bashrc the bootstrap created is removed" "removed gone" "$([[ ${o} == *", removed the /root/.bashrc it created, "* ]] && echo removed || echo "${o}") $([[ -e ${ut}/root/.bashrc ]] && echo there || echo gone)"
+make_undo edited
+o="$(undo 1 "${made[@]}")"
+check "a /root/.bashrc changed while it ran is kept and the line says so" "said kept" "$([[ ${o} == *"kept /root/.bashrc with its TERM line (export TERM=xterm), since the file changed while it ran"* ]] && echo said || echo "${o}") $(grep -qxF 'alias la=ls' "${ut}/root/.bashrc" && echo kept || echo lost)"
+make_undo
+: >"${ut}/backup/files/owner.tar"
+o="$(undo 1 "${made[@]}")"
+check "a /backup folder that holds a file stays, with the file" "kept" "$([[ -f ${ut}/backup/files/owner.tar ]] && echo kept || echo lost)"
+make_undo
+printf 'Remv curl [1]\n' >"${st}/extra"
+check "when a simulated purge would take another package, nothing is removed and the line names what is left" "The bootstrap had already upgraded this server's packages, installed any of its tools that were missing and created /backup, and could not undo all of it (removing them would also remove packages it did not install: curl). It put back the manual marks it changed (to auto curl git), put back /root/.bashrc. Still installed from this run: git gnupg; remove them with: apt-get purge git gnupg. Its record of this server is in /root/vstacklet/pre-bootstrap. Nothing else was installed."$'\nrc=1' "$(undo 1 "${made[@]}")"
+check "nothing was purged and the record stays" "0 kept" "$(grep -c . "${st}/purged") $([[ -d ${ut}/root/vstacklet/pre-bootstrap ]] && echo kept || echo gone)"
+make_undo
+printf '100\n' >"${st}/purge_rc"
+o="$(undo 1 "${made[@]}")"
+check "a purge that fails is reported with the packages left" "named rc=1" "$([[ ${o} == *"(apt-get purge reported a problem)"*"Still installed from this run: git gnupg; remove them with: apt-get purge git gnupg."* ]] && echo named || echo "${o}") ${o##*$'\n'}"
+make_undo
+printf '100\n' >"${st}/sim_rc"
+o="$(undo 1 "${made[@]}")"
+check "a purge apt cannot plan is not run" "planned-not 0" "$([[ ${o} == *"(apt could not plan their removal)"* ]] && echo planned-not || echo "${o}") $(grep -c . "${st}/purged")"
+make_undo
+check "on a server vStacklet already changed it undoes nothing and says what the bootstrap did" "The bootstrap had already installed any of its tools that were missing and created /backup; nothing else was installed."$'\nrc=0' "$(undo "" "${made[@]}")"
+check "and the tools stay" "git" "$(grep -x git "${st}/installed")"
+rm -f "${ut}/root/vstacklet/pre-bootstrap/packages.after"
+check "with an incomplete record it undoes nothing and says so" "The bootstrap had already upgraded this server's packages, installed any of its tools that were missing and created /backup; its record of this server is incomplete, so it cannot undo them and left them in place. Nothing else was installed."$'\nrc=1' "$(undo 1 "${made[@]}")"
+check "and nothing was purged" "0" "$(grep -c . "${st}/purged")"
+unset -f dpkg-query apt-mark apt-get
 
 printf '%s passed, %s failed\n' "${pass}" "${fail}"
 [[ ${fail} -eq 0 ]]
