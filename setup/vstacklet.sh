@@ -18,8 +18,10 @@
 # vStacklet 4.0 installs and configures the following:
 # - Nginx from nginx.org (HTTP server)
 # - PHP 8.3, 8.4 (default) or 8.5 (FPM)
-# - MariaDB from the release's own archive (10.11 on Debian 12, 11.8 on Debian 13)
+# - MariaDB from the release's own archive (10.11 on Debian 12 and Ubuntu 24.04, 11.8 on Debian 13)
 # - WordPress
+# - A firewall for IPv4 and IPv6, inbound open on SSH, HTTP and HTTPS only
+# - fail2ban for SSH
 #
 # @save_tasks:
 #  automated_versioning: false
@@ -114,7 +116,7 @@ vstacklet::gate::interim() {
 
 ##################################################################################
 # @name: vstacklet::environment::checkroot (1)
-# @description: Check if the user is root. [see function](https://github.com/JMSDOnline/vstacklet/blob/main/setup/vstacklet.sh#L66-L71)
+# @description: Check if the user is root. [see function](https://github.com/JMSDOnline/vstacklet/blob/main/setup/vstacklet.sh#L122-L127)
 # @break
 ##################################################################################
 vstacklet::environment::checkroot() {
@@ -126,7 +128,7 @@ vstacklet::environment::checkroot() {
 
 ##################################################################################
 # @name: vstacklet::environment::functions (2)
-# @description: Stage various functions for the setup environment. [see function](https://github.com/JMSDOnline/vstacklet/blob/main/setup/vstacklet.sh#L80-L245)
+# @description: Stage various functions for the setup environment. [see function](https://github.com/JMSDOnline/vstacklet/blob/main/setup/vstacklet.sh#L136-L290)
 #
 # ![@dev-note: This function is required](https://img.shields.io/badge/%40dev--note-This%20function%20is%20required-blue)
 # @break
@@ -289,7 +291,7 @@ vstacklet::environment::functions() {
 
 ##################################################################################
 # @name: vstacklet::setup::variables (3)
-# @description: Set the variables for the setup. [see function](https://github.com/JMSDOnline/vstacklet/blob/main/setup/vstacklet.sh#L254-L312)
+# @description: Set the variables for the setup. [see function](https://github.com/JMSDOnline/vstacklet/blob/main/setup/vstacklet.sh#L299-L352)
 #
 # notes: this script function is responsible for setting the variables for the setup.
 # @break
@@ -551,7 +553,7 @@ vstacklet::setup::pre_record_after() {
 
 ################################################################################
 # @name: vstacklet::setup::download() (4)
-# @description: Setup the environment and download vStacklet. [see function](https://github.com/JMSDOnline/vstacklet/blob/main/setup/vstacklet.sh#L337-L396)
+# @description: Setup the environment and download vStacklet. [see function](https://github.com/JMSDOnline/vstacklet/blob/main/setup/vstacklet.sh#L571-L674)
 #
 # notes:
 # - This script function is responsible for downloading vStacklet from GitHub and setting up the environment for the installation.
@@ -562,6 +564,7 @@ vstacklet::setup::pre_record_after() {
 #     ```bash
 #     curl sudo wget git gpg lsb-release bind9-dnsutils openssl bc
 #     ```
+# - On a fresh server, when the clone fails or the branch no longer holds vStacklet 4 after the check, it undoes its own changes before it stops: it removes the packages it installed (tools already on the server stay), puts back their manual marks and `/root/.bashrc`, and removes the `/backup` and `/root/vstacklet` folders it created and its record of the server; the package upgrades it ran first stay.
 #
 # @break
 ################################################################################
@@ -672,7 +675,7 @@ vstacklet::setup::download() {
 
 ##################################################################################
 # @name: vstacklet::setup::help()
-# @description: Display the help menu for the setup script. [see function](https://github.com/JMSDOnline/vstacklet/blob/main/setup/vstacklet.sh#L403-L424)
+# @description: Display the help menu for the setup script. [see function](https://github.com/JMSDOnline/vstacklet/blob/main/setup/vstacklet.sh#L681-L698)
 # @break
 ##################################################################################
 vstacklet::setup::help() {
@@ -696,7 +699,7 @@ EOF
 
 ##################################################################################
 # @name: vstacklet::setup::version()
-# @description: Display the version of vStacklet. [see function](https://github.com/JMSDOnline/vstacklet/blob/main/setup/vstacklet.sh#L431-L439)
+# @description: Display the version of vStacklet. [see function](https://github.com/JMSDOnline/vstacklet/blob/main/setup/vstacklet.sh#L705-L715)
 # @break
 ##################################################################################
 vstacklet::version::display() {
