@@ -398,6 +398,15 @@ vstacklet::rollback::restore() {
 		rm -f /etc/systemd/system/vstacklet-backup.timer /etc/systemd/system/vstacklet-backup.service || rc=1
 		vstacklet::shell::text::white " - the backup schedule (vstacklet-backup.timer) removed"
 	fi
+	# @script-note: the backup commands' lock folder; removed only while no backup command holds its lock
+	if [[ -d /run/vstacklet && ! -L /run/vstacklet ]]; then
+		if (flock -n 7 || exit 1) 7>/run/vstacklet/backup.lock; then
+			rm -rf /run/vstacklet || rc=1
+		else
+			vstacklet::shell::text::warning "a vstacklet backup, check or restore is still running (it holds /run/vstacklet/backup.lock); /run/vstacklet is left until it ends."
+			rc=1
+		fi
+	fi
 	# @script-note: the installer's firewall rules come out while iptables is still installed (the purge below may remove it, and the rules would stay live until a reboot)
 	vstacklet::shell::text::white "removing the installer's firewall rules ..."
 	while iptables -D INPUT -p udp -m udp --dport 1900 -j DROP 2>/dev/null; do :; done
