@@ -233,6 +233,11 @@ vstacklet::rollback::plan() {
 	if [[ -f /etc/vstacklet/phpmyadmin && ! -L /etc/vstacklet/phpmyadmin ]]; then
 		p="$(sed -n 's/^uid=//p' /etc/vstacklet/phpmyadmin | head -n 1)"
 		if grep -qx 'user=created' /etc/vstacklet/phpmyadmin && [[ ${p} =~ ^[0-9]+$ && $(getent passwd phpmyadmin | cut -d: -f3) == "${p}" ]]; then rb_pma_user="phpmyadmin" rb_pma_uid="${p}"; fi
+		# @script-note: an install stopped between useradd and the uid line: the user counts as -pma's only when its entry is exactly what -pma's useradd writes (a system uid, home /nonexistent, shell /usr/sbin/nologin)
+		if [[ -z ${p} ]] && grep -qx 'user=created' /etc/vstacklet/phpmyadmin && [[ $(getent passwd phpmyadmin | cut -d: -f6,7) == "/nonexistent:/usr/sbin/nologin" ]]; then
+			p="$(getent passwd phpmyadmin | cut -d: -f3)"
+			[[ ${p} =~ ^[0-9]+$ ]] && ((p < 1000)) && rb_pma_user="phpmyadmin" rb_pma_uid="${p}"
+		fi
 		p="$(sed -n 's/^pool=//p' /etc/vstacklet/phpmyadmin | head -n 1)"
 		[[ ${p} =~ ^/etc/php/[0-9]+\.[0-9]+/fpm/pool\.d/phpmyadmin\.conf$ && -f ${p} ]] && rb_pma_pool="${p}"
 	fi
@@ -410,7 +415,7 @@ vstacklet::rollback::restore() {
 		rm -f -- "${pma_pool}" || rc=1
 		vstacklet::shell::text::white " - phpMyAdmin's PHP pool ${pma_pool} removed"
 		u="${pma_pool#/etc/php/}" && u="php${u%%/*}-fpm"
-		systemctl try-restart "${u}" >/dev/null 2>&1 || rc=1
+		systemctl try-restart "${u}" >/dev/null 2>&1 || { rc=1 && vstacklet::shell::text::warning "${u} did not restart without phpMyAdmin's pool, so PHP sites from before the install may be down; see: systemctl status ${u}"; }
 	fi
 	# @script-note: the backup schedule's unit files are vStacklet's own, whatever the record lists; the backups in /backup/vstacklet and their key stay
 	if [[ -e /etc/systemd/system/vstacklet-backup.timer || -e /etc/systemd/system/vstacklet-backup.service ]]; then

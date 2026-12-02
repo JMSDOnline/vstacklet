@@ -121,7 +121,7 @@ vstacklet::gate::install() {
 		getent passwd "${VSTACKLET_PMA_USER}" >/dev/null 2>&1 && vstacklet::gate::refuse "a ${VSTACKLET_PMA_USER} user already exists; -pma creates it for phpMyAdmin's own PHP pool, on fresh servers only."
 		getent group "${VSTACKLET_PMA_USER}" >/dev/null 2>&1 && vstacklet::gate::refuse "a ${VSTACKLET_PMA_USER} group already exists; -pma creates it for phpMyAdmin's own PHP pool, on fresh servers only."
 		[[ -e /etc/php/${php}/fpm/pool.d/phpmyadmin.conf ]] && vstacklet::gate::refuse "/etc/php/${php}/fpm/pool.d/phpmyadmin.conf already exists; -pma writes phpMyAdmin's own PHP pool there, on fresh servers only."
-		[[ -z ${mariadb_user-}${mysql_user-}${wordpress-} ]] && vstacklet::gate::notice "-pma without -mariadbU, -mysqlU or -wp: no database account can sign in to phpMyAdmin until you make one (root signs in through the socket only); the install's last lines say how."
+		[[ -z ${mariadb_user-}${mysql_user-}${wordpress-} ]] && vstacklet::gate::notice "-pma without -mariadbU, -mysqlU or -wp: no database account can sign in to phpMyAdmin until you make one (root signs in through the socket only); the phpMyAdmin step's output and the README's phpMyAdmin item say how."
 	fi
 	local t why
 	for t in gpg curl; do

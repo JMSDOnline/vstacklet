@@ -225,7 +225,28 @@ GRANT ALL PRIVILEGES ON *.* TO 'name'@'localhost';
 
 phpMyAdmin stores no database user or password; its cookie secret is random to each server.
 
-phpMyAdmin runs in its own PHP pool as its own user (`phpmyadmin`), from `/opt/phpmyadmin` (owned by root), with its sessions, temporary files and PHP error log in `/var/lib/phpmyadmin`. vStacklet installs the release it pins (5.2.3) and does not update it afterwards; phpMyAdmin's home page tells you when a newer release is out. To update it yourself, download the new release from phpmyadmin.net, check its signature, and replace `/opt/phpmyadmin` with it, keeping your `config.inc.php`. `vstacklet --rollback` removes phpMyAdmin, its pool, its Nginx server block and its user.
+phpMyAdmin runs in its own PHP pool as its own user (`phpmyadmin`), from `/opt/phpmyadmin` (owned by root), with its sessions, temporary files and PHP error log in `/var/lib/phpmyadmin`. vStacklet installs the release it pins (5.2.3) and does not update it afterwards; phpMyAdmin's home page tells you when a newer release is out. `vstacklet --rollback` removes phpMyAdmin, its pool, its Nginx server block and its user.
+
+To update phpMyAdmin yourself, run these as root, with the new version in `v` and your PHP version in the last line. The signature check must print `Good signature` and, as the primary key fingerprint, `3D06 A59E CE73 0EB7 1B51 1C17 CE75 2F17 8259 BD92` (phpMyAdmin's release manager; phpMyAdmin's documentation lists it); stop if it does not. The configuration must stay owned by root, group phpmyadmin, mode 640, or phpMyAdmin cannot read it.
+
+```bash
+v=5.2.4
+cd "$(mktemp -d)" && mkdir -m 700 gnupg new
+curl -fsSO "https://files.phpmyadmin.net/phpMyAdmin/$v/phpMyAdmin-$v-all-languages.tar.gz"
+curl -fsSO "https://files.phpmyadmin.net/phpMyAdmin/$v/phpMyAdmin-$v-all-languages.tar.gz.asc"
+curl -fsSO https://files.phpmyadmin.net/phpmyadmin.keyring
+gpg --homedir gnupg --import phpmyadmin.keyring
+gpg --homedir gnupg --verify "phpMyAdmin-$v-all-languages.tar.gz.asc"
+tar -xzf "phpMyAdmin-$v-all-languages.tar.gz" -C new --strip-components=1 --no-same-owner
+rm -rf new/setup new/examples
+cp -p /opt/phpmyadmin/config.inc.php new/
+chown -R root:root new && find new -type d -exec chmod 755 {} + && find new -type f -exec chmod 644 {} +
+chown root:phpmyadmin new/config.inc.php && chmod 640 new/config.inc.php
+mv /opt/phpmyadmin /opt/phpmyadmin.old && mv new /opt/phpmyadmin
+systemctl restart php8.4-fpm
+```
+
+When the new release works, remove `/opt/phpmyadmin.old`. A later phpMyAdmin may need a newer PHP; its release notes say so.
 
 </details>
 

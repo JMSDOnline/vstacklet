@@ -30,19 +30,19 @@ vstacklet::phpmyadmin::fetch() {
 	d="${vs_apt_tmp}/phpmyadmin"
 	install -d -m 0700 "${d}" "${d}/gnupg" || vstacklet::gate::refuse "phpMyAdmin: could not prepare a private folder for the download."
 	f="phpMyAdmin-${v}-all-languages.tar.gz" u="https://files.phpmyadmin.net/phpMyAdmin/${v}"
-	curl -fsS --proto '=https' --tlsv1.2 --max-time 300 -o "${d}/${f}" "${u}/${f}" 2>/dev/null || vstacklet::gate::refuse "phpMyAdmin ${v} could not be downloaded from ${u}/${f}."
-	curl -fsS --proto '=https' --tlsv1.2 --max-time 120 -o "${d}/${f}.asc" "${u}/${f}.asc" 2>/dev/null || vstacklet::gate::refuse "the signature of phpMyAdmin ${v} could not be downloaded from ${u}/${f}.asc."
-	curl -fsS --proto '=https' --tlsv1.2 --max-time 120 -o "${d}/phpmyadmin.keyring" "https://files.phpmyadmin.net/phpmyadmin.keyring" 2>/dev/null || vstacklet::gate::refuse "phpMyAdmin's keyring could not be downloaded from files.phpmyadmin.net."
+	curl -fsS --proto '=https' --tlsv1.2 --max-time 300 -o "${d}/${f}" "${u}/${f}" 2>"${d}/curl.err" || vstacklet::gate::refuse "phpMyAdmin ${v} could not be downloaded from ${u}/${f} ($(head -n 1 "${d}/curl.err"))."
+	curl -fsS --proto '=https' --tlsv1.2 --max-time 120 -o "${d}/${f}.asc" "${u}/${f}.asc" 2>"${d}/curl.err" || vstacklet::gate::refuse "the signature of phpMyAdmin ${v} could not be downloaded from ${u}/${f}.asc ($(head -n 1 "${d}/curl.err"))."
+	curl -fsS --proto '=https' --tlsv1.2 --max-time 120 -o "${d}/phpmyadmin.keyring" "https://files.phpmyadmin.net/phpmyadmin.keyring" 2>"${d}/curl.err" || vstacklet::gate::refuse "phpMyAdmin's keyring could not be downloaded from files.phpmyadmin.net ($(head -n 1 "${d}/curl.err"))."
 	got="$(sha256sum "${d}/${f}" | cut -d' ' -f1)"
 	[[ ${got} == "${VSTACKLET_PMA_SHA256}" ]] || vstacklet::gate::refuse "the phpMyAdmin ${v} download does not match the SHA-256 vStacklet pins; nothing from it was used."
 	gpg --homedir "${d}/gnupg" --batch --quiet --no-autostart --import "${d}/phpmyadmin.keyring" >/dev/null 2>&1 || vstacklet::gate::refuse "phpMyAdmin's keyring could not be read."
 	gpg --homedir "${d}/gnupg" --batch --no-autostart --status-fd 1 --verify "${d}/${f}.asc" "${d}/${f}" >"${d}/verify" 2>/dev/null
 	gpgconf --homedir "${d}/gnupg" --kill all >/dev/null 2>&1
-	# @script-note: a good signature (GOODSIG, or EXPKEYSIG for a key that has since expired) by the pinned key, and no bad, revoked or failed one; VALIDSIG's last field is the signing key's primary fingerprint
-	kid="${VSTACKLET_PMA_KEY: -16}"
+	# @script-note: a good signature (GOODSIG, or EXPKEYSIG for a key that has since expired) by the pinned key, and no bad, revoked or failed one; VALIDSIG's third field is the fingerprint of the key that signed (the primary or a subkey), whose last 16 characters GOODSIG names, and its last field the primary fingerprint, which must be the pin
+	kid="$(awk '$2 == "VALIDSIG" {print substr($3, length($3) - 15); exit}' "${d}/verify")"
 	fpr="$(awk '$2 == "VALIDSIG" {print $NF; exit}' "${d}/verify")"
-	if [[ ${fpr} != "${VSTACKLET_PMA_KEY}" ]] || ! awk -v k="${kid}" '($2 == "GOODSIG" || $2 == "EXPKEYSIG") && $3 == k {f = 1} END {exit !f}' "${d}/verify" || awk '$2 ~ /^(BADSIG|ERRSIG|REVKEYSIG|KEYREVOKED)$/ {f = 1} END {exit !f}' "${d}/verify"; then
-		vstacklet::gate::refuse "the signature of phpMyAdmin ${v} is not a good signature by the key vStacklet pins (${VSTACKLET_PMA_KEY}); nothing from it was used."
+	if [[ ${fpr} != "${VSTACKLET_PMA_KEY}" || -z ${kid} ]] || ! awk -v k="${kid}" '($2 == "GOODSIG" || $2 == "EXPKEYSIG") && $3 == k {f = 1} END {exit !f}' "${d}/verify" || awk '$2 ~ /^(BADSIG|ERRSIG|REVKEYSIG|KEYREVOKED)$/ {f = 1} END {exit !f}' "${d}/verify"; then
+		vstacklet::gate::refuse "the signature of phpMyAdmin ${v} is not a good signature by the key vStacklet pins (${VSTACKLET_PMA_KEY}; gpg said: $(awk '{print $2}' "${d}/verify" | grep -E '^(GOODSIG|EXPKEYSIG|BADSIG|ERRSIG|REVKEYSIG|KEYREVOKED|NO_PUBKEY|VALIDSIG)$' | sort -u | tr '\n' ' ')); nothing from it was used."
 	fi
 	declare -g vs_pma_archive="${d}/${f}"
 }
@@ -123,7 +123,7 @@ vstacklet::phpmyadmin::install() {
 		"\$cfg['ShowPhpInfo'] = false;" >"${tmp}" || vstacklet::phpmyadmin::fail "could not write the configuration"
 	{ chown "root:${pu}" "${tmp}" && chmod 0640 "${tmp}" && mv -f "${tmp}" "${dir}/config.inc.php"; } || vstacklet::phpmyadmin::fail "could not install the configuration"
 	unset secret
-	# @script-note: the tunnel is plain HTTP to the loopback address, so the session cookie must not be Secure-only (php.ini sets it for the site); sessions are cleared after phpMyAdmin's login lifetime, since Debian's php.ini leaves session cleanup to a timer that reads php.ini's folder only
+	# @script-note: phpMyAdmin sets its own session cookie (Secure only over HTTPS, HttpOnly, SameSite Strict), so the pool leaves those settings to it; sessions are cleared after phpMyAdmin's login lifetime, since Debian's php.ini leaves session cleanup to a timer that reads php.ini's folder only
 	printf '%s\n' "; vStacklet: phpMyAdmin's own pool, as its own user; errors go to its log, never to the page" \
 		"[phpmyadmin]" \
 		"user = ${pu}" \
@@ -139,7 +139,6 @@ vstacklet::phpmyadmin::install() {
 		"security.limit_extensions = .php" \
 		"php_admin_value[open_basedir] = ${dir}/:${data}/" \
 		"php_admin_value[session.save_path] = ${data}/sessions" \
-		"php_admin_flag[session.cookie_secure] = off" \
 		"php_admin_value[session.gc_probability] = 1" \
 		"php_admin_value[session.gc_divisor] = 100" \
 		"php_admin_value[session.gc_maxlifetime] = 1440" \
