@@ -235,10 +235,10 @@ vstacklet::help::display() {
 	vstacklet::shell::text::white "    Installs and configures MariaDB."
 	vstacklet::shell::misc::nl
 	vstacklet::shell::text::white " -mariadbU, --mariadb_user"
-	vstacklet::shell::text::white "    Sets the MariaDB username."
+	vstacklet::shell::text::white "    Creates a full-access MariaDB account by that name (not root)."
 	vstacklet::shell::misc::nl
 	vstacklet::shell::text::white " -mariadbPw, --mariadb_password"
-	vstacklet::shell::text::white "    Sets the MariaDB password."
+	vstacklet::shell::text::white "    A file (owned by root, mode 600) holding that account's password; left out, one is generated."
 	vstacklet::shell::misc::nl
 	vstacklet::shell::text::white " -mariadbP, --mariadb_port"
 	vstacklet::shell::text::white "    Sets the MariaDB port."
@@ -286,7 +286,7 @@ vstacklet::help::display() {
 	vstacklet::shell::text::white "    Sets the web root for the server."
 	vstacklet::shell::misc::nl
 	vstacklet::shell::text::white "example: "
-	vstacklet::shell::text::white "vstacklet -hn 'server.example.com' -nginx -php '8.4' -mariadb -mariadbU 'username' -mariadbPw 'password' -wr '/var/www/html/vsapp' -wp"
+	vstacklet::shell::text::white "vstacklet -hn 'server.example.com' -nginx -php '8.4' -mariadb -mariadbU 'username' -mariadbPw '/root/mariadb-admin.pw' -wr '/var/www/html/vsapp' -wp"
 	vstacklet::shell::misc::nl
 	exit 0
 }

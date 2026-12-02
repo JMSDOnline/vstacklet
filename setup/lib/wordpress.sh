@@ -14,7 +14,7 @@
 # - wordpress is an active build option and requires active intput from the user (for now).
 # these arguments are:
 #   - wordpress database name
-#   - wordpress database user
+#   - wordpress database user (a new account: an existing one, such as the -mariadbU or -mysqlU admin, is refused)
 #   - wordpress database password
 # - this function requires the following options to be used:
 #   - database: `-mariadb | --mariadb` or `-mysql | --mysql`
@@ -64,16 +64,10 @@ vstacklet::wordpress::install() {
 			vstacklet::shell::text::white::sl "WordPress database user: "
 			vstacklet::shell::icon::arrow::white
 			while read -r wp_db_user; do
-				# @script-note: check if WordPress database user already exists, if so, use current user
 				[[ ! ${wp_db_user} =~ ^[a-z_][a-z0-9_]{0,31}$ || ${wp_db_user} == "root" ]] && vstacklet::shell::text::error "use lowercase letters, digits and underscores (32 at most), not root." && vstacklet::shell::text::white::sl "WordPress database user: " && vstacklet::shell::icon::arrow::white && continue
+				# @script-note: WordPress gets its own database user, limited to its own database: an existing account (the -mariadbU or -mysqlU admin among them) is refused, so no other account's password goes into wp-config.php or the summary
 				db_user_present="$(vstacklet::db::sql "SELECT EXISTS(SELECT 1 FROM mysql.user WHERE user = '${wp_db_user}');" --batch --skip-column-names)"
-				if [[ "${db_user_present}" == "1" ]]; then
-					vstacklet::shell::text::magenta::sl "Database user already exists: "
-					vstacklet::shell::text::white "Using previously created database ${wp_db_user} user."
-					[[ -n "${mysql_user}" ]] && wp_db_user="${mysql_user}"
-					[[ -n "${mariadb_user}" ]] && wp_db_user="${mariadb_user}"
-					#break
-				fi
+				[[ ${db_user_present} == "1" ]] && vstacklet::shell::text::error "a database account named ${wp_db_user} already exists; WordPress gets its own, so choose another name." && vstacklet::shell::text::white::sl "WordPress database user: " && vstacklet::shell::icon::arrow::white && continue
 				# @script-note: check if WordPress database user is empty
 				[[ -z ${wp_db_user} ]] && vstacklet::shell::text::error "WordPress database user cannot be empty." && vstacklet::shell::text::white::sl "WordPress database user: " && vstacklet::shell::icon::arrow::white && continue
 				break
@@ -81,20 +75,12 @@ vstacklet::wordpress::install() {
 		}
 		# @script-note: get WordPress database password
 		vstacklet::wp::password() {
-			# @script-note: check if user_exists is set, if so, use current password
-			if [[ "${db_user_present}" == "1" ]]; then
-				vstacklet::shell::text::magenta::sl "Database user already exists: "
-				vstacklet::shell::text::white "Using previously created database password for ${wp_db_user}."
-				[[ -n "${mysql_password}" ]] && wp_db_password="${mysql_password}"
-				[[ -n "${mariadb_password}" ]] && wp_db_password="${mariadb_password}"
-			else
-				vstacklet::shell::text::white::sl "WordPress database password: "
-				vstacklet::shell::icon::arrow::white
-				while read -r wp_db_password; do
-					[[ ! ${wp_db_password} =~ ^[A-Za-z0-9!#%*+,.:\;=?@^_~-]{8,128}$ ]] && vstacklet::shell::text::error "use 8 to 128 letters, digits or !#%*+,.:;=?@^_~- (no quotes, spaces or slashes)." && vstacklet::shell::text::white::sl "WordPress database password: " && vstacklet::shell::icon::arrow::white && continue
-					break
-				done
-			fi
+			vstacklet::shell::text::white::sl "WordPress database password: "
+			vstacklet::shell::icon::arrow::white
+			while read -r wp_db_password; do
+				[[ ! ${wp_db_password} =~ ^[A-Za-z0-9!#%*+,.:\;=?@^_~-]{8,128}$ ]] && vstacklet::shell::text::error "use 8 to 128 letters, digits or !#%*+,.:;=?@^_~- (no quotes, spaces or slashes)." && vstacklet::shell::text::white::sl "WordPress database password: " && vstacklet::shell::icon::arrow::white && continue
+				break
+			done
 		}
 		# @script-note: get WordPress Site URL
 		vstacklet::wp::site_url() {
@@ -223,10 +209,8 @@ vstacklet::wordpress::install() {
 			sed -i "/Add any custom values between this line and the \"stop editing\" line./a \\\n/**\n * The plugins and themes file editor is a very convenient tool because it\n * enables you to make quick changes without the need to use FTP.\n *\n * Unfortunately, it's also a security issue because it not only shows the\n * PHP source code, it also enables attackers to inject malicious code into\n * your site if they manage to gain access to admin.\n * To prevent this, you can disable the file editor.\n *\n * @link https://developer.wordpress.org/advanced-administration/wordpress/wp-config/#disable-the-plugin-and-theme-file-editor\n */\n\ndefine('DISALLOW_FILE_EDIT', true);\n" "${web_root:-/var/www/html/vsapp}/public/wp-config.php"
 			# @script-note: create the database
 			vstacklet::db::sql "CREATE DATABASE \`${wp_db_name}\` CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;" >>"${vslog}" 2>&1 || vstacklet::error::display 102
-			if [[ "${db_user_present}" != "1" ]]; then
-				# @script-note: create the database user
-				vstacklet::db::sql "CREATE USER '${wp_db_user}'@'localhost' IDENTIFIED BY '${wp_db_password}';" >>"${vslog}" 2>&1 || vstacklet::error::display 103
-			fi
+			# @script-note: create the database user (the prompt refused an existing one)
+			vstacklet::db::sql "CREATE USER '${wp_db_user}'@'localhost' IDENTIFIED BY '${wp_db_password}';" >>"${vslog}" 2>&1 || vstacklet::error::display 103
 			# @script-note: grant privileges to the database user
 			vstacklet::db::sql "GRANT ALL PRIVILEGES ON \`${wp_db_name}\`.* TO '${wp_db_user}'@'localhost';" >>"${vslog}" 2>&1 || vstacklet::error::display 104
 			# @script-note: flush privileges

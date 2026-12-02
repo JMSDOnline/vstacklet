@@ -10,7 +10,7 @@ What each installer option and each always-run step does in this build. Every ro
 | `-nginx` | Rewritten for 4.0: nginx from nginx.org (pinned keys, priority 900 pin) |
 | `-php 8.3, 8.4, 8.5` | Rewritten for 4.0: from the release's archive where it ships that version, otherwise packages.sury.org with a pin that keeps every other vendor package below the release; exactly one PHP at the end |
 | `-mariadb` | Rewritten for 4.0: from the release's archive; root signs in through the socket |
-| `-mariadbU`, `-mariadbPw`, `-mariadbP` | Rewritten for 4.0: the admin account with a stored password only with `-mariadbU` (password in /root/.my.cnf, 0600); `-mariadbPw` needs `-mariadbU` |
+| `-mariadbU`, `-mariadbPw`, `-mariadbP` | Rewritten for 4.0: the admin account with a stored password only with `-mariadbU` (password in /root/.my.cnf, 0600); `-mariadbPw` names a root-owned mode-600 (or 400) file holding its password, never the password itself, and needs `-mariadbU`; all three refused without `-mariadb` |
 | `-wp` | Rewritten for 4.0: WordPress checked against wordpress.org's checksum, wp-cli 2.12.0 pinned by SHA-512, its own database user, strict confirmation; on MariaDB or MySQL, its SQL goes on stdin, wp-config.php is filled in by the shell and the admin password reaches wp-cli on stdin, so no secret is in a command's arguments, and wp core install's output stays out of the log |
 | `-wr` | Rewritten for 4.0: folders under /var/www only (the rollback covers /var/www) |
 | `-hn` | Rewritten for 4.0: sets the hostname and the 127.0.1.1 line only when given |

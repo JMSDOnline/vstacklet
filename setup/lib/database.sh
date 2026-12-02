@@ -8,16 +8,16 @@
 #
 # notes:
 # - root signs in through the unix socket (run `mariadb` as root); no root password is set or stored
-# - the full-access admin account with a stored password is created only when `-mariadbU` names it, with `-mariadbPw` or a generated password, kept in /root/.my.cnf (0600)
+# - the full-access admin account with a stored password is created only when `-mariadbU` names it, with a generated password or the one in the file `-mariadbPw` names, kept in /root/.my.cnf (0600)
 # - each WordPress site gets its own database user (see `-wp`)
 # @option: $1 - `-mariadb | --mariadb` (optional) (takes no arguments)
 # @option: $2 - `-mariadbP | --mariadb_port` (optional) (takes one argument)
 # @option: $3 - `-mariadbU | --mariadb_user` (optional) (takes one argument): create the admin account
-# @option: $4 - `-mariadbPw | --mariadb_password` (optional) (takes one argument): its password (needs `-mariadbU`)
+# @option: $4 - `-mariadbPw | --mariadb_password` (optional) (takes one argument): a file holding its password (needs `-mariadbU`); the file must be owned by root and readable by root only (mode 600 or 400)
 # @arg: $2 - `[port]` (optional) (default: 3306)
 # @example: vstacklet -mariadb
 # @example: vstacklet -mariadb -mariadbU admin
-# @example: vstacklet --mariadb --mariadb_port 3306 --mariadb_user admin --mariadb_password password
+# @example: vstacklet --mariadb --mariadb_port 3306 --mariadb_user admin --mariadb_password /root/mariadb-admin.pw
 # @null
 # @return_code: 38 - failed to set the MariaDB server configuration.
 # @return_code: 39 - failed to write /root/.my.cnf.
