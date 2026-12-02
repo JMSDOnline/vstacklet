@@ -143,7 +143,7 @@ If the install fails, run `vstacklet --rollback` on its own. It lists what it wi
 vStacklet 4.0 is a rewrite for current Debian and Ubuntu. Some 3.x options were not carried over as they were, because they left servers open or depended on software that is no longer maintained. Passing one of them stops the installer before it changes anything. A 3.x server can't be upgraded to 4.0 in place; see [the 3.x question in the FAQ](#faq-back-to-top). Below is what to use instead, and why each one changed. Options marked *returning* are being rebuilt, hardened, for a later 4.x release; options marked *back* have been rebuilt; an option marked *changed* is still offered and takes a different value.
 
 **MariaDB admin password** (`-mariadbPw`) · *changed*
-- Now: `-mariadbPw` takes the path of a file holding the admin account's password, not the password itself; leave it out and vStacklet generates one into `/root/.my.cnf`. The file must be owned by root, mode 600 or 400, in a folder only root can change (such as `/root`), with the password on its first line. To make it without the password reaching the command line or the shell's history, run `(umask 077 && read -rsp 'Password: ' pw && printf '%s\n' "$pw" >/root/mariadb-admin.pw)`, type the password, then use `-mariadbU 'name' -mariadbPw '/root/mariadb-admin.pw'`.
+- Now: `-mariadbPw` takes the path of a file holding the admin account's password, not the password itself; leave it out and vStacklet generates one into `/root/.my.cnf`. The file must be owned by root, mode 600 or 400, in a folder only root can change (such as `/root`), with the password on its first line. To make it without the password reaching the command line or the shell's history, run `(umask 077 && read -rsp 'Password: ' pw && echo && printf '%s\n' "$pw" >/root/mariadb-admin.pw)` in bash, type the password, then use `-mariadbU 'name' -mariadbPw '/root/mariadb-admin.pw'`.
 - Why: a password on the command line can be read by every account on the server while the installer runs, and stays in the shell's history.
 
 **MySQL** (`-mysql`, `-mysqlU`, `-mysqlPw`, `-mysqlP`) · *back*
@@ -220,7 +220,7 @@ ssh -L 8306:127.0.0.1:8306 you@your-server
 
 Add `-p` and your SSH port if you moved SSH with `-ssh`. Then open http://localhost:8306/ in your browser. On Windows, PuTTY's Connection > SSH > Tunnels page does the same (source port 8306, destination 127.0.0.1:8306).
 
-Sign in with a database account that has a password: the admin account from `-mariadbU` or `-mysqlU` (its password is in `/root/.my.cnf`), or a WordPress site's database user (in its `wp-config.php`). `root` signs in through the server's socket only, so it cannot sign in through phpMyAdmin. To make an account, run `mariadb` (or `mysql`) as root and type these at its prompt, with your own name and password, so the password stays off the command line:
+Sign in with a database account that has a password: the admin account from `-mariadbU` or `-mysqlU` (its password is in `/root/.my.cnf`, between the quotes), or a WordPress site's database user (in its `wp-config.php`). `root` signs in through the server's socket only, so it cannot sign in through phpMyAdmin. To make an account, run `mariadb` (or `mysql`) as root and type these at its prompt, with your own name and password, so the password stays off the command line:
 
 ```sql
 CREATE USER 'name'@'localhost' IDENTIFIED BY 'password';

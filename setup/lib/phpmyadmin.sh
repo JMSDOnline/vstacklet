@@ -185,8 +185,8 @@ vstacklet::phpmyadmin::install() {
 		sleep 1
 	done
 	[[ ${tmp} == *'name="pma_username"'* ]] || vstacklet::phpmyadmin::fail "the sign-in page did not answer on 127.0.0.1:${port} (see /var/log/vstacklet/phpmyadmin.error.log and ${data}/php-error.log)"
-	[[ -n ${mariadb_user} ]] && who="the admin account ${mariadb_user} (its password is in /root/.my.cnf)"
-	[[ -n ${mysql_user} ]] && who="the admin account ${mysql_user} (its password is in /root/.my.cnf)"
+	[[ -n ${mariadb_user} ]] && who="the admin account ${mariadb_user} (its password is in /root/.my.cnf, between the quotes)"
+	[[ -n ${mysql_user} ]] && who="the admin account ${mysql_user} (its password is in /root/.my.cnf, between the quotes)"
 	[[ -n ${wordpress} ]] && who="${who:+${who}, or }the WordPress site's database user (in its wp-config.php)"
 	vstacklet::shell::text::green "phpMyAdmin ${v} installed, answering on this server only (127.0.0.1:${port}). To use it from your computer:"
 	vstacklet::shell::text::white "  ssh -L ${port}:127.0.0.1:${port}${ssh_port:+ -p ${ssh_port}} you@your-server"
