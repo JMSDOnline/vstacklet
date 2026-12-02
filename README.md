@@ -11,7 +11,7 @@
 
 Nginx, PHP 8.3, 8.4 or 8.5 and MariaDB, set up to work together for your sites, with a firewall and fail2ban for SSH on by the end of the install. If an install goes wrong, `vstacklet --rollback` removes what the installer added. Free and open source under the MIT license.
 
-WordPress is optional: add `-wp` and it is installed checked and hardened on the same server.
+WordPress is optional: add `-wp` to the install command and it goes on with the stack, checked and hardened.
 
 Runs on fresh installs of Debian 12, Debian 13 and Ubuntu 24.04; the installer refuses any other release before it changes anything. Tested on amd64; arm64 has not had the same test run yet.
 
@@ -90,7 +90,7 @@ Run vStacklet as **root** on a fresh **Debian 12**, **Debian 13** or **Ubuntu 24
 
 ### Installation <sup><sub>([Back to top](#vstacklet))</sub></sup>
 
-The first command downloads vStacklet and installs the `vstacklet` command. Run these as **root**; on a server where you log in as a user with sudo, become root first with `sudo -i`.
+The first command, the bootstrap, downloads vStacklet and installs the `vstacklet` command. Run these as **root**; on a server where you log in as a user with sudo, become root first with `sudo -i`.
 
 ```bash
 apt update && apt -y install curl &&
@@ -99,8 +99,8 @@ bash <(curl -s https://raw.githubusercontent.com/JMSDOnline/vstacklet/main/setup
 
 > [!IMPORTANT]
 >
-> - Install from the main branch. The `-b` option names another branch (default: main); other branches are for development and may hold older or unfinished code, so do not use them on a server you depend on. Setup reads the branch's version first and refuses one that doesn't hold vStacklet 4, before anything is installed.
-> - If the download fails, setup takes back what it installed before it stops (see the rollback item under [Working with your server](#working-with-your-server-back-to-top)).
+> - Install from the main branch. The `-b` option names another branch (default: main); other branches are for development and may hold older or unfinished code, so do not use them on a server you depend on. The bootstrap reads the branch's version first and refuses one that doesn't hold vStacklet 4, before anything is installed.
+> - If the download fails, the bootstrap takes back what it installed before it stops (see the rollback item under [Working with your server](#working-with-your-server-back-to-top)).
 > - `-h` shows the help menu and `-V` the version.
 
 ---
@@ -117,7 +117,7 @@ vstacklet -hn 'server.example.com' -nginx -php '8.4' -mariadb -wr '/var/www/html
 >
 > - You can choose `-php '8.3'`, `-php '8.4'` or `-php '8.5'`; 8.4 is the default.
 > - MariaDB's `root` user signs in through the server's socket, with no password. `-mariadbU 'name'` also creates a full-access account by that name (not `root`); leave out `-mariadbPw` and vStacklet generates its password and keeps it in `/root/.my.cnf`, readable by root only, so no password goes on the command line.
-> - Add `-wp` to install WordPress on the same server; it asks for the site name, admin user and database details.
+> - Add `-wp` to the install command to install WordPress with the stack; it asks for the site name, admin user and database details. The installer runs once, on a fresh server, so WordPress can't be added by a second run.
 
 ---
 
@@ -135,7 +135,7 @@ If the install fails, run `vstacklet --rollback` on its own. It lists what it wi
 
 ## What changed in 4.0 <sup><sub>([Back to top](#vstacklet))</sub></sup>
 
-vStacklet 4.0 is a rewrite for current Debian and Ubuntu. Some 3.x options were not carried over as they were, because they left servers open or depended on software that is no longer maintained. Passing one of them stops the installer before it changes anything. Below is what to use instead, and why each one changed. Options marked *returning* are being rebuilt, hardened, for a later 4.x release.
+vStacklet 4.0 is a rewrite for current Debian and Ubuntu. Some 3.x options were not carried over as they were, because they left servers open or depended on software that is no longer maintained. Passing one of them stops the installer before it changes anything. A 3.x server can't be upgraded to 4.0 in place; see [the 3.x question in the FAQ](#faq-back-to-top). Below is what to use instead, and why each one changed. Options marked *returning* are being rebuilt, hardened, for a later 4.x release.
 
 **MySQL** (`-mysql`, `-mysqlU`, `-mysqlPw`, `-mysqlP`) · *returning*
 - Use instead: MariaDB (`-mariadb`, `-mariadbU`, `-mariadbPw`), from your release's own archive. WordPress runs on it, and 4.0's test installs ran WordPress on it on every supported release.
@@ -147,7 +147,7 @@ vStacklet 4.0 is a rewrite for current Debian and Ubuntu. Some 3.x options were 
 
 **FTP server** (`-ftp`) · *returning*
 - Use instead: SFTP. It runs on the SSH server you already have; FileZilla, WinSCP and Cyberduck all speak it. Sign in with your SSH user on your SSH port. Files you upload as root belong to root; set them back with [Resetting file permissions](#working-with-your-server-back-to-top).
-- Why: 3.x installed an FTP server on every server, listening on port 21 with passwords sent in plain text. It returns off by default, installed only when you ask for it, with a warning.
+- Why: 3.x installed an FTP server on every server, listening on port 21 with passwords sent in plain text. It returns only when you ask for it, with a warning.
 
 **Sendmail** (`-sendmail`, `-sendmailP`) · *returning*
 - Use instead: send through your mail provider's SMTP service (for WordPress, an SMTP plugin); many hosting providers block outgoing mail on port 25, so this is the usual route.
@@ -253,7 +253,7 @@ When the installer stops before its first change (an option or check it refuses,
 
 These always stay: sudo, the vStacklet command and its folders (/opt/vstacklet, /usr/local/bin/vstacklet, /root/vstacklet) and the empty /backup folders. The rollback also works after a release leaves regular support, while its packages are still on the Debian mirrors; once a release has moved to archive.debian.org, the rollback cannot restore its package sources and the server must be rebuilt from a fresh image. A server upgraded to a new release since its install cannot be rolled back and must be rebuilt from a fresh image.
 
-If the download from GitHub fails during setup, or the branch changes after its version check so the download no longer holds vStacklet 4, setup undoes its own changes before it stops, since no `vstacklet` command is in place yet to run `--rollback`: on a fresh server it removes the tools it installed (git, gpg and the like; tools that were already on the server stay, as do sudo and any boot, kernel, SSH or package-manager package), puts back their manual marks and `/root/.bashrc`, and removes the `/backup` and `/root/vstacklet` folders it created and its record of the server. The package upgrades it ran first stay. If it cannot undo all of it, it names the packages left and the `apt-get purge` line that removes them.
+If the bootstrap's download from GitHub fails, or the branch changes after its version check so the download no longer holds vStacklet 4, the bootstrap undoes its own changes before it stops, since no `vstacklet` command is in place yet to run `--rollback`: on a fresh server it removes the tools it installed (git, gpg and the like; tools that were already on the server stay, as do sudo and any boot, kernel, SSH or package-manager package), puts back their manual marks and `/root/.bashrc`, and removes the `/backup` and `/root/vstacklet` folders it created and its record of the server. The package upgrades it ran first stay. If it cannot undo all of it, it names the packages left and the `apt-get purge` line that removes them.
 
 </details>
 
@@ -264,7 +264,7 @@ If the download from GitHub fails during setup, or the branch changes after its 
 **Q:** Which releases does vStacklet 4.0 support?<br>
 **A:** Debian 12 (bookworm), Debian 13 (trixie) and Ubuntu 24.04 (noble). Ubuntu 26.04 is not supported yet; the installer refuses it before making any change. Older releases (Ubuntu 16.04 to 22.04, Debian 8 to 11) are not supported.
 
-Debian 12 left Debian's regular security support on 2026-07-11 and is covered by Debian LTS until 2028-06-30. For a new server, Debian 13 or Ubuntu 24.04 gives you the longest support.
+Debian 12 left Debian's regular security support on 2026-07-11 and is covered by Debian LTS until 2028-06-30. For a new server, Debian 13 or Ubuntu 24.04 gives you longer support.
 
 **Q:** Where is MySQL?<br>
 **A:** vStacklet 4.0 installs MariaDB (`-mariadb`) from your release's own archive; WordPress runs on it. MySQL itself, phpMyAdmin, an FTP server and the other 3.x options are covered in [What changed in 4.0](#what-changed-in-40-back-to-top), with what to use instead and why each changed.
@@ -333,6 +333,6 @@ Suggestions, critiques and changes are welcome. Report a problem or suggest an i
 
 [![DigitalOcean Referral Badge](https://web-platforms.sfo2.cdn.digitaloceanspaces.com/WWW/Badge%201.svg)](https://www.digitalocean.com/?refcode=917d3ff0e1c8&utm_campaign=Referral_Invite&utm_medium=Referral_Program&utm_source=badge)
 
-Referral link: if you sign up to DigitalOcean through this badge, the maintainer may receive a referral credit.
+Referral link: if you sign up to DigitalOcean through this badge, the maintainer may receive a referral reward.
 
 </div>
