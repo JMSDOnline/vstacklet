@@ -272,12 +272,12 @@ vstacklet::args::process() {
 	done
 	[[ ${#invalid_option[@]} -gt 0 ]] && vstacklet::shell::text::error "invalid option(s): ${invalid_option[*]}" && exit 1
 	# @script-note: run sanity checks on the options provided
-	[[ -z ${mariadb} && -z ${mysql} && -n ${mariadb_user}${mariadb_password}${mariadb_port} ]] && vstacklet::shell::text::error "-mariadbU, -mariadbPw and -mariadbP set up MariaDB; add -mariadb, or leave them out. Nothing was changed." && exit 1
-	[[ -n ${mariadb_password} && -z ${mariadb_user} ]] && vstacklet::shell::text::error "-mariadbPw names the file holding the admin account's password; name the account with -mariadbU." && exit 1
 	[[ -n ${mariadb} && -n ${mysql} ]] && vstacklet::shell::text::error "-mariadb and -mysql cannot be installed together: they share one data folder (/var/lib/mysql), socket and port, and MySQL's packages conflict with MariaDB's. Choose one. Nothing was changed." && exit 1
+	[[ -z ${mariadb} && -z ${mysql} && -n ${mariadb_user}${mariadb_password}${mariadb_port} ]] && vstacklet::shell::text::error "-mariadbU, -mariadbPw and -mariadbP set up MariaDB; add -mariadb, or leave them out. Nothing was changed." && exit 1
+	[[ -n ${mysql} && -n ${mariadb_user}${mariadb_password}${mariadb_port} ]] && vstacklet::shell::text::error "with -mysql, use -mysqlU, -mysqlPw and -mysqlP; the -mariadb options set up MariaDB. Nothing was changed." && exit 1
+	[[ -n ${mariadb_password} && -z ${mariadb_user} ]] && vstacklet::shell::text::error "-mariadbPw names the file holding the admin account's password; name the account with -mariadbU." && exit 1
 	[[ -z ${mysql} && (-n ${mysql_user} || -n ${mysql_password} || -n ${mysql_port}) ]] && vstacklet::shell::text::error "-mysqlU, -mysqlPw and -mysqlP set up MySQL; add -mysql, or leave them out. Nothing was changed." && exit 1
 	[[ -n ${mysql_password} && -z ${mysql_user} ]] && vstacklet::shell::text::error "-mysqlPw names the file holding the admin account's password; name the account with -mysqlU." && exit 1
-	[[ -n ${mysql} && -n ${mariadb_user}${mariadb_password}${mariadb_port} ]] && vstacklet::shell::text::error "with -mysql, use -mysqlU, -mysqlPw and -mysqlP; the -mariadb options set up MariaDB. Nothing was changed." && exit 1
 	[[ -n ${sendmail} && -z ${email} ]] && vstacklet::shell::text::error "an email is needed to register the server aliases. please set an email with \`-e your@email.com\`." && exit 1
 	if [[ -n ${wordpress} ]]; then
 		[[ (-z ${mariadb}) && (-z ${mysql}) && (-z ${postgresql}) ]] && vstacklet::shell::text::error "WordPress requires a database to be installed." && exit 1
