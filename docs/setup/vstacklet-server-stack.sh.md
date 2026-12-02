@@ -45,6 +45,13 @@ Options offered in vStacklet 4.0:
 | | --rollback | undo an install: restore the state recorded before its first change; run it on its own |
 | | --refresh-keys | re-fetch the vendor repository keys, accepted only if their pinned fingerprints still match |
 | | --check_update | check the installed branch for a newer 4.x release |
+| | --backup | on a finished install: back up the databases, /var/www and vStacklet's configuration now, encrypted, to /backup/vstacklet |
+| | --backup-check | check that a backup restores (the newest, or the one named): each database loaded into a scratch database |
+| | --restore | put a backup back, after a plan and a typed yes; a backup of the current state is taken first |
+| | --backup-schedule | back up every day at a time (HH:MM), or off |
+| | --backup-db, --backup-dir | choose the databases and folders to back up (none for neither) |
+| | --backup-keep | keep the newest backups (1 to 365) and remove older ones |
+| | --backup-remote | also copy each backup to an rclone remote (S3, Backblaze B2, Dropbox, Google Drive and others) |
 
 ---
 
@@ -59,6 +66,10 @@ vstacklet -hn 'server.example.com' -nginx -php '8.4' -mariadb -mariadbU 'db_user
 ---
 
 Not offered in vStacklet 4.0 (refused before any change): -e, --email; -d, --domain; --dns, --dns_provider; -ftp; -ioncube; -postgre and its options; -redis and its options; -pma; -sendmail, -sendmailP; -varnish, -varnishP; -csf, -csfCf; -hhvm.
+
+---
+
+Backups: on a finished install, `vstacklet --backup` writes one encrypted backup to /backup/vstacklet (databases dumped through the socket with no password on any command line, /var/www, vStacklet's configuration); `vstacklet --backup-check` proves it restores; `vstacklet --restore <time>` puts it back; `vstacklet --backup-schedule 02:30` runs it every day. The README's backups item has the details.
 
 ---
 
