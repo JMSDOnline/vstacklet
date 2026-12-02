@@ -4,7 +4,7 @@
 
 ##################################################################################
 # @name: vstacklet::phpmyadmin::pins
-# @description: The phpMyAdmin release vStacklet installs and where it goes. The release is pinned: its version, the SHA-256 phpMyAdmin publishes for its all-languages tar.gz, and the fingerprint of the key that signs it. A later vStacklet release raises the pin.
+# @description: The phpMyAdmin release vStacklet installs and where it goes. The release is pinned: its version, the SHA-256 phpMyAdmin publishes for its all-languages tar.gz, and the fingerprint of the key that signs it. vStacklet does not update phpMyAdmin after the install; a later vStacklet release pins a newer one for new installs.
 ##################################################################################
 vstacklet::phpmyadmin::pins() {
 	# @script-note: phpMyAdmin 5.2.3, released 2025-10-08, the newest on 2026-12-02; the SHA-256 is the one files.phpmyadmin.net publishes beside the archive (read, and computed on a lab download, on 2026-12-02); the key is Isaac Bennetch's, phpMyAdmin's release manager since January 2016, with the fingerprint phpMyAdmin's documentation lists
@@ -20,12 +20,39 @@ vstacklet::phpmyadmin::pins() {
 }
 
 ##################################################################################
+# @name: vstacklet::phpmyadmin::fetch
+# @description: Called by the gate, before any change: downloads the pinned phpMyAdmin release, its signature and phpMyAdmin's keyring into a folder inside the gate's private folder (removed on exit), and refuses the install unless the archive matches the pinned SHA-256 and carries a good signature by the pinned key (an expired key still counts, as old releases stay signed; a revoked one does not). The install unpacks it later from there.
+##################################################################################
+vstacklet::phpmyadmin::fetch() {
+	vstacklet::phpmyadmin::pins
+	local v="${VSTACKLET_PMA_VERSION}" d f u got fpr kid
+	[[ -n ${vs_apt_tmp-} && -d ${vs_apt_tmp} ]] || vstacklet::gate::refuse "phpMyAdmin: the gate's private folder is missing."
+	d="${vs_apt_tmp}/phpmyadmin"
+	install -d -m 0700 "${d}" "${d}/gnupg" || vstacklet::gate::refuse "phpMyAdmin: could not prepare a private folder for the download."
+	f="phpMyAdmin-${v}-all-languages.tar.gz" u="https://files.phpmyadmin.net/phpMyAdmin/${v}"
+	curl -fsS --proto '=https' --tlsv1.2 --max-time 300 -o "${d}/${f}" "${u}/${f}" 2>/dev/null || vstacklet::gate::refuse "phpMyAdmin ${v} could not be downloaded from ${u}/${f}."
+	curl -fsS --proto '=https' --tlsv1.2 --max-time 120 -o "${d}/${f}.asc" "${u}/${f}.asc" 2>/dev/null || vstacklet::gate::refuse "the signature of phpMyAdmin ${v} could not be downloaded from ${u}/${f}.asc."
+	curl -fsS --proto '=https' --tlsv1.2 --max-time 120 -o "${d}/phpmyadmin.keyring" "https://files.phpmyadmin.net/phpmyadmin.keyring" 2>/dev/null || vstacklet::gate::refuse "phpMyAdmin's keyring could not be downloaded from files.phpmyadmin.net."
+	got="$(sha256sum "${d}/${f}" | cut -d' ' -f1)"
+	[[ ${got} == "${VSTACKLET_PMA_SHA256}" ]] || vstacklet::gate::refuse "the phpMyAdmin ${v} download does not match the SHA-256 vStacklet pins; nothing from it was used."
+	gpg --homedir "${d}/gnupg" --batch --quiet --no-autostart --import "${d}/phpmyadmin.keyring" >/dev/null 2>&1 || vstacklet::gate::refuse "phpMyAdmin's keyring could not be read."
+	gpg --homedir "${d}/gnupg" --batch --no-autostart --status-fd 1 --verify "${d}/${f}.asc" "${d}/${f}" >"${d}/verify" 2>/dev/null
+	gpgconf --homedir "${d}/gnupg" --kill all >/dev/null 2>&1
+	# @script-note: a good signature (GOODSIG, or EXPKEYSIG for a key that has since expired) by the pinned key, and no bad, revoked or failed one; VALIDSIG's last field is the signing key's primary fingerprint
+	kid="${VSTACKLET_PMA_KEY: -16}"
+	fpr="$(awk '$2 == "VALIDSIG" {print $NF; exit}' "${d}/verify")"
+	if [[ ${fpr} != "${VSTACKLET_PMA_KEY}" ]] || ! awk -v k="${kid}" '($2 == "GOODSIG" || $2 == "EXPKEYSIG") && $3 == k {f = 1} END {exit !f}' "${d}/verify" || awk '$2 ~ /^(BADSIG|ERRSIG|REVKEYSIG|KEYREVOKED)$/ {f = 1} END {exit !f}' "${d}/verify"; then
+		vstacklet::gate::refuse "the signature of phpMyAdmin ${v} is not a good signature by the key vStacklet pins (${VSTACKLET_PMA_KEY}); nothing from it was used."
+	fi
+	declare -g vs_pma_archive="${d}/${f}"
+}
+
+##################################################################################
 # @name: vstacklet::phpmyadmin::fail
-# @description: Stops the install with the reason, after removing the download folder.
+# @description: Stops the install with the reason.
 # @arg: $1 - the reason
 ##################################################################################
 vstacklet::phpmyadmin::fail() {
-	[[ -n ${vs_pma_work-} && -d ${vs_pma_work} ]] && rm -rf -- "${vs_pma_work}"
 	vstacklet::apt::fail "phpMyAdmin: $1"
 }
 
@@ -34,15 +61,16 @@ vstacklet::phpmyadmin::fail() {
 # @description: Installs phpMyAdmin from its upstream release, reachable from this server only, for a database administrator to reach through an SSH tunnel.
 #
 # notes:
-# - needs -nginx and a database server (-mariadb or -mysql); refused before any change without them, or when port 8306, /opt/phpmyadmin, /var/lib/phpmyadmin or a phpmyadmin user is already on the server
-# - the release: phpMyAdmin 5.2.3 (all languages) from files.phpmyadmin.net, never the distro package (it depends on unversioned php packages that would pull in another PHP); the download must match the SHA-256 vStacklet pins, and its signature must be good and made by the key vStacklet pins (release manager Isaac Bennetch, 3D06 A59E CE73 0EB7 1B51 1C17 CE75 2F17 8259 BD92) with phpMyAdmin's own keyring; otherwise nothing from it is used
+# - needs -nginx and a database server (-mariadb or -mysql); refused before any change without them, or when port 8306, /opt/phpmyadmin, /var/lib/phpmyadmin, phpMyAdmin's PHP pool file or a phpmyadmin user or group is already on the server
+# - the release: phpMyAdmin 5.2.3 (all languages) from files.phpmyadmin.net, never the distro package (it depends on unversioned php packages that would pull in another PHP); before any change, the download must match the SHA-256 vStacklet pins and carry a good signature by the key vStacklet pins (release manager Isaac Bennetch, 3D06 A59E CE73 0EB7 1B51 1C17 CE75 2F17 8259 BD92), checked with phpMyAdmin's own keyring; otherwise the install is refused
+# - vStacklet does not update phpMyAdmin after the install; phpMyAdmin's own page says when a newer release is out (it asks phpmyadmin.net)
 # - the code goes to /opt/phpmyadmin, outside every web root, owned by root and read-only to PHP; the setup and examples folders are left out
-# - PHP runs it in its own PHP-FPM pool as its own system user (phpmyadmin), with its sessions, temp files and PHP error log in /var/lib/phpmyadmin (mode 700), errors never shown in the page, and PHP kept to those two folders
-# - Nginx serves it on 127.0.0.1:8306 only, so it answers on the server itself and never on a public address; the firewall stays as it is. From your computer: `ssh -L 8306:127.0.0.1:8306 you@your-server` (add `-p` with your SSH port), then open http://localhost:8306/
-# - cookie login, with no database user or password stored in its configuration (/opt/phpmyadmin/config.inc.php, root and the pool only); a random 32-byte cookie secret; root signs in to the database by socket only, so it cannot sign in through phpMyAdmin: sign in with the admin account from -mariadbU or -mysqlU (its password is in /root/.my.cnf), the WordPress site's database user, or an account you create
-# - vstacklet --rollback removes /opt/phpmyadmin, /var/lib/phpmyadmin, the pool, the Nginx server block and the phpmyadmin user
+# - PHP runs it in its own PHP-FPM pool as its own system user (phpmyadmin), with its sessions, temp files and PHP error log in /var/lib/phpmyadmin (mode 700), errors never shown in the page, old sessions cleared, and PHP kept to those two folders
+# - Nginx serves it on 127.0.0.1:8306 only, for the names localhost and 127.0.0.1 only, so it answers on the server itself and never on a public address; the firewall stays as it is. From your computer: `ssh -L 8306:127.0.0.1:8306 you@your-server` (add `-p` with your SSH port), then open http://localhost:8306/
+# - cookie login, with no database user or password stored in its configuration (/opt/phpmyadmin/config.inc.php, root and the pool only); a random 32-byte cookie secret; root signs in to the database by socket only, so it cannot sign in through phpMyAdmin: sign in with the admin account from -mariadbU or -mysqlU (its password is in /root/.my.cnf), the WordPress site's database user, or an account you create at the mariadb or mysql prompt
+# - vstacklet --rollback removes /opt/phpmyadmin, /var/lib/phpmyadmin, the pool, the Nginx server block and the phpmyadmin user and group
 # @option: $1 - `-pma | --phpmyadmin` (optional) (takes no arguments)
-# @example: vstacklet -nginx -mariadb -pma
+# @example: vstacklet -nginx -mariadb -mariadbU dbadmin -pma
 # @example: vstacklet -nginx -mysql -mysqlU dbadmin -pma -wp
 # @null
 # @break
@@ -50,37 +78,25 @@ vstacklet::phpmyadmin::fail() {
 vstacklet::phpmyadmin::install() {
 	[[ -n ${phpmyadmin} ]] || return 0
 	vstacklet::phpmyadmin::pins
-	local f u got fpr sock secret pool site who="" tmp
+	local src sock secret pool site who="" tmp uid n
 	local v="${VSTACKLET_PMA_VERSION}" dir="${VSTACKLET_PMA_DIR}" data="${VSTACKLET_PMA_DATA}" port="${VSTACKLET_PMA_PORT}" pu="${VSTACKLET_PMA_USER}"
 	vstacklet::shell::misc::nl
-	vstacklet::shell::text::white "installing phpMyAdmin ${v} ... "
-	declare -g vs_pma_work=""
-	vs_pma_work="$(mktemp -d /root/.vstacklet-pma.XXXXXX)" || vstacklet::phpmyadmin::fail "no private folder for the download"
-	chmod 700 "${vs_pma_work}"
-	f="phpMyAdmin-${v}-all-languages.tar.gz" u="https://files.phpmyadmin.net/phpMyAdmin/${v}"
-	# @script-note: the archive, its signature and phpMyAdmin's keyring, each over HTTPS from phpMyAdmin's own download host
-	for got in "${f}" "${f}.asc"; do
-		curl -fsS --proto '=https' --tlsv1.2 --max-time 300 -o "${vs_pma_work}/${got}" "${u}/${got}" 2>>"${vslog}" || vstacklet::phpmyadmin::fail "could not download ${u}/${got}"
-	done
-	curl -fsS --proto '=https' --tlsv1.2 --max-time 120 -o "${vs_pma_work}/phpmyadmin.keyring" "https://files.phpmyadmin.net/phpmyadmin.keyring" 2>>"${vslog}" || vstacklet::phpmyadmin::fail "could not download phpMyAdmin's keyring"
-	got="$(sha256sum "${vs_pma_work}/${f}" | cut -d' ' -f1)"
-	[[ ${got} == "${VSTACKLET_PMA_SHA256}" ]] || vstacklet::phpmyadmin::fail "the download does not match the SHA-256 vStacklet pins for phpMyAdmin ${v}; nothing from it was used"
-	install -d -m 0700 "${vs_pma_work}/gnupg" || vstacklet::phpmyadmin::fail "no private folder for the signature check"
-	gpg --homedir "${vs_pma_work}/gnupg" --batch --quiet --no-autostart --import "${vs_pma_work}/phpmyadmin.keyring" >/dev/null 2>&1 || vstacklet::phpmyadmin::fail "phpMyAdmin's keyring could not be read"
-	gpg --homedir "${vs_pma_work}/gnupg" --batch --no-autostart --status-fd 1 --verify "${vs_pma_work}/${f}.asc" "${vs_pma_work}/${f}" >"${vs_pma_work}/verify" 2>>"${vslog}"
-	gpgconf --homedir "${vs_pma_work}/gnupg" --kill all >/dev/null 2>&1
-	# @script-note: VALIDSIG's last field is the fingerprint of the signing key's primary key; a good signature by any other key is refused
-	fpr="$(awk '$2 == "VALIDSIG" {print $NF; exit}' "${vs_pma_work}/verify")"
-	[[ ${fpr} == "${VSTACKLET_PMA_KEY}" ]] || vstacklet::phpmyadmin::fail "the signature of phpMyAdmin ${v} was not made by the key vStacklet pins (${VSTACKLET_PMA_KEY}); nothing from it was used"
-	{ mkdir -m 0700 "${vs_pma_work}/src" && tar -xzf "${vs_pma_work}/${f}" -C "${vs_pma_work}/src" --strip-components=1 --no-same-owner --no-same-permissions 2>>"${vslog}"; } || vstacklet::phpmyadmin::fail "the download could not be unpacked"
-	[[ -z $(find "${vs_pma_work}/src" ! -type f ! -type d -print -quit) ]] || vstacklet::phpmyadmin::fail "the download holds an entry that is not a file or folder"
-	[[ -f ${vs_pma_work}/src/index.php && -f ${vs_pma_work}/src/vendor/autoload.php ]] || vstacklet::phpmyadmin::fail "the download is not a complete phpMyAdmin release"
+	vstacklet::shell::text::white "installing phpMyAdmin ${v} (checked before the install began) ... "
+	[[ -n ${vs_pma_archive-} && -f ${vs_pma_archive} ]] || vstacklet::phpmyadmin::fail "the checked download is missing"
+	[[ $(sha256sum "${vs_pma_archive}" | cut -d' ' -f1) == "${VSTACKLET_PMA_SHA256}" ]] || vstacklet::phpmyadmin::fail "the checked download changed since the gate"
+	src="${vs_pma_archive%/*}/src"
+	{ mkdir -m 0700 "${src}" && tar -xzf "${vs_pma_archive}" -C "${src}" --strip-components=1 --no-same-owner --no-same-permissions 2>>"${vslog}"; } || vstacklet::phpmyadmin::fail "the download could not be unpacked"
+	[[ -z $(find "${src}" ! -type f ! -type d -print -quit) ]] || vstacklet::phpmyadmin::fail "the download holds an entry that is not a file or folder"
+	[[ -f ${src}/index.php && -f ${src}/vendor/autoload.php ]] || vstacklet::phpmyadmin::fail "the download is not a complete phpMyAdmin release"
 	# @script-note: phpMyAdmin's documentation says to remove the setup folder after the first setup; vStacklet writes the configuration itself, so setup and the example scripts never reach the server
-	rm -rf -- "${vs_pma_work}/src/setup" "${vs_pma_work}/src/examples" "${vs_pma_work}/src/test"
-	# @script-note: the state file comes first, so the rollback knows the user is vStacklet's even when a later step stops the install
-	{ mkdir -p "${VSTACKLET_PMA_STATE%/*}" && printf '%s\n' "version=${v}" "port=${port}" "user=created" >"${VSTACKLET_PMA_STATE}"; } || vstacklet::phpmyadmin::fail "could not write ${VSTACKLET_PMA_STATE}"
+	rm -rf -- "${src}/setup" "${src}/examples" "${src}/test"
+	pool="/etc/php/${php}/fpm/pool.d/phpmyadmin.conf"
+	site="/etc/nginx/sites-available/phpmyadmin.conf"
+	# @script-note: the state file comes first, so the rollback knows the user, the pool and the server block are vStacklet's even when a later step stops the install
+	{ mkdir -p "${VSTACKLET_PMA_STATE%/*}" && printf '%s\n' "version=${v}" "port=${port}" "pool=${pool}" "site=${site}" "user=created" >"${VSTACKLET_PMA_STATE}"; } || vstacklet::phpmyadmin::fail "could not write ${VSTACKLET_PMA_STATE}"
 	useradd --system --user-group --home-dir /nonexistent --no-create-home --shell /usr/sbin/nologin "${pu}" >>"${vslog}" 2>&1 || vstacklet::phpmyadmin::fail "could not create the system user ${pu}"
-	mv "${vs_pma_work}/src" "${dir}" || vstacklet::phpmyadmin::fail "could not move the release to ${dir}"
+	{ uid="$(id -u "${pu}")" && printf 'uid=%s\n' "${uid}" >>"${VSTACKLET_PMA_STATE}"; } || vstacklet::phpmyadmin::fail "could not record the user ${pu}"
+	mv "${src}" "${dir}" || vstacklet::phpmyadmin::fail "could not move the release to ${dir}"
 	{ chown -R root:root "${dir}" && find "${dir}" -type d -exec chmod 0755 {} + && find "${dir}" -type f -exec chmod 0644 {} +; } || vstacklet::phpmyadmin::fail "could not set the owner and modes of ${dir}"
 	install -d -m 0700 -o "${pu}" -g "${pu}" "${data}" "${data}/tmp" "${data}/sessions" || vstacklet::phpmyadmin::fail "could not create ${data}"
 	# @script-note: the socket the database server reports, so phpMyAdmin reaches it the same way on MariaDB and MySQL
@@ -102,13 +118,12 @@ vstacklet::phpmyadmin::install() {
 		"\$cfg['TempDir'] = '${data}/tmp';" \
 		"\$cfg['UploadDir'] = '';" \
 		"\$cfg['SaveDir'] = '';" \
-		"\$cfg['VersionCheck'] = false;" \
 		"\$cfg['SendErrorReports'] = 'never';" \
 		"\$cfg['PmaNoRelation_DisableWarning'] = true;" \
 		"\$cfg['ShowPhpInfo'] = false;" >"${tmp}" || vstacklet::phpmyadmin::fail "could not write the configuration"
 	{ chown "root:${pu}" "${tmp}" && chmod 0640 "${tmp}" && mv -f "${tmp}" "${dir}/config.inc.php"; } || vstacklet::phpmyadmin::fail "could not install the configuration"
 	unset secret
-	pool="/etc/php/${php}/fpm/pool.d/phpmyadmin.conf"
+	# @script-note: the tunnel is plain HTTP to the loopback address, so the session cookie must not be Secure-only (php.ini sets it for the site); sessions are cleared after phpMyAdmin's login lifetime, since Debian's php.ini leaves session cleanup to a timer that reads php.ini's folder only
 	printf '%s\n' "; vStacklet: phpMyAdmin's own pool, as its own user; errors go to its log, never to the page" \
 		"[phpmyadmin]" \
 		"user = ${pu}" \
@@ -124,6 +139,10 @@ vstacklet::phpmyadmin::install() {
 		"security.limit_extensions = .php" \
 		"php_admin_value[open_basedir] = ${dir}/:${data}/" \
 		"php_admin_value[session.save_path] = ${data}/sessions" \
+		"php_admin_flag[session.cookie_secure] = off" \
+		"php_admin_value[session.gc_probability] = 1" \
+		"php_admin_value[session.gc_divisor] = 100" \
+		"php_admin_value[session.gc_maxlifetime] = 1440" \
 		"php_admin_value[upload_tmp_dir] = ${data}/tmp" \
 		"php_admin_value[sys_temp_dir] = ${data}/tmp" \
 		"php_admin_flag[display_errors] = off" \
@@ -132,24 +151,24 @@ vstacklet::phpmyadmin::install() {
 		"php_admin_value[error_log] = ${data}/php-error.log" \
 		"php_admin_value[error_reporting] = E_ALL & ~E_DEPRECATED" >"${pool}" || vstacklet::phpmyadmin::fail "could not write ${pool}"
 	chmod 0644 "${pool}"
-	site="/etc/nginx/sites-available/phpmyadmin.conf"
+	# @script-note: only the loopback names are answered (a page that points its own name at 127.0.0.1 while the tunnel is open gets 421); no access log, since phpMyAdmin's links carry database and table names and SQL text; fcgi.conf sets SCRIPT_FILENAME
 	printf '%s\n' "# vStacklet: phpMyAdmin on this server only (127.0.0.1:${port}). From your computer: ssh -L ${port}:127.0.0.1:${port} you@your-server, then open http://localhost:${port}/" \
 		"server {" \
 		"	listen 127.0.0.1:${port};" \
-		"	server_name _;" \
+		"	server_name localhost 127.0.0.1;" \
+		"	if (\$host !~* ^(localhost|127\\.0\\.0\\.1)\$) { return 421; }" \
 		"	root ${dir};" \
 		"	index index.php;" \
-		"	access_log /var/log/vstacklet/phpmyadmin.access.log;" \
+		"	access_log off;" \
 		"	error_log /var/log/vstacklet/phpmyadmin.error.log;" \
 		"	client_max_body_size 92m;" \
 		"	location ~ /\\. { deny all; }" \
 		"	location ~ ^/(libraries|templates|vendor|sql|locale|po|scripts|bin|setup|examples|test|doc/sphinx)(/|\$) { deny all; }" \
-		"	location ~ ^/(config\\.inc\\.php|config\\.sample\\.inc\\.php|composer\\.json|composer\\.lock|package\\.json|yarn\\.lock|babel\\.config\\.json|ChangeLog|LICENSE|README|CONTRIBUTING\\.md|RELEASE-DATE-.*)\$ { deny all; }" \
+		"	location ~ ^/(config\\.inc\\.php|config\\.sample\\.inc\\.php|show_config_errors\\.php|composer\\.json|composer\\.lock|package\\.json|yarn\\.lock|babel\\.config\\.json|ChangeLog|LICENSE|README|CONTRIBUTING\\.md|RELEASE-DATE-.*)\$ { deny all; }" \
 		"	location ~ ^/[A-Za-z0-9_-]+\\.php\$ {" \
 		"		try_files \$uri =404;" \
 		"		include fcgi.conf;" \
 		"		fastcgi_pass unix:/run/php/php${php}-fpm-phpmyadmin.sock;" \
-		"		fastcgi_param SCRIPT_FILENAME \$document_root\$fastcgi_script_name;" \
 		"		fastcgi_read_timeout 300;" \
 		"	}" \
 		"	location ~ \\.php\$ { return 404; }" \
@@ -157,12 +176,15 @@ vstacklet::phpmyadmin::install() {
 		"}" >"${site}" || vstacklet::phpmyadmin::fail "could not write ${site}"
 	chmod 0644 "${site}"
 	ln -sf "${site}" /etc/nginx/sites-enabled/phpmyadmin.conf || vstacklet::phpmyadmin::fail "could not enable ${site}"
-	rm -rf -- "${vs_pma_work}"
 	vstacklet::log nginx -t
 	vstacklet::log systemctl restart "php${php}-fpm"
 	vstacklet::log systemctl reload nginx
-	# @script-note: the sign-in page answers on the loopback address
-	tmp="$(curl -sS --max-time 30 "http://127.0.0.1:${port}/" 2>>"${vslog}")"
+	# @script-note: the sign-in page answers on the loopback address (a few tries while Nginx takes the reload; never through a proxy the environment names)
+	for n in 1 2 3 4 5 6 7 8 9 10; do
+		tmp="$(curl -sS --noproxy '*' --max-time 30 "http://127.0.0.1:${port}/" 2>/dev/null)"
+		[[ ${tmp} == *'name="pma_username"'* ]] && break
+		sleep 1
+	done
 	[[ ${tmp} == *'name="pma_username"'* ]] || vstacklet::phpmyadmin::fail "the sign-in page did not answer on 127.0.0.1:${port} (see /var/log/vstacklet/phpmyadmin.error.log and ${data}/php-error.log)"
 	[[ -n ${mariadb_user} ]] && who="the admin account ${mariadb_user} (its password is in /root/.my.cnf)"
 	[[ -n ${mysql_user} ]] && who="the admin account ${mysql_user} (its password is in /root/.my.cnf)"
@@ -170,5 +192,10 @@ vstacklet::phpmyadmin::install() {
 	vstacklet::shell::text::green "phpMyAdmin ${v} installed, answering on this server only (127.0.0.1:${port}). To use it from your computer:"
 	vstacklet::shell::text::white "  ssh -L ${port}:127.0.0.1:${port}${ssh_port:+ -p ${ssh_port}} you@your-server"
 	vstacklet::shell::text::white "  then open http://localhost:${port}/ while that session is open."
-	vstacklet::shell::text::white "Sign in with ${who:-a database account that has a password}; root signs in through the socket only, so it cannot sign in here. To create an account, run mariadb or mysql as root."
+	if [[ -n ${who} ]]; then
+		vstacklet::shell::text::white "Sign in with ${who}; root signs in through the socket only, so it cannot sign in here."
+	else
+		vstacklet::shell::text::yellow "No database account can sign in yet: root signs in through the socket only. To make one, run mariadb (or mysql) as root and type, with your own name and password:"
+		vstacklet::shell::text::white "  CREATE USER 'name'@'localhost' IDENTIFIED BY 'password'; GRANT ALL PRIVILEGES ON *.* TO 'name'@'localhost';"
+	fi
 }

@@ -228,9 +228,14 @@ vstacklet::rollback::plan() {
 	local b=/root/vstacklet/baseline
 	local -a added=() lost=()
 	declare -ga rb_purge=() rb_kept=() rb_needed=() rb_gone_ok=() rb_units_off=() rb_units_on=() rb_paths=() rb_files=() rb_apt=() rb_versions=()
-	# @script-note: the system user -pma created for phpMyAdmin's pool: removed only when vStacklet's state file says it created it (the gate refuses -pma where the user already existed)
-	declare -g rb_pma_user=""
-	if [[ -f /etc/vstacklet/phpmyadmin ]] && grep -qx 'user=created' /etc/vstacklet/phpmyadmin && getent passwd phpmyadmin >/dev/null 2>&1; then rb_pma_user="phpmyadmin"; fi
+	# @script-note: what -pma added outside the recorded paths, from vStacklet's state file: the system user it created (removed only while its uid is the one recorded; the gate refuses -pma where the user already existed) and its PHP-FPM pool file (removed on its own, since /etc/php stays when PHP was on the server before the record)
+	declare -g rb_pma_user="" rb_pma_uid="" rb_pma_pool=""
+	if [[ -f /etc/vstacklet/phpmyadmin && ! -L /etc/vstacklet/phpmyadmin ]]; then
+		p="$(sed -n 's/^uid=//p' /etc/vstacklet/phpmyadmin | head -n 1)"
+		if grep -qx 'user=created' /etc/vstacklet/phpmyadmin && [[ ${p} =~ ^[0-9]+$ && $(getent passwd phpmyadmin | cut -d: -f3) == "${p}" ]]; then rb_pma_user="phpmyadmin" rb_pma_uid="${p}"; fi
+		p="$(sed -n 's/^pool=//p' /etc/vstacklet/phpmyadmin | head -n 1)"
+		[[ ${p} =~ ^/etc/php/[0-9]+\.[0-9]+/fpm/pool\.d/phpmyadmin\.conf$ && -f ${p} ]] && rb_pma_pool="${p}"
+	fi
 	local -a cand=() need=()
 	mapfile -t added < <(comm -13 <(sort -u "${b}/packages") <(vstacklet::rollback::installed))
 	for p in "${added[@]}"; do
@@ -303,6 +308,7 @@ vstacklet::rollback::plan() {
 	if ((sets)); then vstacklet::shell::text::white " - keep the ${sets} backups in /backup/vstacklet ($(du -sh /backup/vstacklet 2>/dev/null | cut -f1)) and their key /root/vstacklet/backup.key: they may be the only copy of the sites and databases below; remove them yourself when you no longer need them"; fi
 	if compgen -G '/root/vstacklet/restore-*' >/dev/null; then vstacklet::shell::text::white " - keep the configuration copies a restore unpacked in /root/vstacklet/restore-*; remove them yourself when you no longer need them"; fi
 	vstacklet::rollback::dns_note
+	[[ -n ${rb_pma_pool} ]] && vstacklet::shell::text::white " - remove phpMyAdmin's PHP pool ${rb_pma_pool}"
 	[[ -n ${rb_pma_user} ]] && vstacklet::shell::text::white " - remove the system user ${rb_pma_user} (and its group) that -pma created for phpMyAdmin's PHP pool"
 	for p in "${rb_paths[@]}"; do
 		size="$(du -sh -- "${p}" 2>/dev/null | cut -f1)"
@@ -327,6 +333,8 @@ vstacklet::rollback::restore() {
 	local b=/root/vstacklet/baseline s=/etc/apt/.vstacklet-restore
 	local -a apt_opts=(-y -o DPkg::Lock::Timeout=300 -o Dpkg::Options::=--force-confdef -o Dpkg::Options::=--force-confold) missing=()
 	vstacklet::rollback::check || { vstacklet::shell::text::error "the install record changed after it was checked; nothing was changed." && return 1; }
+	# @script-note: -pma's user and pool, taken once from the plan: the state file goes with /etc/vstacklet below, and later plans are recomputed
+	local pma_user="${rb_pma_user-}" pma_uid="${rb_pma_uid-}" pma_pool="${rb_pma_pool-}"
 	vstacklet::shell::text::white "finishing any interrupted package operation ..."
 	local dpkg_err re_out dpkg_rc=0 lock_msg="another package operation is running (apt or dpkg holds its lock); wait for it to finish, then run vstacklet --rollback again. Nothing was changed."
 	local -a reinst=() reinst_added=()
@@ -397,6 +405,13 @@ vstacklet::rollback::restore() {
 		systemctl disable --now "${u}" >/dev/null 2>&1 || rc=1
 		vstacklet::shell::text::white " - ${u}"
 	done
+	# @script-note: phpMyAdmin's pool goes before its user; a PHP-FPM from before the record is restarted without it
+	if [[ -n ${pma_pool} && -f ${pma_pool} ]]; then
+		rm -f -- "${pma_pool}" || rc=1
+		vstacklet::shell::text::white " - phpMyAdmin's PHP pool ${pma_pool} removed"
+		u="${pma_pool#/etc/php/}" && u="php${u%%/*}-fpm"
+		systemctl try-restart "${u}" >/dev/null 2>&1 || rc=1
+	fi
 	# @script-note: the backup schedule's unit files are vStacklet's own, whatever the record lists; the backups in /backup/vstacklet and their key stay
 	if [[ -e /etc/systemd/system/vstacklet-backup.timer || -e /etc/systemd/system/vstacklet-backup.service ]]; then
 		systemctl disable --now vstacklet-backup.timer >/dev/null 2>&1
@@ -450,9 +465,9 @@ vstacklet::rollback::restore() {
 		vstacklet::shell::text::white " - ${p}"
 	done
 	# @script-note: after the purge has stopped PHP-FPM, so no process of the user is left
-	if [[ -n ${rb_pma_user} ]] && getent passwd "${rb_pma_user}" >/dev/null 2>&1; then
-		if userdel "${rb_pma_user}" >/dev/null 2>&1; then vstacklet::shell::text::white " - the system user ${rb_pma_user} removed"; else rc=1 && vstacklet::shell::text::warning "could not remove the system user ${rb_pma_user}; remove it with: userdel ${rb_pma_user}"; fi
-		if getent group "${rb_pma_user}" >/dev/null 2>&1; then groupdel "${rb_pma_user}" >/dev/null 2>&1 || { rc=1 && vstacklet::shell::text::warning "could not remove the group ${rb_pma_user}; remove it with: groupdel ${rb_pma_user}"; }; fi
+	if [[ -n ${pma_user} && $(getent passwd "${pma_user}" | cut -d: -f3) == "${pma_uid}" ]]; then
+		if userdel "${pma_user}" >/dev/null 2>&1; then vstacklet::shell::text::white " - the system user ${pma_user} removed"; else rc=1 && vstacklet::shell::text::warning "could not remove the system user ${pma_user}; remove it with: userdel ${pma_user}"; fi
+		if getent group "${pma_user}" >/dev/null 2>&1; then groupdel "${pma_user}" >/dev/null 2>&1 || { rc=1 && vstacklet::shell::text::warning "could not remove the group ${pma_user}; remove it with: groupdel ${pma_user}"; }; fi
 	fi
 	for p in "${rb_files[@]}"; do
 		if [[ ${p} == /etc/ssh/sshd_config ]] && ! sshd -t -f "${b}/files${p//\//_}" >/dev/null 2>&1; then

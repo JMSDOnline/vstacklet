@@ -177,19 +177,6 @@ vstacklet::error::display() {
 		61) error="failed to modify the Redis configuration file." ;;
 		62) error="failed to restart Redis service." ;;
 		63) error="failed to set the Redis password." ;;
-		# vstacklet::phpmyadmin::install (33)
-		64) error="failed to install phpMyAdmin dependencies." ;;
-		65) error="failed to switch to /usr/share directory." ;;
-		66) error="failed to download phpMyAdmin." ;;
-		67) error="failed to extract phpMyAdmin." ;;
-		68) error="failed to move phpMyAdmin to /usr/share directory." ;;
-		69) error="failed to remove phpMyAdmin .tar.gz file." ;;
-		70) error="failed to set ownership of phpMyAdmin directory." ;;
-		71) error="failed to set permissions of phpMyAdmin directory." ;;
-		72) error="failed to create /usr/share/phpmyadmin/tmp directory." ;;
-		73) error="failed to set symlink of ./phpmyadmin to ${web_root}/public/phpmyadmin." ;;
-		74) error="failed to create htpasswd file." ;;
-		75) error="failed to create phpMyAdmin configuration file." ;;
 		# vstacklet::sendmail::install (35)
 		88) error="failed to install sendmail dependencies." ;;
 		89) error="failed to edit aliases file." ;;

@@ -216,9 +216,16 @@ ssh -L 8306:127.0.0.1:8306 you@your-server
 
 Add `-p` and your SSH port if you moved SSH with `-ssh`. Then open http://localhost:8306/ in your browser. On Windows, PuTTY's Connection > SSH > Tunnels page does the same (source port 8306, destination 127.0.0.1:8306).
 
-Sign in with a database account that has a password: the admin account from `-mariadbU` or `-mysqlU` (its password is in `/root/.my.cnf`), or a WordPress site's database user (in its `wp-config.php`). `root` signs in through the server's socket only, so it cannot sign in through phpMyAdmin; to create an account, run `mariadb` or `mysql` as root. phpMyAdmin stores no database user or password; its cookie secret is random to each server.
+Sign in with a database account that has a password: the admin account from `-mariadbU` or `-mysqlU` (its password is in `/root/.my.cnf`), or a WordPress site's database user (in its `wp-config.php`). `root` signs in through the server's socket only, so it cannot sign in through phpMyAdmin. To make an account, run `mariadb` (or `mysql`) as root and type these at its prompt, with your own name and password, so the password stays off the command line:
 
-phpMyAdmin runs in its own PHP pool as its own user (`phpmyadmin`), from `/opt/phpmyadmin` (owned by root), with its sessions, temporary files and PHP error log in `/var/lib/phpmyadmin`. vStacklet installs the release it pins (5.2.3); a later vStacklet release raises it. `vstacklet --rollback` removes phpMyAdmin, its pool, its Nginx server block and its user.
+```sql
+CREATE USER 'name'@'localhost' IDENTIFIED BY 'password';
+GRANT ALL PRIVILEGES ON *.* TO 'name'@'localhost';
+```
+
+phpMyAdmin stores no database user or password; its cookie secret is random to each server.
+
+phpMyAdmin runs in its own PHP pool as its own user (`phpmyadmin`), from `/opt/phpmyadmin` (owned by root), with its sessions, temporary files and PHP error log in `/var/lib/phpmyadmin`. vStacklet installs the release it pins (5.2.3) and does not update it afterwards; phpMyAdmin's home page tells you when a newer release is out. To update it yourself, download the new release from phpmyadmin.net, check its signature, and replace `/opt/phpmyadmin` with it, keeping your `config.inc.php`. `vstacklet --rollback` removes phpMyAdmin, its pool, its Nginx server block and its user.
 
 </details>
 

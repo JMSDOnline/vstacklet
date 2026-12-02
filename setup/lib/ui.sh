@@ -97,6 +97,7 @@ vstacklet::message::complete() {
 	vstacklet::shell::text::green "vStacklet Server Installation Complete! (ﾉ◕ヮ◕)ﾉ*:･ﾟ✧"
 	vstacklet::shell::text::green " - Installation Completed in: ${vstacklet_total_time_minutes}/min"
 	vstacklet::shell::text::white " - SSH port: ${ssh_port:-22}"
+	[[ -n ${phpmyadmin-} ]] && vstacklet::shell::text::white " - phpMyAdmin: on this server only; from your computer: ssh -L 8306:127.0.0.1:8306${ssh_port:+ -p ${ssh_port}} you@your-server, then open http://localhost:8306/"
 	# @script-note: a vendor key that expires within 90 days, repeated from the package check so it is seen
 	if [[ ${vs_key_expiry[0]+x} ]]; then
 		local k

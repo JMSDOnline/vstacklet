@@ -112,7 +112,7 @@ vstacklet::gate::install() {
 			[[ -n $(ss -Hltn "sport = :${p}" 2>/dev/null) ]] && vstacklet::gate::refuse "port ${p} is already in use on this server."
 		done
 	fi
-	if [[ -n ${phpmyadmin} ]]; then
+	if [[ -n ${phpmyadmin-} ]]; then
 		vstacklet::phpmyadmin::pins
 		[[ -n $(ss -Hltn "sport = :${VSTACKLET_PMA_PORT}" 2>/dev/null) ]] && vstacklet::gate::refuse "port ${VSTACKLET_PMA_PORT}, where -pma serves phpMyAdmin on this server only, is already in use."
 		for p in "${VSTACKLET_PMA_DIR}" "${VSTACKLET_PMA_DATA}"; do
@@ -120,6 +120,8 @@ vstacklet::gate::install() {
 		done
 		getent passwd "${VSTACKLET_PMA_USER}" >/dev/null 2>&1 && vstacklet::gate::refuse "a ${VSTACKLET_PMA_USER} user already exists; -pma creates it for phpMyAdmin's own PHP pool, on fresh servers only."
 		getent group "${VSTACKLET_PMA_USER}" >/dev/null 2>&1 && vstacklet::gate::refuse "a ${VSTACKLET_PMA_USER} group already exists; -pma creates it for phpMyAdmin's own PHP pool, on fresh servers only."
+		[[ -e /etc/php/${php}/fpm/pool.d/phpmyadmin.conf ]] && vstacklet::gate::refuse "/etc/php/${php}/fpm/pool.d/phpmyadmin.conf already exists; -pma writes phpMyAdmin's own PHP pool there, on fresh servers only."
+		[[ -z ${mariadb_user-}${mysql_user-}${wordpress-} ]] && vstacklet::gate::notice "-pma without -mariadbU, -mysqlU or -wp: no database account can sign in to phpMyAdmin until you make one (root signs in through the socket only); the install's last lines say how."
 	fi
 	local t why
 	for t in gpg curl; do
@@ -132,5 +134,7 @@ vstacklet::gate::install() {
 	# @script-note: apt's simulated install passes over a package dpkg left reinstall-required, so dpkg's own state is read first
 	why="$(vstacklet::rollback::dpkg_unfinished)" && vstacklet::gate::refuse "${why}"
 	vstacklet::apt::gate
+	# @script-note: -pma: the release is downloaded and checked here, before any change, so a failed download or check stops the install with nothing to undo
+	[[ -n ${phpmyadmin-} ]] && vstacklet::phpmyadmin::fetch
 	return 0
 }
