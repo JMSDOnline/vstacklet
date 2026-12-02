@@ -1,3 +1,5 @@
+<p align="center"><img src="developer_resources/images/vstacklet-lemp-kit.png" alt="vStacklet logo" width="120" height="120"></p>
+
 # vStacklet
 
 **A hardened LEMP web server on a fresh Debian or Ubuntu server, in two commands.**
@@ -14,8 +16,6 @@ WordPress is optional: add `-wp` and it is installed checked and hardened on the
 Runs on fresh installs of Debian 12, Debian 13 and Ubuntu 24.04; the installer refuses any other release before it changes anything. Tested on amd64; arm64 has not had the same test run yet.
 
 **[Get started in two commands](#getting-started-back-to-top)** · [What it sets up](#script-features-back-to-top) · Coming from 3.x? [What changed in 4.0](#what-changed-in-40-back-to-top)
-
-<p align="center"><img src="developer_resources/images/vstacklet-lemp-kit.png" alt="vStacklet" width="480"></p>
 
 <details>
   <summary>Table of Contents</summary>
