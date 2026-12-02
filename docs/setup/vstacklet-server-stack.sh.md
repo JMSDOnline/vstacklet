@@ -14,6 +14,7 @@ vStacklet 4.0 installs and configures the following:
 - WordPress, staged in your web root
 - A firewall for IPv4 and IPv6 that drops inbound traffic except SSH, HTTP and HTTPS, saved for netfilter-persistent
 - fail2ban for SSH, on the SSH ports vStacklet sets
+- with -pma, phpMyAdmin 5.2.3 from its upstream release (checked against its pinned SHA-256 and signing key), answering on this server only (127.0.0.1:8306) and reached through an SSH tunnel, with cookie login and no stored password
 
 ---
 
@@ -49,6 +50,7 @@ Options offered in vStacklet 4.0:
 | | --tls-token | on a finished install: replace the Cloudflare API token acme.sh renews with |
 | | --tls-update | on a finished install: install the acme.sh release this vStacklet pins over the one on the server |
 | -wp | --wordpress | install WordPress (needs -nginx, and -mariadb or -mysql) |
+| -pma | --phpmyadmin | install phpMyAdmin on this server only (127.0.0.1:8306), reached through an SSH tunnel (needs -nginx, and -mariadb or -mysql) |
 | -r | --reboot | reboot the server after the install |
 | | --rollback | undo an install: restore the state recorded before its first change; run it on its own |
 | | --refresh-keys | re-fetch the vendor repository keys, accepted only if their pinned fingerprints still match |
@@ -73,7 +75,7 @@ vstacklet -hn 'server.example.com' -nginx -php '8.4' -mariadb -mariadbU 'db_user
 
 ---
 
-Not offered in vStacklet 4.0 (refused before any change): -ftp; -ioncube; -postgre and its options; -redis and its options; -pma; -sendmail, -sendmailP; -varnish, -varnishP; -csf, -csfCf; -hhvm.
+Not offered in vStacklet 4.0 (refused before any change): -ftp; -ioncube; -postgre and its options; -redis and its options; -sendmail, -sendmailP; -varnish, -varnishP; -csf, -csfCf; -hhvm.
 
 ---
 
