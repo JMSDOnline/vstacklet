@@ -62,6 +62,8 @@ args_run() {
 		vstacklet::update::check() { printf 'UPDATE RAN\n'; exit 0; }
 		# shellcheck source=/dev/null
 		source "${here}/setup/lib/args.sh"
+		# the installer runs without set -u, and the option reader's checks after its loop read options that were not given
+		set +u
 		vstacklet::args::process "$@"
 		printf 'RETURNED\n'
 	) 2>&1
