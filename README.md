@@ -146,9 +146,9 @@ vStacklet 4.0 is a rewrite for current Debian and Ubuntu. Some 3.x options were 
 - Now: MySQL 8.4 LTS from MySQL's own repository, its key pinned by fingerprint, listening on the server itself only; `root` signs in through the socket. `-mysqlPw` now takes the path of a file holding the password (owned by root, mode 600), not the password itself; leave it out and vStacklet generates one into `/root/.my.cnf`.
 - Why: 3.x found MySQL's repository package by scraping a web page and installed it without checking it.
 
-**phpMyAdmin** (`-pma`) · *returning*
-- Use instead: the `mariadb` or `mysql` command on the server (root signs in through the socket, no password needed), or a desktop database client over an SSH tunnel.
-- Why: 3.x linked phpMyAdmin into every site's public folder with no extra login layer in front of it. It returns reachable only from the server itself, through an SSH tunnel.
+**phpMyAdmin** (`-pma`) · *back*
+- Now: `-pma` (with `-nginx` and `-mariadb` or `-mysql`) installs phpMyAdmin 5.2.3 from phpMyAdmin's own release, checked against its pinned SHA-256 and signing key, never the distro package. It answers on the server itself only, on 127.0.0.1 port 8306, so you reach it through an SSH tunnel: `ssh -L 8306:127.0.0.1:8306 you@your-server`, then open http://localhost:8306/. It signs you in with a database account and stores no password; `root` signs in through the socket only, so use the account from `-mariadbU` or `-mysqlU`, or your site's database user. See phpMyAdmin under [Working with your server](#working-with-your-server-back-to-top).
+- Why: 3.x linked phpMyAdmin into every site's public folder with no extra login layer in front of it, and wrote the admin account's password into its configuration.
 
 **FTP server** (`-ftp`) · *returning*
 - Use instead: SFTP. It runs on the SSH server you already have; FileZilla, WinSCP and Cyberduck all speak it. Sign in with your SSH user on your SSH port. Files you upload as root belong to root; set them back with [Resetting file permissions](#working-with-your-server-back-to-top).
@@ -202,6 +202,23 @@ The firewall covers IPv4 and IPv6 and drops inbound traffic except SSH (the port
 To open another port, for example 8080: `iptables -I vstacklet-input 1 -p tcp --dport 8080 -j ACCEPT`, the same with `ip6tables`, then save the rules with fail2ban stopped, so its bans are not saved with them: `systemctl stop fail2ban && netfilter-persistent save; systemctl start fail2ban`. A ban saved with the rules comes back at every boot beside the one fail2ban restores, and lifting the ban then leaves the saved copy in place.
 
 The package that saves the rules (iptables-persistent) removes ufw: on a server where ufw is installed but inactive, as on a fresh Ubuntu, the installer says so and `vstacklet --rollback` reinstalls ufw; an active ufw stops the installer before it changes anything. `vstacklet --rollback` removes the rules.
+
+</details>
+
+<details>
+<summary><b>phpMyAdmin: reaching it through an SSH tunnel</b></summary>
+
+With `-pma`, phpMyAdmin answers on the server itself only (127.0.0.1, port 8306); the firewall stays closed to it and no public address serves it. To use it from your computer, open a tunnel with the SSH login you already use, and keep that session open while you work:
+
+```bash
+ssh -L 8306:127.0.0.1:8306 you@your-server
+```
+
+Add `-p` and your SSH port if you moved SSH with `-ssh`. Then open http://localhost:8306/ in your browser. On Windows, PuTTY's Connection > SSH > Tunnels page does the same (source port 8306, destination 127.0.0.1:8306).
+
+Sign in with a database account that has a password: the admin account from `-mariadbU` or `-mysqlU` (its password is in `/root/.my.cnf`), or a WordPress site's database user (in its `wp-config.php`). `root` signs in through the server's socket only, so it cannot sign in through phpMyAdmin; to create an account, run `mariadb` or `mysql` as root. phpMyAdmin stores no database user or password; its cookie secret is random to each server.
+
+phpMyAdmin runs in its own PHP pool as its own user (`phpmyadmin`), from `/opt/phpmyadmin` (owned by root), with its sessions, temporary files and PHP error log in `/var/lib/phpmyadmin`. vStacklet installs the release it pins (5.2.3); a later vStacklet release raises it. `vstacklet --rollback` removes phpMyAdmin, its pool, its Nginx server block and its user.
 
 </details>
 
@@ -363,7 +380,6 @@ The last 3.x release is the tag v3.1.2239, which is no longer maintained.
 Coming in a later 4.x release:
 
 - Ubuntu 26.04
-- phpMyAdmin, reachable only from the server itself
 - FTP server, off by default
 - Sendmail, listening on the server itself only
 - Varnish, from the vendor's 9.1 LTS

@@ -47,7 +47,6 @@ vstacklet::mariadb::install() {
 		vstacklet::db::sql "GRANT ALL PRIVILEGES ON *.* TO '${mariadb_user}'@'localhost' WITH GRANT OPTION;" >>"${vslog}" 2>&1 || vstacklet::error::display 41
 		(umask 077 && printf '%s\n' "[client]" "user=${mariadb_user}" "password=${mariadb_password:-${mariadb_autoPw}}" >/root/.my.cnf) || vstacklet::error::display 39
 		chmod 0600 /root/.my.cnf
-		declare -g pma_password="${mariadb_password:-${mariadb_autoPw}}"
 		vstacklet::shell::text::green "MariaDB admin account ${mariadb_user} created; its password is in /root/.my.cnf (readable by root only)."
 	fi
 	vstacklet::shell::text::green "MariaDB configured: root signs in through the socket (run mariadb as root), port ${mariadb_port:-3306} on 127.0.0.1, settings in /etc/mysql/conf.d/vstacklet.cnf."

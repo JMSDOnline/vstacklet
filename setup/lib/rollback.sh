@@ -8,7 +8,7 @@
 # @return_code: 1 - the record could not be written; nothing was changed.
 ################################################################################
 vstacklet::rollback::paths() {
-	printf '%s\n' /etc/vstacklet /etc/nginx /etc/nginx-pre-vstacklet /etc/systemd/system/nginx.service.d /etc/php /etc/mysql /var/lib/mysql /var/lib/mysql-files /var/lib/mysql-keyring /var/log/mysql /etc/varnish /etc/redis /var/lib/redis /etc/postgresql /var/lib/postgresql /etc/phpmyadmin /usr/share/phpmyadmin /etc/iptables /etc/fail2ban /var/lib/fail2ban /etc/vsftpd.conf /etc/vsftpd.chroot_list /etc/vsftpd /etc/mail /root/.my.cnf /root/.acme.sh /root/acme.sh /usr/local/bin/wp /var/www /usr/share/keyrings/nginx-archive-keyring.gpg /usr/share/keyrings/redis-archive-keyring.gpg
+	printf '%s\n' /etc/vstacklet /etc/nginx /etc/nginx-pre-vstacklet /etc/systemd/system/nginx.service.d /etc/php /etc/mysql /var/lib/mysql /var/lib/mysql-files /var/lib/mysql-keyring /var/log/mysql /etc/varnish /etc/redis /var/lib/redis /etc/postgresql /var/lib/postgresql /etc/phpmyadmin /usr/share/phpmyadmin /opt/phpmyadmin /var/lib/phpmyadmin /etc/iptables /etc/fail2ban /var/lib/fail2ban /etc/vsftpd.conf /etc/vsftpd.chroot_list /etc/vsftpd /etc/mail /root/.my.cnf /root/.acme.sh /root/acme.sh /usr/local/bin/wp /var/www /usr/share/keyrings/nginx-archive-keyring.gpg /usr/share/keyrings/redis-archive-keyring.gpg
 }
 
 vstacklet::rollback::files() {
@@ -228,6 +228,9 @@ vstacklet::rollback::plan() {
 	local b=/root/vstacklet/baseline
 	local -a added=() lost=()
 	declare -ga rb_purge=() rb_kept=() rb_needed=() rb_gone_ok=() rb_units_off=() rb_units_on=() rb_paths=() rb_files=() rb_apt=() rb_versions=()
+	# @script-note: the system user -pma created for phpMyAdmin's pool: removed only when vStacklet's state file says it created it (the gate refuses -pma where the user already existed)
+	declare -g rb_pma_user=""
+	if [[ -f /etc/vstacklet/phpmyadmin ]] && grep -qx 'user=created' /etc/vstacklet/phpmyadmin && getent passwd phpmyadmin >/dev/null 2>&1; then rb_pma_user="phpmyadmin"; fi
 	local -a cand=() need=()
 	mapfile -t added < <(comm -13 <(sort -u "${b}/packages") <(vstacklet::rollback::installed))
 	for p in "${added[@]}"; do
@@ -300,6 +303,7 @@ vstacklet::rollback::plan() {
 	if ((sets)); then vstacklet::shell::text::white " - keep the ${sets} backups in /backup/vstacklet ($(du -sh /backup/vstacklet 2>/dev/null | cut -f1)) and their key /root/vstacklet/backup.key: they may be the only copy of the sites and databases below; remove them yourself when you no longer need them"; fi
 	if compgen -G '/root/vstacklet/restore-*' >/dev/null; then vstacklet::shell::text::white " - keep the configuration copies a restore unpacked in /root/vstacklet/restore-*; remove them yourself when you no longer need them"; fi
 	vstacklet::rollback::dns_note
+	[[ -n ${rb_pma_user} ]] && vstacklet::shell::text::white " - remove the system user ${rb_pma_user} (and its group) that -pma created for phpMyAdmin's PHP pool"
 	for p in "${rb_paths[@]}"; do
 		size="$(du -sh -- "${p}" 2>/dev/null | cut -f1)"
 		case "${p}" in
@@ -445,6 +449,11 @@ vstacklet::rollback::restore() {
 		rm -rf -- "${p}" || rc=1
 		vstacklet::shell::text::white " - ${p}"
 	done
+	# @script-note: after the purge has stopped PHP-FPM, so no process of the user is left
+	if [[ -n ${rb_pma_user} ]] && getent passwd "${rb_pma_user}" >/dev/null 2>&1; then
+		if userdel "${rb_pma_user}" >/dev/null 2>&1; then vstacklet::shell::text::white " - the system user ${rb_pma_user} removed"; else rc=1 && vstacklet::shell::text::warning "could not remove the system user ${rb_pma_user}; remove it with: userdel ${rb_pma_user}"; fi
+		if getent group "${rb_pma_user}" >/dev/null 2>&1; then groupdel "${rb_pma_user}" >/dev/null 2>&1 || { rc=1 && vstacklet::shell::text::warning "could not remove the group ${rb_pma_user}; remove it with: groupdel ${rb_pma_user}"; }; fi
+	fi
 	for p in "${rb_files[@]}"; do
 		if [[ ${p} == /etc/ssh/sshd_config ]] && ! sshd -t -f "${b}/files${p//\//_}" >/dev/null 2>&1; then
 			vstacklet::shell::text::warning "the recorded ${p} does not pass sshd -t here; the current one is kept."

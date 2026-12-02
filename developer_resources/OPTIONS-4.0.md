@@ -23,7 +23,7 @@ What each installer option and each always-run step does in this build. Every ro
 | `-redis`, `-redisPw`, `-redisP` | Refused until its own step |
 | `-mysql`, `-mysqlU`, `-mysqlPw`, `-mysqlP` | Offered: MySQL 8.4 LTS from repo.mysql.com (key pinned by fingerprint, Signed-By), settings written before its first start (127.0.0.1 only, the X Protocol too), root by socket, the admin account only with `-mysqlU`, `-mysqlPw` names a root-owned mode-600 file holding its password; refused with `-mariadb` |
 | `-postgre`, `-postgreU`, `-postgrePw`, `-postgreP` | Refused until its own step |
-| `-pma` | Refused until its own step |
+| `-pma` | Offered: phpMyAdmin 5.2.3 from files.phpmyadmin.net, the archive checked against its pinned SHA-256 and its signature against the pinned release key (3D06A59ECE730EB71B511C17CE752F178259BD92, from phpMyAdmin's keyring), never the distro package; unpacked into /opt/phpmyadmin (root, read-only to PHP; setup and examples left out); its own PHP-FPM pool as the system user phpmyadmin (open_basedir, errors logged in /var/lib/phpmyadmin, never shown); an Nginx server block on 127.0.0.1:8306 only, reached through an SSH tunnel; cookie login with no user or password stored, a random 32-byte cookie secret, root refused (it signs in by socket only); needs -nginx and -mariadb or -mysql, refused where port 8306, /opt/phpmyadmin, /var/lib/phpmyadmin or a phpmyadmin user or group already exists; the rollback removes the folders, the pool, the server block and the user |
 | `-sendmail`, `-sendmailP` | Refused until its own step |
 | `-ioncube` | Refused until its own step |
 | `-hhvm`, `-csf` | Refused: removed in 4.0 |

@@ -49,7 +49,7 @@ vstacklet::args::info() {
 # | -mysqlP | --mysql_port             | port to use for the MySQL server
 # | -mysqlU | --mysql_user             | the MySQL admin account to create<br>Avoid using 'root' as the username
 # | -mysqlPw | --mysql_password        | a file holding that account's password (owned by root, mode 600 or 400)
-# | -pma | --phpmyadmin                | not offered in 4.0
+# | -pma | --phpmyadmin                | phpMyAdmin on this server only (127.0.0.1:8306, through an SSH tunnel); needs -nginx and -mariadb or -mysql
 # | -csf | --csf                       | refused: CSF is no longer supported
 # | -csfCf | --csf_cloudflare          | refused: CSF is no longer supported
 # | -sendmail | --sendmail              | not offered in 4.0
@@ -203,7 +203,8 @@ vstacklet::args::process() {
 			vstacklet::args::not_yet "$1"
 			;;
 		-pma | --phpmyadmin)
-			vstacklet::args::not_yet "$1"
+			declare -gi phpmyadmin="1"
+			shift
 			;;
 		-php | --php)
 			vstacklet::args::need_value "$1" $# "${2-}"
@@ -282,6 +283,9 @@ vstacklet::args::process() {
 		[[ (-z ${mariadb}) && (-z ${mysql}) && (-z ${postgresql}) ]] && vstacklet::shell::text::error "WordPress requires a database to be installed." && exit 1
 		[[ (-z ${nginx}) && (-z ${varnish}) ]] && vstacklet::shell::text::error "WordPress requires a webserver to be installed." && exit 1
 	fi
+	# @script-note: phpMyAdmin (4.x): served by Nginx on the loopback address, for a database on this server
+	[[ -n ${phpmyadmin} && -z ${mariadb}${mysql} ]] && vstacklet::shell::text::error "-pma manages a database server on this server; add -mariadb or -mysql. Nothing was changed." && exit 1
+	[[ -n ${phpmyadmin} && -z ${nginx} ]] && vstacklet::shell::text::error "-pma is served by Nginx on this server only; add -nginx. Nothing was changed." && exit 1
 	# @script-note: Let's Encrypt (4.x): -d names the site and asks for its certificate; the other TLS options only with it
 	[[ -n ${domain} && -z ${nginx} ]] && vstacklet::shell::text::error "-d sets up the site and its certificate in Nginx; add -nginx. Nothing was changed." && exit 1
 	[[ -z ${domain} && -n ${email}${tls_dns}${tls_proxied}${tls_staging} ]] && vstacklet::shell::text::error "-e, --dns, --dns-proxied and --tls-staging set up the Let's Encrypt certificate; add -d with the site's name, or leave them out. Nothing was changed." && exit 1
@@ -309,6 +313,10 @@ vstacklet::args::process() {
 		fi
 		port_owner[${port}]="${name}"
 	done
+	# @script-note: -pma serves phpMyAdmin on 127.0.0.1:8306, so no other option may take that port
+	if [[ -n ${phpmyadmin} && -n ${port_owner[8306]} ]]; then
+		vstacklet::shell::text::error "port 8306 is set for ${port_owner[8306]}, but -pma serves phpMyAdmin there (on this server only); choose another port. Nothing was changed." && exit 1
+	fi
 }
 
 ##################################################################################

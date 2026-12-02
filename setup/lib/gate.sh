@@ -112,6 +112,15 @@ vstacklet::gate::install() {
 			[[ -n $(ss -Hltn "sport = :${p}" 2>/dev/null) ]] && vstacklet::gate::refuse "port ${p} is already in use on this server."
 		done
 	fi
+	if [[ -n ${phpmyadmin} ]]; then
+		vstacklet::phpmyadmin::pins
+		[[ -n $(ss -Hltn "sport = :${VSTACKLET_PMA_PORT}" 2>/dev/null) ]] && vstacklet::gate::refuse "port ${VSTACKLET_PMA_PORT}, where -pma serves phpMyAdmin on this server only, is already in use."
+		for p in "${VSTACKLET_PMA_DIR}" "${VSTACKLET_PMA_DATA}"; do
+			[[ -e ${p} || -L ${p} ]] && vstacklet::gate::refuse "${p} already exists; -pma installs phpMyAdmin there on fresh servers only."
+		done
+		getent passwd "${VSTACKLET_PMA_USER}" >/dev/null 2>&1 && vstacklet::gate::refuse "a ${VSTACKLET_PMA_USER} user already exists; -pma creates it for phpMyAdmin's own PHP pool, on fresh servers only."
+		getent group "${VSTACKLET_PMA_USER}" >/dev/null 2>&1 && vstacklet::gate::refuse "a ${VSTACKLET_PMA_USER} group already exists; -pma creates it for phpMyAdmin's own PHP pool, on fresh servers only."
+	fi
 	local t why
 	for t in gpg curl; do
 		command -v "${t}" >/dev/null 2>&1 || vstacklet::gate::refuse "${t} is not installed on this server; install it with apt-get install ${t}, then run vstacklet again."

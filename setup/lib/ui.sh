@@ -258,7 +258,7 @@ vstacklet::help::display() {
 	vstacklet::shell::text::white "    Installs and configures Nginx."
 	vstacklet::shell::misc::nl
 	vstacklet::shell::text::white " -pma, --phpmyadmin"
-	vstacklet::shell::text::white "    Not offered in vStacklet 4.0."
+	vstacklet::shell::text::white "    Installs phpMyAdmin, answering on this server only (127.0.0.1:8306); reach it through an SSH tunnel. Needs -nginx and -mariadb or -mysql."
 	vstacklet::shell::misc::nl
 	vstacklet::shell::text::white " -php, --php"
 	vstacklet::shell::text::white "    Installs and configures PHP."
