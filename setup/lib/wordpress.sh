@@ -17,7 +17,7 @@
 #   - wordpress database user
 #   - wordpress database password
 # - this function requires the following options to be used:
-#   - database: `-mariadb | --mariadb` (MySQL is not offered in vStacklet 4.0)
+#   - database: `-mariadb | --mariadb` or `-mysql | --mysql`
 #   - webserver: `-nginx | --nginx` or `-varnish | --varnish` (both can be used)
 #   - php: `-php | --php`
 # - this function will optionally use the following options:
@@ -26,6 +26,7 @@
 # @option: $1 - `-wp | --wordpress` (optional)
 # @noargs
 # @example: vstacklet -wp -mariadb -nginx -php "8.4" -wr "/var/www/html/vsapp"
+# @example: vstacklet -wp -mysql -nginx -php "8.4" -wr "/var/www/html/vsapp"
 # @example: vstacklet -wp -mariadb -nginx -php "8.4" -varnish -varnishP 80 -http 8080 -https 443
 # @null
 # @return_code: 96 - failed to download WordPress.
@@ -65,7 +66,7 @@ vstacklet::wordpress::install() {
 			while read -r wp_db_user; do
 				# @script-note: check if WordPress database user already exists, if so, use current user
 				[[ ! ${wp_db_user} =~ ^[a-z_][a-z0-9_]{0,31}$ || ${wp_db_user} == "root" ]] && vstacklet::shell::text::error "use lowercase letters, digits and underscores (32 at most), not root." && vstacklet::shell::text::white::sl "WordPress database user: " && vstacklet::shell::icon::arrow::white && continue
-				db_user_present="$(mariadb --protocol=socket -sse "SELECT EXISTS(SELECT 1 FROM mysql.user WHERE user = '${wp_db_user}')")"
+				db_user_present="$(vstacklet::db::sql "SELECT EXISTS(SELECT 1 FROM mysql.user WHERE user = '${wp_db_user}');" --batch --skip-column-names)"
 				if [[ "${db_user_present}" == "1" ]]; then
 					vstacklet::shell::text::magenta::sl "Database user already exists: "
 					vstacklet::shell::text::white "Using previously created database ${wp_db_user} user."
@@ -204,12 +205,14 @@ vstacklet::wordpress::install() {
 			vstacklet::log cp -f "${web_root:-/var/www/html/vsapp}/public/wp-config-sample.php" "${web_root:-/var/www/html/vsapp}/public/wp-config.php" || vstacklet::error::display 100
 			# @script-note: wp-config.php holds the database password: readable by its owner (the PHP-FPM user, www-data) only, from before the password goes in
 			vstacklet::log chmod 600 "${web_root:-/var/www/html/vsapp}/public/wp-config.php" || vstacklet::error::display 100
-			# @script-note: modify the wp-config.php file
-			sed -i \
-				-e "s/database_name_here/${wp_db_name}/g" \
-				-e "s/username_here/${wp_db_user}/g" \
-				-e "s/password_here/${wp_db_password}/g" \
-				"${web_root:-/var/www/html/vsapp}/public/wp-config.php" || vstacklet::error::display 101
+			# @script-note: fill in the database details in the shell itself, so the password is never in a command's arguments (every user on the server can read those); the replacements are quoted, so no character in them is read as a pattern
+			declare wp_cfg_text
+			wp_cfg_text="$(<"${web_root:-/var/www/html/vsapp}/public/wp-config.php")" || vstacklet::error::display 101
+			wp_cfg_text="${wp_cfg_text//database_name_here/"${wp_db_name}"}"
+			wp_cfg_text="${wp_cfg_text//username_here/"${wp_db_user}"}"
+			wp_cfg_text="${wp_cfg_text//password_here/"${wp_db_password}"}"
+			printf '%s\n' "${wp_cfg_text}" >"${web_root:-/var/www/html/vsapp}/public/wp-config.php" || vstacklet::error::display 101
+			unset wp_cfg_text
 			# @script-note: remove old salt keys
 			sed -i -e "/define( 'AUTH_KEY',/d" -e "/define( 'SECURE_AUTH_KEY',/d" -e "/define( 'LOGGED_IN_KEY',/d" -e "/define( 'NONCE_KEY',/d" -e "/define( 'AUTH_SALT',/d" -e "/define( 'SECURE_AUTH_SALT',/d" -e "/define( 'LOGGED_IN_SALT',/d" -e "/define( 'NONCE_SALT',/d" "${web_root:-/var/www/html/vsapp}/public/wp-config.php"
 			# @script-note: import updated salt keys
@@ -219,19 +222,21 @@ vstacklet::wordpress::install() {
 			# @script-note: add security constants to wp-config.php (disable the file editor)
 			sed -i "/Add any custom values between this line and the \"stop editing\" line./a \\\n/**\n * The plugins and themes file editor is a very convenient tool because it\n * enables you to make quick changes without the need to use FTP.\n *\n * Unfortunately, it's also a security issue because it not only shows the\n * PHP source code, it also enables attackers to inject malicious code into\n * your site if they manage to gain access to admin.\n * To prevent this, you can disable the file editor.\n *\n * @link https://developer.wordpress.org/advanced-administration/wordpress/wp-config/#disable-the-plugin-and-theme-file-editor\n */\n\ndefine('DISALLOW_FILE_EDIT', true);\n" "${web_root:-/var/www/html/vsapp}/public/wp-config.php"
 			# @script-note: create the database
-			mariadb --protocol=socket -e "CREATE DATABASE \`${wp_db_name}\` CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;" >>"${vslog}" 2>&1 || vstacklet::error::display 102
+			vstacklet::db::sql "CREATE DATABASE \`${wp_db_name}\` CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;" >>"${vslog}" 2>&1 || vstacklet::error::display 102
 			if [[ "${db_user_present}" != "1" ]]; then
 				# @script-note: create the database user
-				mariadb --protocol=socket -e "CREATE USER '${wp_db_user}'@'localhost' IDENTIFIED BY '${wp_db_password}';" >>"${vslog}" 2>&1 || vstacklet::error::display 103
+				vstacklet::db::sql "CREATE USER '${wp_db_user}'@'localhost' IDENTIFIED BY '${wp_db_password}';" >>"${vslog}" 2>&1 || vstacklet::error::display 103
 			fi
 			# @script-note: grant privileges to the database user
-			mariadb --protocol=socket -e "GRANT ALL PRIVILEGES ON \`${wp_db_name}\`.* TO '${wp_db_user}'@'localhost';" >>"${vslog}" 2>&1 || vstacklet::error::display 104
+			vstacklet::db::sql "GRANT ALL PRIVILEGES ON \`${wp_db_name}\`.* TO '${wp_db_user}'@'localhost';" >>"${vslog}" 2>&1 || vstacklet::error::display 104
 			# @script-note: flush privileges
-			mariadb --protocol=socket -e "FLUSH PRIVILEGES;" >>"${vslog}" 2>&1 || vstacklet::error::display 105
+			vstacklet::db::sql "FLUSH PRIVILEGES;" >>"${vslog}" 2>&1 || vstacklet::error::display 105
 			# @script-note: remove the WordPress installation files
 			vstacklet::log rm -rf /tmp/wordpress /tmp/wordpress.tar.gz || vstacklet::error::display 106
 			# @script-note: run wp core install
-			wp --path="${web_root:-/var/www/html/vsapp}/public" core install --url="${wp_site_url}" --title="${wp_site_title}" --admin_user="${wp_admin_user}" --admin_password="${wp_admin_password}" --admin_email="${wp_admin_email}" --allow-root >>"${vslog}" 2>&1 || vstacklet::error::display 107
+			# @script-note: the admin password goes to wp-cli on stdin (--prompt), never in its arguments; after a prompt, wp-cli prints the whole command with the values entered (masked only from wp-cli 3.0), so its output is dropped and only its errors go to the log
+			printf '%s\n' "${wp_admin_password}" | wp --path="${web_root:-/var/www/html/vsapp}/public" core install --url="${wp_site_url}" --title="${wp_site_title}" --admin_user="${wp_admin_user}" --admin_email="${wp_admin_email}" --prompt=admin_password --allow-root >/dev/null 2>>"${vslog}" || vstacklet::error::display 107
+			printf '%s\n' "wp core install: done (its output is not logged, since it repeats the admin password)" >>"${vslog}"
 			vs::stat::progress::stop # stop progress status
 			if [[ -n ${varnish} ]]; then
 				vstacklet::shell::text::yellow::sl "installing Proxy Cache Purge plugin ... " &

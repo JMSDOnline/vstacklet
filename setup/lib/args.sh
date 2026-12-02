@@ -45,6 +45,10 @@ vstacklet::args::info() {
 # | -mariadbP | --mariadb_port         | port to use for the MariaDB server
 # | -mariadbU | --mariadb_user         | user to use for the MariaDB server<br>Avoid using 'root' as the username
 # | -mariadbPw | --mariadb-password    | password to use for the MariaDB user
+# | -mysql | --mysql                   | install MySQL 8.4 LTS from MySQL's own signed repository
+# | -mysqlP | --mysql_port             | port to use for the MySQL server
+# | -mysqlU | --mysql_user             | the MySQL admin account to create<br>Avoid using 'root' as the username
+# | -mysqlPw | --mysql_password        | a file holding that account's password (owned by root, mode 600 or 400)
 # | -pma | --phpmyadmin                | not offered in 4.0
 # | -csf | --csf                       | refused: CSF is no longer supported
 # | -csfCf | --csf_cloudflare          | refused: CSF is no longer supported
@@ -138,16 +142,25 @@ vstacklet::args::process() {
 			shift 2
 			;;
 		-mysql | --mysql)
-			vstacklet::args::not_yet "$1"
+			declare -gi mysql="1"
+			shift
 			;;
 		-mysqlU | --mysql_user)
-			vstacklet::args::not_yet "$1"
+			vstacklet::args::need_value "$1" $# "${2-}"
+			vstacklet::args::dbuser "$1" "$2"
+			declare -g mysql_user="${2}"
+			shift 2
 			;;
 		-mysqlPw | --mysql_password)
-			vstacklet::args::not_yet "$1"
+			vstacklet::args::need_value "$1" $# "${2-}"
+			vstacklet::args::password_file "$1" "$2"
+			shift 2
 			;;
 		-mysqlP | --mysql_port)
-			vstacklet::args::not_yet "$1"
+			vstacklet::args::need_value "$1" $# "${2-}"
+			vstacklet::args::port "$1" "$2"
+			declare -gi mysql_port=$((10#$2))
+			shift 2
 			;;
 		-nginx | --nginx)
 			declare -gi nginx="1"
@@ -235,7 +248,10 @@ vstacklet::args::process() {
 	# @script-note: run sanity checks on the options provided
 	[[ -n ${mariadb_password} && -z ${mariadb_user} ]] && vstacklet::shell::text::error "-mariadbPw sets the password of the admin account; name the account with -mariadbU." && exit 1
 	[[ -n ${domain} && -z ${email} ]] && vstacklet::shell::text::error "an email is needed to register with Let's Encrypt. please set an email with \`-e\`." && exit 1
-	[[ -n ${mariadb} && -n ${mysql} ]] && vstacklet::shell::text::error "mariadb and mysql cannot be installed together. choose either mariadb or mysql." && exit 1
+	[[ -n ${mariadb} && -n ${mysql} ]] && vstacklet::shell::text::error "-mariadb and -mysql cannot be installed together: they share one data folder (/var/lib/mysql), socket and port, and MySQL's packages conflict with MariaDB's. Choose one. Nothing was changed." && exit 1
+	[[ -z ${mysql} && (-n ${mysql_user} || -n ${mysql_password} || -n ${mysql_port}) ]] && vstacklet::shell::text::error "-mysqlU, -mysqlPw and -mysqlP set up MySQL; add -mysql, or leave them out. Nothing was changed." && exit 1
+	[[ -n ${mysql_password} && -z ${mysql_user} ]] && vstacklet::shell::text::error "-mysqlPw names the file holding the admin account's password; name the account with -mysqlU." && exit 1
+	[[ -n ${mysql} && -n ${mariadb_user}${mariadb_password}${mariadb_port} ]] && vstacklet::shell::text::error "with -mysql, use -mysqlU, -mysqlPw and -mysqlP; the -mariadb options set up MariaDB. Nothing was changed." && exit 1
 	[[ -n ${sendmail} && -z ${email} ]] && vstacklet::shell::text::error "an email is needed to register the server aliases. please set an email with \`-e your@email.com\`." && exit 1
 	if [[ -n ${wordpress} ]]; then
 		[[ (-z ${mariadb}) && (-z ${mysql}) && (-z ${postgresql}) ]] && vstacklet::shell::text::error "WordPress requires a database to be installed." && exit 1
@@ -340,6 +356,30 @@ vstacklet::args::password() {
 	if [[ ! $2 =~ ${re} ]]; then
 		vstacklet::shell::text::error "option '$1': the password must be 8 to 128 characters from letters, digits and ! # % * + , . : ; = ? @ ^ _ ~ -" && exit 1
 	fi
+}
+
+##################################################################################
+# @name: vstacklet::args::password_file (3.g.1)
+# @description: For an option that takes its password from a file, so the password never goes on the command line (every user on the server can read a command's arguments): exits unless the value is the absolute path of a regular file, not a symbolic link, owned by root and readable by root only (mode 600 or 400), whose first line is a password vstacklet::args::password accepts. Stores the password in mysql_password; the file itself is left as it is.
+##################################################################################
+vstacklet::args::password_file() {
+	local f="$2" pw="" mode re='^[A-Za-z0-9!#%*+,.:;=?@^_~-]{8,128}$'
+	if [[ ${f} != /* ]]; then
+		vstacklet::shell::text::error "option '$1' takes the path of a file holding the password (owned by root, mode 600), never the password itself, so it stays off the command line. For example: install -m 600 /dev/null /root/mysql-admin.pw, write the password into it, then use $1 /root/mysql-admin.pw. Leave $1 out and vStacklet generates the password. Nothing was changed." && exit 1
+	fi
+	if [[ -L ${f} || ! -f ${f} ]]; then
+		vstacklet::shell::text::error "option '$1': ${f} is not a regular file. Nothing was changed." && exit 1
+	fi
+	mode="$(stat -c '%u %a' -- "${f}" 2>/dev/null)"
+	if [[ ${mode} != "0 600" && ${mode} != "0 400" ]]; then
+		vstacklet::shell::text::error "option '$1': ${f} must be owned by root and readable by root only (chown root:root ${f} && chmod 600 ${f}). Nothing was changed." && exit 1
+	fi
+	IFS= read -r pw <"${f}" || [[ -n ${pw} ]] || { vstacklet::shell::text::error "option '$1': ${f} is empty. Nothing was changed." && exit 1; }
+	# @script-note: the password is checked here, never shown: a refusal names the rule, not the value
+	if [[ ! ${pw} =~ ${re} ]]; then
+		vstacklet::shell::text::error "option '$1': the password in ${f} must be 8 to 128 characters from letters, digits and ! # % * + , . : ; = ? @ ^ _ ~ - on its first line. Nothing was changed." && exit 1
+	fi
+	declare -g mysql_password="${pw}"
 }
 
 ##################################################################################

@@ -158,14 +158,10 @@ vstacklet::error::display() {
 		41) error="failed to create MariaDB user privileges." ;;
 		42) error="failed to flush MariaDB privileges." ;;
 		# vstacklet::mysql::install (30)
-		43) error="failed to download MySQL deb package." ;;
-		44) error="failed to install MySQL deb package." ;;
-		45) error="failed to install MySQL dependencies." ;;
-		46) error="failed to set MySQL client and server configuration." ;;
-		47) error="failed to set MySQL .my.cnf file." ;;
-		48) error="failed to create MySQL user." ;;
-		49) error="failed to grant MySQL user privileges." ;;
-		50) error="failed to flush MySQL privileges." ;;
+		46) error="failed to write the MySQL server settings." ;;
+		47) error="failed to write /root/.my.cnf." ;;
+		48) error="failed to create the MySQL admin account." ;;
+		49) error="failed to grant the MySQL admin account its privileges." ;;
 		# vstacklet::postgresql::install (31)
 		51) error="failed to install PostgreSQL dependencies." ;;
 		52) error="could not switch to /etc/postgresql/${postgre_version}/main directory." ;;

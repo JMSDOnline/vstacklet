@@ -9,7 +9,7 @@
   Version: v4.0.0.948
   Build: 948
 
-Nginx, PHP 8.3, 8.4 or 8.5 and MariaDB, set up to work together for your sites, with a firewall and fail2ban for SSH on by the end of the install. If an install goes wrong, `vstacklet --rollback` removes what the installer added. Free and open source under the MIT license.
+Nginx, PHP 8.3, 8.4 or 8.5 and MariaDB or MySQL, set up to work together for your sites, with a firewall and fail2ban for SSH on by the end of the install. If an install goes wrong, `vstacklet --rollback` removes what the installer added. Free and open source under the MIT license.
 
 WordPress is optional: add `-wp` to the install command and it goes on with the stack, checked and hardened.
 
@@ -45,19 +45,20 @@ Runs on fresh installs of Debian 12, Debian 13 and Ubuntu 24.04; the installer r
 
 ### The stack
 
-Nginx and PHP-FPM serve everything, set up to work together with MariaDB. No Apache.
+Nginx and PHP-FPM serve everything, set up to work together with MariaDB or MySQL. No Apache.
 
 | Part | What you get |
 |---|---|
 | **Nginx** | From nginx.org, with HTTP/2 and IPv6. HTTPS ready with a temporary certificate until you add your own; Nginx answers the web-root checks certbot and acme.sh use with `--webroot`. |
 | **PHP 8.3, 8.4 or 8.5** | Your choice, 8.4 by default, on PHP-FPM with OPcache and the extensions PHP sites commonly need, where the release offers them. |
 | **MariaDB** | From your release's own archive: 10.11 on Debian 12 and Ubuntu 24.04, 11.8 on Debian 13. |
+| **or MySQL** | With `-mysql` instead of `-mariadb`: MySQL 8.4 LTS from MySQL's own repository, listening on the server itself only. |
 
 ### Secure by default
 
 - **Firewall for IPv4 and IPv6**, on by the end of the install: inbound traffic is dropped except SSH, HTTP and HTTPS.
 - **fail2ban for SSH**: an address with repeated failed logins is refused for 10 minutes.
-- **Pinned vendor keys**: Nginx and PHP packages install only when signed by the vendor keys vStacklet pins by fingerprint.
+- **Pinned vendor keys**: Nginx, PHP and MySQL packages install only when signed by the vendor keys vStacklet pins by fingerprint.
 - **SSH on another port** with `-ssh`: checked before and after, with your previous settings put back if a check fails.
 
 ### Safe to try
@@ -72,7 +73,7 @@ WordPress runs on 38.2% of all websites, 57.2% of those whose CMS is known ([W3T
 
 - **One flag**: `-wp` installs WordPress in your web root with its own database and user, and asks for the site name, admin user and database details.
 - **Checked and hardened**: WordPress is checked against wordpress.org's published checksum and wp-cli against its published SHA-512; `wp-config.php` is readable by PHP only, no PHP runs from uploads folders, and `xmlrpc.php` is blocked ([how to allow it](#working-with-your-server-back-to-top)).
-- **Tested**: 4.0's test installs ran WordPress on MariaDB on every supported release.
+- **Tested**: the test installs ran WordPress on MariaDB and on MySQL on every supported release.
 
 Ready? [Getting Started](#getting-started-back-to-top) takes two commands. How each part works, and how to change it, is in [Working with your server](#working-with-your-server-back-to-top).
 
@@ -117,6 +118,7 @@ vstacklet -hn 'server.example.com' -nginx -php '8.4' -mariadb -wr '/var/www/html
 >
 > - You can choose `-php '8.3'`, `-php '8.4'` or `-php '8.5'`; 8.4 is the default.
 > - MariaDB's `root` user signs in through the server's socket, with no password. `-mariadbU 'name'` also creates a full-access account by that name (not `root`); leave out `-mariadbPw` and vStacklet generates its password and keeps it in `/root/.my.cnf`, readable by root only, so no password goes on the command line.
+> - Prefer MySQL? Use `-mysql` in place of `-mariadb` for MySQL 8.4 LTS from MySQL's own repository; its `root` user signs in through the socket the same way. `-mysqlU 'name'` creates the full-access account; vStacklet generates its password into `/root/.my.cnf`, or takes it from a file you name with `-mysqlPw` (owned by root, mode 600), never from the command line. MariaDB and MySQL can't be installed together.
 > - Add `-wp` to the install command to install WordPress with the stack; it asks for the site name, admin user and database details. The installer runs once, on a fresh server, so WordPress can't be added by a second run.
 
 ---
@@ -135,14 +137,14 @@ If the install fails, run `vstacklet --rollback` on its own. It lists what it wi
 
 ## What changed in 4.0 <sup><sub>([Back to top](#vstacklet))</sub></sup>
 
-vStacklet 4.0 is a rewrite for current Debian and Ubuntu. Some 3.x options were not carried over as they were, because they left servers open or depended on software that is no longer maintained. Passing one of them stops the installer before it changes anything. A 3.x server can't be upgraded to 4.0 in place; see [the 3.x question in the FAQ](#faq-back-to-top). Below is what to use instead, and why each one changed. Options marked *returning* are being rebuilt, hardened, for a later 4.x release.
+vStacklet 4.0 is a rewrite for current Debian and Ubuntu. Some 3.x options were not carried over as they were, because they left servers open or depended on software that is no longer maintained. Passing one of them stops the installer before it changes anything. A 3.x server can't be upgraded to 4.0 in place; see [the 3.x question in the FAQ](#faq-back-to-top). Below is what to use instead, and why each one changed. Options marked *returning* are being rebuilt, hardened, for a later 4.x release; options marked *back* have been rebuilt.
 
-**MySQL** (`-mysql`, `-mysqlU`, `-mysqlPw`, `-mysqlP`) · *returning*
-- Use instead: MariaDB (`-mariadb`, `-mariadbU`, `-mariadbPw`), from your release's own archive. WordPress runs on it, and 4.0's test installs ran WordPress on it on every supported release.
-- Why: 3.x found MySQL's repository package by scraping a web page and installed it without checking it. It returns from MySQL's own signed repository.
+**MySQL** (`-mysql`, `-mysqlU`, `-mysqlPw`, `-mysqlP`) · *back*
+- Now: MySQL 8.4 LTS from MySQL's own repository, its key pinned by fingerprint, listening on the server itself only; `root` signs in through the socket. `-mysqlPw` now takes the path of a file holding the password (owned by root, mode 600), not the password itself; leave it out and vStacklet generates one into `/root/.my.cnf`.
+- Why: 3.x found MySQL's repository package by scraping a web page and installed it without checking it.
 
 **phpMyAdmin** (`-pma`) · *returning*
-- Use instead: the `mariadb` command on the server (root signs in through the socket, no password needed), or a desktop database client over an SSH tunnel.
+- Use instead: the `mariadb` or `mysql` command on the server (root signs in through the socket, no password needed), or a desktop database client over an SSH tunnel.
 - Why: 3.x linked phpMyAdmin into every site's public folder with no extra login layer in front of it. It returns reachable only from the server itself, through an SSH tunnel.
 
 **FTP server** (`-ftp`) · *returning*
@@ -170,7 +172,7 @@ vStacklet 4.0 is a rewrite for current Debian and Ubuntu. Some 3.x options were 
 - Why: 3.x installed acme.sh from an old, unpinned source. It returns pinned to a current acme.sh release (releases before 3.1.7 let values from the certificate authority run shell commands).
 
 **PostgreSQL** (`-postgre`, `-postgreU`, `-postgrePw`, `-postgreP`) · *returning*
-- Use instead: MariaDB (`-mariadb`) where your site supports it; WordPress does not use PostgreSQL.
+- Use instead: MariaDB (`-mariadb`) or MySQL (`-mysql`) where your site supports it; WordPress does not use PostgreSQL.
 - Why: 3.x trusted PostgreSQL's repository key for every repository on the server and passed database passwords on the command line. It returns from its own signed repository with its key limited to it.
 
 **CSF** (`-csf`, `-csfCf`) · *removed*
@@ -266,13 +268,13 @@ If the bootstrap's download from GitHub fails, or the branch changes after its v
 
 Debian 12 left Debian's regular security support on 2026-07-11 and is covered by Debian LTS until 2028-06-30. For a new server, Debian 13 or Ubuntu 24.04 gives you longer support.
 
-**Q:** Where is MySQL?<br>
-**A:** vStacklet 4.0 installs MariaDB (`-mariadb`) from your release's own archive; WordPress runs on it. MySQL itself, phpMyAdmin, an FTP server and the other 3.x options are covered in [What changed in 4.0](#what-changed-in-40-back-to-top), with what to use instead and why each changed.
+**Q:** MariaDB or MySQL?<br>
+**A:** Either; WordPress runs on both. `-mariadb` installs MariaDB from your release's own archive; `-mysql` installs MySQL 8.4 LTS from MySQL's own repository. Pick the one your sites or tools ask for; one server takes one of them. phpMyAdmin, an FTP server and the other 3.x options are covered in [What changed in 4.0](#what-changed-in-40-back-to-top), with what to use instead and why each changed.
 
 **Q:** Which PHP versions can I choose?<br>
 **A:** PHP 8.3, 8.4 or 8.5 on Debian 12, Debian 13 and Ubuntu 24.04. The installer refuses any other version before making any change.
 
-**Q:** What happens when a vendor's repository key (nginx.org, Sury PHP) expires or changes?<br>
+**Q:** What happens when a vendor's repository key (nginx.org, Sury PHP, MySQL) expires or changes?<br>
 **A:** vStacklet 4.0 installs vendor packages only with keys whose fingerprints it pins. When a pinned key is within 90 days of expiring, the installer says so during the package check and again in the end summary; after the vendor renews it, run `vstacklet --refresh-keys` to fetch the renewed key, which is accepted only if its fingerprint still matches. When a vendor replaces its key with a new one, vStacklet refuses it on purpose: update vStacklet to a version that pins the new key, then run `vstacklet --refresh-keys`.
 
 **Q:** Can I upgrade a server that runs vStacklet 3.x?<br>
@@ -306,7 +308,6 @@ The last 3.x release is the tag v3.1.2239, which is no longer maintained.
 Coming in a later 4.x release:
 
 - Ubuntu 26.04
-- MySQL, from its signed repository
 - phpMyAdmin, reachable only from the server itself
 - FTP server, off by default
 - Sendmail, listening on the server itself only

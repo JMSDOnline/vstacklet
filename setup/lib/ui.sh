@@ -211,16 +211,16 @@ vstacklet::help::display() {
 	vstacklet::shell::text::white "    Sets the MariaDB port."
 	vstacklet::shell::misc::nl
 	vstacklet::shell::text::white " -mysql, --mysql"
-	vstacklet::shell::text::white "    Not offered in vStacklet 4.0."
+	vstacklet::shell::text::white "    Installs MySQL 8.4 LTS from MySQL's own signed repository (instead of MariaDB)."
 	vstacklet::shell::misc::nl
 	vstacklet::shell::text::white " -mysqlU, --mysql_user"
-	vstacklet::shell::text::white "    Not offered in vStacklet 4.0."
+	vstacklet::shell::text::white "    Creates a full-access MySQL account by that name (not root)."
 	vstacklet::shell::misc::nl
 	vstacklet::shell::text::white " -mysqlPw, --mysql_password"
-	vstacklet::shell::text::white "    Not offered in vStacklet 4.0."
+	vstacklet::shell::text::white "    A file (owned by root, mode 600) holding that account's password; left out, one is generated."
 	vstacklet::shell::misc::nl
 	vstacklet::shell::text::white " -mysqlP, --mysql_port"
-	vstacklet::shell::text::white "    Not offered in vStacklet 4.0."
+	vstacklet::shell::text::white "    Sets the MySQL port."
 	vstacklet::shell::misc::nl
 	vstacklet::shell::text::white " -nginx, --nginx"
 	vstacklet::shell::text::white "    Installs and configures Nginx."

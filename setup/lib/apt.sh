@@ -16,15 +16,18 @@ vstacklet::apt::pins() {
 	declare -gA VS_REPO_KEY_URL=(
 		[nginx]="https://nginx.org/keys/nginx_signing.key"
 		[sury]="https://packages.sury.org/php/apt.gpg"
+		[mysql]="https://repo.mysql.com/RPM-GPG-KEY-mysql-2025"
 	)
 	# @script-note: nginx: read from the vendor's key file on 2026-11-24. 573BFD6B... is the fingerprint nginx.org publishes; 8540A6F1... and 9E9BE90E... carry its certification, and 8540A6F1... signs the repository's Release files.
 	# @script-note: sury: read from the vendor's key file on 2026-11-24 (no fingerprint is published); the same key ships in the vendor's debsuryorg-archive-keyring 2025.11.18 package.
+	# @script-note: mysql: BCA43417... is the fingerprint MySQL's 8.4 manual prints (Signature Checking Using GnuPG; key ID B7B3B788A8D3785C for 8.4.7 and later); read from the vendor's 2025 key file on 2026-12-01, valid to 2027-10-23, and it signs the Release files of bookworm, trixie and noble.
 	declare -gA VS_REPO_FPRS=(
 		[nginx]="573BFD6B3D8FBC641079A6ABABF5BD827BD9BF62 8540A6F18833A80E9C1653A42FD21310B49F6B46 9E9BE90EACBCDE69FE9B204CBCDCD8A38D88A2B3"
 		[sury]="15058500A0235D97F5D10063B188E2B695BD4743"
+		[mysql]="BCA43417C3B485DD128EC6D4B7B3B788A8D3785C"
 	)
 	# @script-note: the Origin field of each vendor's Release file, as apt reports it (o=)
-	declare -gA VS_REPO_ORIGIN=([nginx]="nginx" [sury]="deb.sury.org")
+	declare -gA VS_REPO_ORIGIN=([nginx]="nginx" [sury]="deb.sury.org" [mysql]="MySQL")
 	# @script-note: vendor libraries that may replace an installed release package, per release and PHP, read from the vendor's package index; none is needed for bookworm with PHP 8.4 (read 2026-11-24), and none for bookworm with 8.3 or 8.5 (lab install and rollback, 2026-11-24), none for trixie with PHP 8.4 (lab install and rollback, 2026-11-25), and none for trixie with 8.3 or 8.5 (read 2026-11-29: their library needs are met by Debian 13's own versions). A pair whose plan replaces any other installed package from a vendor is refused.
 	declare -gA VS_PHP_LIBS=()
 }
@@ -42,7 +45,7 @@ vstacklet::php::origin() {
 
 ##################################################################################
 # @name: vstacklet::dependencies::array (11)
-# @description: The one list of packages the install adds through apt, for the options chosen: the installer's own tools, PHP and its extensions, nginx and MariaDB. The gate checks this list and the install installs exactly it, in one apt call.
+# @description: The one list of packages the install adds through apt, for the options chosen: the installer's own tools, PHP and its extensions, nginx, and MariaDB or MySQL. The gate checks this list and the install installs exactly it, in one apt call.
 #
 # notes:
 # - PHP extensions are split into required (a missing one stops the install) and optional (a missing one is skipped with a message)
@@ -55,13 +58,14 @@ vstacklet::dependencies::array() {
 	[[ ${distro} == "Ubuntu" ]] && vs_packages+=("language-pack-en-base")
 	if [[ -n ${php} ]]; then
 		vs_php_required=("fpm" "cli" "common" "xml" "mbstring" "curl" "zip" "gd" "intl")
-		[[ -n ${mariadb} ]] && vs_php_required+=("mysql")
+		[[ -n ${mariadb} || -n ${mysql} ]] && vs_php_required+=("mysql")
 		vs_php_optional=("bcmath" "gmp" "readline" "soap" "igbinary" "msgpack" "imagick" "memcached")
 		# @script-note: PHP 8.5 builds OPcache into PHP itself, so there is no package to install; its php.ini settings apply either way (seen on a lab install)
 		[[ ${php} == "8.3" || ${php} == "8.4" ]] && vs_php_optional=("opcache" "${vs_php_optional[@]}")
 	fi
 	[[ -n ${nginx} ]] && vs_packages+=("nginx")
 	[[ -n ${mariadb} ]] && vs_packages+=("mariadb-server" "mariadb-client")
+	[[ -n ${mysql} ]] && vs_packages+=("mysql-server" "mysql-client")
 	return 0
 }
 
@@ -73,6 +77,7 @@ vstacklet::apt::repos() {
 	declare -ga vs_repos=()
 	[[ -n ${nginx} ]] && vs_repos+=("nginx")
 	[[ -n ${php} && $(vstacklet::php::origin) == "sury" ]] && vs_repos+=("sury")
+	[[ -n ${mysql} ]] && vs_repos+=("mysql")
 	return 0
 }
 
@@ -86,6 +91,8 @@ vstacklet::apt::sources_text() {
 	case "$1" in
 	nginx) uri="https://nginx.org/packages/${distro,,}" comp="nginx" ;;
 	sury) uri="https://packages.sury.org/php" comp="main" ;;
+	# @script-note: MySQL 8.4 LTS, the one series MySQL publishes for all three releases (8.0 left support on 2026-04-21 and has no trixie build)
+	mysql) uri="https://repo.mysql.com/apt/${distro,,}" comp="mysql-8.4-lts" ;;
 	*) return 1 ;;
 	esac
 	printf 'Types: deb\nURIs: %s\nSuites: %s\nComponents: %s\nArchitectures: %s\nSigned-By: %s\n' "${uri}" "${codename}" "${comp}" "${vstacklet_arch}" "$2"
@@ -100,6 +107,7 @@ vstacklet::apt::prefs_text() {
 	case "$1" in
 	nginx) printf '%s\n' "# vStacklet: nginx comes from nginx.org, never from the release's own archive." "Package: *" "Pin: origin nginx.org" "Pin-Priority: 900" ;;
 	sury) printf '%s\n' "# vStacklet: PHP ${php} comes from packages.sury.org; every other package there stays below the release's own archive." "# The order matters: apt uses the first stanza that matches a package." "Package: php${php} php${php}-* php-common${libs:+ ${libs}}" "Pin: origin packages.sury.org" "Pin-Priority: 990" "" "Package: *" "Pin: origin packages.sury.org" "Pin-Priority: 100" ;;
+	mysql) printf '%s\n' "# vStacklet: the MySQL server and client come from repo.mysql.com, never from the release's own archive; every other package there stays below the release's own archive." "# The order matters: apt uses the first stanza that matches a package." "Package: mysql-server mysql-client mysql-common mysql-community-*" "Pin: origin repo.mysql.com" "Pin-Priority: 990" "" "Package: *" "Pin: origin repo.mysql.com" "Pin-Priority: 100" ;;
 	*) return 1 ;;
 	esac
 }
@@ -265,7 +273,7 @@ vstacklet::apt::plan() {
 
 ##################################################################################
 # @name: vstacklet::apt::plan::check
-# @description: The rules every plan must meet: nothing removed but an inactive ufw (the gate refuses an active one; iptables-persistent removes it); exactly the chosen PHP version, never another; PHP from the origin the matrix picks; nginx from nginx.org; no installed package replaced from a vendor unless the release's library list allows it.
+# @description: The rules every plan must meet: nothing removed but an inactive ufw (the gate refuses an active one; iptables-persistent removes it); exactly the chosen PHP version, never another; PHP from the origin the matrix picks; nginx from nginx.org; the MySQL server and client from repo.mysql.com; no installed package replaced from a vendor unless the release's library list allows it.
 ##################################################################################
 vstacklet::apt::plan::check() {
 	local plan="$1" fail="$2" name ver origin kind want_php os_o o n removes
@@ -288,6 +296,11 @@ vstacklet::apt::plan::check() {
 		fi
 		if [[ -n ${nginx} && (${name} == "nginx" || ${name} == nginx-*) ]]; then
 			[[ ${origin} == "${VS_REPO_ORIGIN[nginx]}" ]] || bad+=("${name} would come from ${origin}, not nginx.org")
+			continue
+		fi
+		# @script-note: the MySQL packages come from MySQL's repository only; its mysql-common may replace the release's own (MySQL's packages are made to)
+		if [[ -n ${mysql} && (${name} == "mysql-server" || ${name} == "mysql-client" || ${name} == "mysql-common" || ${name} == mysql-community-*) ]]; then
+			[[ ${origin} == "${VS_REPO_ORIGIN[mysql]}" ]] || bad+=("${name} would come from ${origin}, not repo.mysql.com")
 			continue
 		fi
 		if [[ ${kind} == "replace" && ${origin} != "${os_o}" && " ${VS_PHP_LIBS[${codename}-${php}]-} " != *" ${name} "* ]]; then
@@ -353,11 +366,11 @@ vstacklet::apt::resume_units() {
 	return 0
 }
 
-# @script-note: apt's W: lines from an update: one about a source vStacklet adds (a vstacklet-* file, nginx.org, packages.sury.org) stops the run; one about the server's own sources is shown as a notice, since it is not vStacklet's to fix
+# @script-note: apt's W: lines from an update: one about a source vStacklet adds (a vstacklet-* file, nginx.org, packages.sury.org, repo.mysql.com) stops the run; one about the server's own sources is shown as a notice, since it is not vStacklet's to fix
 vstacklet::apt::warnings() {
 	local out="$1" fail="$2" ours rest
-	ours="$(grep -E '^W: ' <<<"${out}" | grep -E 'vstacklet-|nginx\.org|packages\.sury\.org' | head -n 3 | tr '\n' ' ')"
-	rest="$(grep -E '^W: ' <<<"${out}" | grep -vE 'vstacklet-|nginx\.org|packages\.sury\.org' | head -n 3 | tr '\n' ' ')"
+	ours="$(grep -E '^W: ' <<<"${out}" | grep -E 'vstacklet-|nginx\.org|packages\.sury\.org|repo\.mysql\.com' | head -n 3 | tr '\n' ' ')"
+	rest="$(grep -E '^W: ' <<<"${out}" | grep -vE 'vstacklet-|nginx\.org|packages\.sury\.org|repo\.mysql\.com' | head -n 3 | tr '\n' ' ')"
 	[[ -n ${rest} ]] && vstacklet::gate::notice "apt warned about this server's own package sources (not changed by vStacklet): ${rest}"
 	[[ -n ${ours} ]] && "${fail}" "apt warned about a package source vStacklet adds: ${ours}"
 	return 0
@@ -401,10 +414,12 @@ vstacklet::packages::install() {
 	if ! diff -q <(cut -f1,3 "${vs_apt_tmp}/plan.gate") <(cut -f1,3 "${vs_apt_tmp}/plan.real") >/dev/null; then
 		vstacklet::apt::fail "the package plan changed since the check ($(diff <(cut -f1,3 "${vs_apt_tmp}/plan.gate") <(cut -f1,3 "${vs_apt_tmp}/plan.real") | grep -E '^[<>]' | head -n 5 | tr '\t\n' ' '))"
 	fi
+	# @script-note: MySQL starts during its own install and listens on every address unless told otherwise, so its loopback settings are written first
+	[[ -n ${mysql} ]] && vstacklet::mysql::settings
 	vstacklet::apt::real apt-get -y -q -o DPkg::Lock::Timeout=300 -o Dpkg::Options::=--force-confdef -o Dpkg::Options::=--force-confold install --no-install-recommends "${vs_packages[@]}" >>"${vslog}" 2>&1 || vstacklet::apt::fail "apt-get install failed (see the log)"
 	vstacklet::apt::resume_units
-	# @script-note: packages from a vendor outside the PHP and nginx sets are named, so a vendor library never arrives unseen
-	out="$(awk -F'\t' -v os="$([[ ${distro} == "Debian" ]] && echo Debian || echo Ubuntu)" '{split($3, a, "@")} a[1] != os && $1 !~ /^(php|nginx)/ {printf "%s (%s) ", $1, a[1]}' "${vs_apt_tmp}/plan.real")"
+	# @script-note: packages from a vendor outside the PHP, nginx and MySQL sets are named, so a vendor library never arrives unseen
+	out="$(awk -F'\t' -v os="$([[ ${distro} == "Debian" ]] && echo Debian || echo Ubuntu)" '{split($3, a, "@")} a[1] != os && $1 !~ /^(php|nginx|mysql-)/ {printf "%s (%s) ", $1, a[1]}' "${vs_apt_tmp}/plan.real")"
 	[[ -n ${out} ]] && vstacklet::shell::text::white "also from a vendor repository: ${out}"
 	# @script-note: kept for the 3.x tools that read it
 	printf '%s\n' "${vs_packages[@]}" >>"${vstacklet_base_path}/config/system/dependencies"

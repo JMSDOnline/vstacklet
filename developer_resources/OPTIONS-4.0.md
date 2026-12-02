@@ -11,7 +11,7 @@ What each installer option and each always-run step does in this build. Every ro
 | `-php 8.3, 8.4, 8.5` | Rewritten for 4.0: from the release's archive where it ships that version, otherwise packages.sury.org with a pin that keeps every other vendor package below the release; exactly one PHP at the end |
 | `-mariadb` | Rewritten for 4.0: from the release's archive; root signs in through the socket |
 | `-mariadbU`, `-mariadbPw`, `-mariadbP` | Rewritten for 4.0: the admin account with a stored password only with `-mariadbU` (password in /root/.my.cnf, 0600); `-mariadbPw` needs `-mariadbU` |
-| `-wp` | Rewritten for 4.0: WordPress checked against wordpress.org's checksum, wp-cli 2.12.0 pinned by SHA-512, its own database user, strict confirmation |
+| `-wp` | Rewritten for 4.0: WordPress checked against wordpress.org's checksum, wp-cli 2.12.0 pinned by SHA-512, its own database user, strict confirmation; on MariaDB or MySQL, its SQL goes on stdin, wp-config.php is filled in by the shell and the admin password reaches wp-cli on stdin, so no secret is in a command's arguments, and wp core install's output stays out of the log |
 | `-wr` | Rewritten for 4.0: folders under /var/www only (the rollback covers /var/www) |
 | `-hn` | Rewritten for 4.0: sets the hostname and the 127.0.1.1 line only when given |
 | `-e` | Accepted: stored for the steps that use it |
@@ -22,7 +22,7 @@ What each installer option and each always-run step does in this build. Every ro
 | `-ftp` | Refused until its own step |
 | `-varnish`, `-varnishP` | Refused until its own step (Varnish 9.1 LTS, version-pinned) |
 | `-redis`, `-redisPw`, `-redisP` | Refused until its own step |
-| `-mysql`, `-mysqlU`, `-mysqlPw`, `-mysqlP` | Refused until its own step |
+| `-mysql`, `-mysqlU`, `-mysqlPw`, `-mysqlP` | Offered: MySQL 8.4 LTS from repo.mysql.com (key pinned by fingerprint, Signed-By), settings written before its first start (127.0.0.1 only, the X Protocol too), root by socket, the admin account only with `-mysqlU`, `-mysqlPw` names a root-owned mode-600 file holding its password; refused with `-mariadb` |
 | `-postgre`, `-postgreU`, `-postgrePw`, `-postgreP` | Refused until its own step |
 | `-pma` | Refused until its own step |
 | `-sendmail`, `-sendmailP` | Refused until its own step |
