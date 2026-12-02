@@ -225,7 +225,7 @@ GRANT ALL PRIVILEGES ON *.* TO 'name'@'localhost';
 
 phpMyAdmin stores no database user or password; its cookie secret is random to each server.
 
-phpMyAdmin runs in its own PHP pool as its own user (`phpmyadmin`), from `/opt/phpmyadmin` (owned by root), with its sessions, temporary files and PHP error log in `/var/lib/phpmyadmin`. vStacklet installs the release it pins (5.2.3) and does not update it afterwards; phpMyAdmin's home page tells you when a newer release is out. `vstacklet --rollback` removes phpMyAdmin, its pool, its Nginx server block and its user.
+phpMyAdmin runs in its own PHP pool as its own user (`phpmyadmin`), from `/opt/phpmyadmin` (owned by root), with its sessions, temporary files and PHP error log in `/var/lib/phpmyadmin`. vStacklet installs the release it pins (5.2.3) and does not update it afterwards. phpMyAdmin lists 5.2.3 for PHP below 8.4; vStacklet's tests sign in and work with it on PHP 8.3, 8.4 and 8.5 with no errors logged. phpMyAdmin's own version check offers only releases it lists for your PHP, so on 8.4 and 8.5 it stays quiet: watch phpMyAdmin's [news](https://www.phpmyadmin.net/news/) and [security announcements](https://www.phpmyadmin.net/security/) for new releases. `vstacklet --rollback` removes phpMyAdmin, its pool, its Nginx server block and its user.
 
 To update phpMyAdmin yourself, run these as root, with the new version in `v` and your PHP version in the last line. The signature check must print `Good signature` and, as the primary key fingerprint, `3D06 A59E CE73 0EB7 1B51 1C17 CE75 2F17 8259 BD92` (phpMyAdmin's release manager; phpMyAdmin's documentation lists it); stop if it does not. The configuration must stay owned by root, group phpmyadmin, mode 640, or phpMyAdmin cannot read it.
 
