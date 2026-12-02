@@ -319,10 +319,11 @@ vstacklet::backup::directories() {
 vstacklet::backup::accounts() {
 	local list u h g line db keep q
 	local -a grants=()
-	list="$(vstacklet::backup::sql "SELECT DISTINCT User, Host FROM mysql.db WHERE User <> '' ORDER BY User, Host;")" || return 1
+	# @script-note: every account, and every grant row in mysql.db (a row can outlive its account); an account with privileges on every database is named as left out
+	list="$(vstacklet::backup::sql "SELECT User, Host FROM mysql.user WHERE User <> '' UNION SELECT User, Host FROM mysql.db WHERE User <> '' ORDER BY 1, 2;")" || return 1
 	while IFS=$'\t' read -r u h; do
 		[[ -n ${u} ]] || continue
-		case "${u}" in root | mysql.* | mariadb.sys | debian-sys-maint | healthcheck) continue ;; esac
+		case "${u}" in root | mysql | mysql.* | mariadb.sys | debian-sys-maint | healthcheck) continue ;; esac
 		[[ ${u} =~ ^[A-Za-z0-9_.-]{1,80}$ && ${h} =~ ^[A-Za-z0-9_.%:-]{1,255}$ ]] || continue
 		# @script-note: a grant row left behind by an account removed by hand has no account to show; it is skipped, not a reason to stop every backup
 		if ! g="$(vstacklet::backup::sql "SHOW GRANTS FOR '${u}'@'${h}';" 2>/dev/null)"; then printf 'skipped %s@%s (a grant with no account)\n' "${u}" "${h}" >>"${vsb_work}/skipped"; continue; fi
@@ -334,8 +335,8 @@ vstacklet::backup::accounts() {
 				if [[ ${line} == *" ON \`${db}\`.* "* || ${line} == *" ON \`${db//_/\\_}\`.* "* ]]; then grants+=("${line}") && break; fi
 			done
 		done <<<"${g}"
-		((${#grants[@]})) || continue
 		if ((keep == 0)); then printf 'skipped %s@%s (it has privileges on every database; recreate it by hand if a site signs in with it)\n' "${u}" "${h}" >>"${vsb_work}/skipped"; continue; fi
+		((${#grants[@]})) || continue
 		q="SHOW CREATE USER '${u}'@'${h}';"
 		[[ ${vsb_engine} == mysql ]] && q="SET print_identified_with_as_hex = ON; ${q}"
 		line="$(vstacklet::backup::sql "${q}")" || return 1
