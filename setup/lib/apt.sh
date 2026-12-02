@@ -233,7 +233,8 @@ vstacklet::apt::private::cleanup() {
 
 # @script-note: apt in the private state (the gate) or the real one (the install); every call has the same options
 vstacklet::apt::priv() { APT_CONFIG="${vs_apt_tmp}/apt.conf" LC_ALL=C DEBIAN_FRONTEND=noninteractive "$@"; }
-vstacklet::apt::real() { LC_ALL=C DEBIAN_FRONTEND=noninteractive NEEDRESTART_MODE=l "$@"; }
+# @script-note: the real one runs without TMPDIR: maintainer scripts start services as their own users (MySQL's postinst runs mysqld --initialize as mysql), which cannot write to a root-only TMPDIR such as the one libpam-tmpdir sets, so they use /tmp
+vstacklet::apt::real() { env -u TMPDIR LC_ALL=C DEBIAN_FRONTEND=noninteractive NEEDRESTART_MODE=l "$@"; }
 
 ##################################################################################
 # @name: vstacklet::apt::plan
