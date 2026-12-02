@@ -55,7 +55,7 @@ check "a release change is refused, naming both releases by number" "recorded on
 check "the refusal lists the vendor files the install added" "vstacklet-nginx.sources" "${out}"
 check "the refusal lists the install options" "the install options:  -nginx -php 8.4" "${out}"
 check "the refusal changes nothing and never runs the rollback" "rc=1" "${out}"
-# the option reader: -e and --email are refused before any change, like every option vStacklet 4.0 does not offer
+# the option reader: -e and --email without -d are refused before any change (they set up the Let's Encrypt certificate -d asks for)
 args_run() {
 	(
 		vstacklet::shell::text::error() { printf 'ERROR %s\n' "$*"; }
@@ -67,8 +67,8 @@ args_run() {
 	) 2>&1
 	printf 'rc=%s\n' "$?"
 }
-check "-e is refused with the 4.0 line" "ERROR -e is not offered in vStacklet 4.0; with -wp, the installer asks for the WordPress admin email. Nothing was changed."$'\n'"rc=1" "$(args_run -e 'owner@example.com' -nginx)"
-check "--email is refused with the 4.0 line" "ERROR --email is not offered in vStacklet 4.0; with -wp, the installer asks for the WordPress admin email. Nothing was changed."$'\n'"rc=1" "$(args_run --email 'owner@example.com')"
+check "-e without -d is refused" "ERROR -e, --dns, --dns-proxied and --tls-staging set up the Let's Encrypt certificate; add -d with the site's name, or leave them out. Nothing was changed."$'\n'"rc=1" "$(args_run -e 'owner@example.com' -nginx)"
+check "--email without -d is refused" "ERROR -e, --dns, --dns-proxied and --tls-staging set up the Let's Encrypt certificate; add -d with the site's name, or leave them out. Nothing was changed."$'\n'"rc=1" "$(args_run --email 'owner@example.com')"
 # the installer's gate names a vStacklet 3.x server (its install record or log folder, no /etc/vstacklet, no 4.0 install record) instead of saying "rebuild the server"
 is_v3() {
 	# shellcheck source=/dev/null

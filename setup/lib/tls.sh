@@ -411,7 +411,21 @@ vstacklet::tls::cf_confirm() {
 	local -a w
 	# @script-note: records to create go out before the certificate only when nothing in the plan changes a record: a name nobody reached before then points here when the certificate is asked for; when any record points elsewhere, every create and change waits until the certificate is installed, so visitors never split between servers by address family
 	declare -g tls_late=0
-	for p in "${tls_plan[@]}"; do [[ ${p} == change* ]] && tls_late=1; done
+	local creates=0 a4="" a6="" got why=""
+	for p in "${tls_plan[@]}"; do
+		[[ ${p} == change* ]] && tls_late=1
+		[[ ${p} == create* ]] && creates=1
+	done
+	# @script-note: a name with no record of its own may still be answered by a wildcard or another record at Cloudflare; any public answer that is not this server, or no answer, moves every create after the certificate
+	if ((creates && !tls_late)); then
+		if ! a4="$(vstacklet::tls::doh "${domain}" 1)" || ! a6="$(vstacklet::tls::doh "${domain}" 28)"; then
+			tls_late=1 why="the public DNS for ${domain} could not be read"
+		else
+			for got in ${a4}; do [[ ${got} == "${tls_ip4}" ]] || { tls_late=1 why="${domain} already answers in public DNS with ${got} (a wildcard record?)"; }; done
+			for got in ${a6}; do [[ ${got} == "${tls_ip6}" ]] || { tls_late=1 why="${domain} already answers in public DNS with ${got} (a wildcard record?)"; }; done
+		fi
+		[[ -n ${why} ]] && vstacklet::tls::say "${why}, so the records are created only once the certificate is installed"
+	fi
 	when="before the certificate is asked for"
 	((tls_late)) && when="once the certificate is installed"
 	vstacklet::tls::say "Cloudflare zone ${tls_zone_name}: the DNS records for ${domain}:"
@@ -525,13 +539,13 @@ dns_vstacklet_cf_info='vStacklet: Cloudflare, token on stdin'
 dns_vstacklet_cf_add() {
   _vscf_zone "$1" || return 1
   _vscf_body="$(jq -cn --arg n "$1" --arg c "$2" '{type: "TXT", name: $n, content: $c, ttl: 120}')" || return 1
-  _vscf_api POST "/zones/$_vscf_zid/dns_records" "$_vscf_body" || { _err "Cloudflare refused to add the TXT record for $1"; return 1; }
+  _vscf_api POST "/zones/$_vscf_zid/dns_records" "$_vscf_body" || { _err "the TXT record for $1 could not be added at Cloudflare (no answer, or refused)"; return 1; }
   return 0
 }
 
 dns_vstacklet_cf_rm() {
   _vscf_zone "$1" || return 1
-  _vscf_api GET "/zones/$_vscf_zid/dns_records?type=TXT&name=$1" || { _err "Cloudflare refused to list the TXT records for $1"; return 1; }
+  _vscf_api GET "/zones/$_vscf_zid/dns_records?type=TXT&name=$1" || { _err "the TXT records for $1 could not be listed at Cloudflare (no answer, or refused)"; return 1; }
   for _vscf_id in $(printf '%s' "$_vscf_out" | jq -r --arg c "$2" '.result[] | select(.content == $c or .content == ("\"" + $c + "\"")) | .id'); do
     case "$_vscf_id" in "" | *[!0-9a-f]*) continue ;; esac
     _vscf_api DELETE "/zones/$_vscf_zid/dns_records/$_vscf_id" || _err "the TXT record $_vscf_id could not be deleted"
@@ -644,17 +658,23 @@ vstacklet::tls::http_check() {
 # @description: The TLS step after its checks, in the order that leaves the least behind on a failure: acme.sh at the pin with its cron line confirmed, then the account (Let's Encrypt set first); with Cloudflare the token saved for renewals and, when the plan changes no record, the new records created; by HTTP the challenge path proved; then the certificate issued and its chain checked (ECDSA P-256; no fixed --days, so acme.sh renews when Let's Encrypt's renewal window (ARI) opens or by its own schedule), installed with the full chain to /etc/nginx/ssl/<site>/ (folder 700, key 600) with a reload of Nginx at every renewal, and the site pointed at it (nginx -t first, the old file put back on a failure), and only then the state file's site, method and CA lines; when the plan changes a record, every create and change comes last. Returns 0, 1 (no certificate; the site and the state as before, no saved token) or 2 (the certificate is installed; a record step failed), with vstacklet_tls_why set.
 ##################################################################################
 vstacklet::tls::apply() {
-	local d="/etc/nginx/ssl/${domain}" rc ca_name="Let's Encrypt" how="HTTP validation" hook="dns_vstacklet_cf"
+	local d="/etc/nginx/ssl/${domain}" rc ca_name="Let's Encrypt" how="HTTP validation" hook="dns_vstacklet_cf" tls_was_staging=0 early=0
 	declare -g tls_ca="letsencrypt"
 	[[ -n ${tls_staging} ]] && tls_ca="letsencrypt_test" ca_name="Let's Encrypt's staging CA (a test certificate)"
 	[[ ${tls_dns} == "cloudflare" ]] && how="DNS validation through Cloudflare"
-	install -d -m 0700 /etc/vstacklet || { vstacklet_tls_why="/etc/vstacklet could not be made"; return 1; }
+	# @script-note: the state file exists from the start (empty on a first run), so an acme.sh left by a failed run is still known as vStacklet's and the next -tls goes ahead
+	{ install -d -m 0700 /etc/vstacklet && (umask 077 && : >>"${VSTACKLET_TLS_STATE}"); } || { vstacklet_tls_why="${VSTACKLET_TLS_STATE} could not be made"; return 1; }
+	# @script-note: a staging certificate's order is removed before the new one is asked for, so a failed run leaves it without renewals; the message says so
+	[[ $(sed -n 's/^ca=//p' "${VSTACKLET_TLS_STATE}" | tail -n 1) == "letsencrypt_test" ]] && tls_was_staging=1
 	vstacklet::tls::acme_install || return 1
 	vstacklet::tls::cron_ok || return 1
 	vstacklet::tls::acme_account || return 1
 	if [[ ${tls_dns} == "cloudflare" ]]; then
 		vstacklet::tls::cf_save || { vstacklet_tls_why="the Cloudflare token could not be saved for acme.sh"; vstacklet::tls::cf_forget; return 1; }
-		if ((!tls_late)); then vstacklet::tls::cf_records create || { vstacklet::tls::cf_forget; return 1; }; fi
+		if ((!tls_late)); then
+			early=1
+			vstacklet::tls::cf_records create || { vstacklet::tls::fail_notes "${early}" "${tls_was_staging}"; return 1; }
+		fi
 	else
 		vstacklet::tls::cf_strip || { vstacklet_tls_why="an earlier Cloudflare token could not be removed from ${VSTACKLET_ACME_HOME}/account.conf"; return 1; }
 		vstacklet::tls::http_check || return 1
@@ -669,7 +689,7 @@ vstacklet::tls::apply() {
 	rc=$?
 	if [[ ${rc} != 0 ]]; then
 		vstacklet_tls_why="Let's Encrypt did not issue the certificate (acme.sh exit ${rc}; the log names the reason)"
-	# @script-note: the chain is checked on acme.sh's own copy before anything is installed where the site reads it
+		# @script-note: the chain is checked on acme.sh's own copy before anything is installed where the site reads it
 	elif [[ $(grep -c 'BEGIN CERTIFICATE' "${VSTACKLET_ACME_HOME}/${domain}_ecc/fullchain.cer" 2>/dev/null) -lt 2 ]]; then
 		vstacklet_tls_why="the issued certificate's full chain is incomplete (${VSTACKLET_ACME_HOME}/${domain}_ecc/fullchain.cer)"
 	elif ! { install -d -m 0700 "${d}" && vstacklet::tls::acme --install-cert -d "${domain}" --ecc --key-file "${d}/privkey.pem" --fullchain-file "${d}/fullchain.pem" --reloadcmd "systemctl reload nginx" && chmod 600 "${d}/privkey.pem" && chmod 644 "${d}/fullchain.pem"; }; then
@@ -684,8 +704,16 @@ vstacklet::tls::apply() {
 		return 0
 	fi
 	vstacklet::tls::order_drop
-	[[ ${tls_dns} == "cloudflare" ]] && vstacklet::tls::cf_forget
+	vstacklet::tls::fail_notes "${early}" "${tls_was_staging}"
 	return 1
+}
+
+# @script-note: what a failed run leaves, added to its message: the saved token removed, records created early still at Cloudflare, a staging certificate no longer renewing
+vstacklet::tls::fail_notes() {
+	[[ ${tls_dns} == "cloudflare" ]] && vstacklet::tls::cf_forget
+	if (($1)) && grep -q '^created=' "${VSTACKLET_TLS_STATE}" 2>/dev/null; then vstacklet_tls_why+="; the DNS records created for ${domain} stay at Cloudflare, pointing here (listed in ${VSTACKLET_TLS_STATE}), and the next run keeps them"; fi
+	if (($2)); then vstacklet_tls_why+="; the site still has its staging certificate, which no longer renews: run vstacklet -tls again"; fi
+	return 0
 }
 
 ##################################################################################
@@ -766,7 +794,12 @@ vstacklet::tls::update() {
 	for t in curl tar sha256sum crontab; do command -v "${t}" >/dev/null 2>&1 || vstacklet::tls::die "${t} is not installed; --tls-update needs it. Nothing was changed."; done
 	have="$(sed -n "s/^VER=//p" "${VSTACKLET_ACME_HOME}/acme.sh" | head -n 1)"
 	if [[ ${have} != "${VSTACKLET_ACME_TAG}" && $(printf '%s\n%s\n' "${have}" "${VSTACKLET_ACME_TAG}" | sort -V | tail -n 1) == "${have}" ]]; then
-		vstacklet::tls::say "acme.sh ${have} is newer than the release this vStacklet pins (${VSTACKLET_ACME_TAG}); vStacklet leaves it as it is. Nothing was changed."
+		if cmp -s <(vstacklet::tls::hook_text) "${VSTACKLET_ACME_HOME}/dnsapi/dns_vstacklet_cf.sh"; then
+			vstacklet::tls::say "acme.sh ${have} is newer than the release this vStacklet pins (${VSTACKLET_ACME_TAG}); vStacklet leaves it as it is. Nothing was changed."
+		else
+			vstacklet::tls::hook || vstacklet::tls::die "vStacklet's Cloudflare hook could not be written. Nothing else was changed."
+			vstacklet::tls::say "acme.sh ${have} is newer than the release this vStacklet pins (${VSTACKLET_ACME_TAG}) and stays; vStacklet's Cloudflare hook was brought up to date."
+		fi
 		return 0
 	fi
 	if [[ ${have} == "${VSTACKLET_ACME_TAG}" ]] && cmp -s <(vstacklet::tls::hook_text) "${VSTACKLET_ACME_HOME}/dnsapi/dns_vstacklet_cf.sh"; then
