@@ -35,7 +35,7 @@ Options offered in vStacklet 4.0:
 | -mariadb | --mariadb | install MariaDB |
 | -mariadbP | --mariadb_port | port to use for the MariaDB server |
 | -mariadbU | --mariadb_user | the MariaDB admin account to create (do not use root) |
-| -mariadbPw | --mariadb_password | password for that account |
+| -mariadbPw | --mariadb_password | a file holding that account's password (owned by root, mode 600), so the password stays off the command line |
 | -mysql | --mysql | install MySQL 8.4 LTS from MySQL's own signed repository, instead of MariaDB |
 | -mysqlP | --mysql_port | port to use for the MySQL server |
 | -mysqlU | --mysql_user | the MySQL admin account to create (do not use root) |
@@ -70,7 +70,7 @@ Example:
 ---
 
 ```bash
-vstacklet -hn 'server.example.com' -nginx -php '8.4' -mariadb -mariadbU 'db_username' -mariadbPw 'db_password' -wr '/var/www/html/vsapp' -wp
+vstacklet -hn 'server.example.com' -nginx -php '8.4' -mariadb -mariadbU 'db_username' -mariadbPw '/root/mariadb-admin.pw' -wr '/var/www/html/vsapp' -wp
 ```
 
 ---
