@@ -73,7 +73,7 @@ notes:
 - This script function will also check for the existence of the required packages and install them if they are not found.
   - these include:
     ```bash
-    curl sudo wget git gpg lsb-release bind9-dnsutils openssl bc
+    curl sudo wget git gpg lsb-release bind9-dnsutils openssl bc jq
     ```
 - On a fresh server, when the clone fails or the branch no longer holds vStacklet 4 after the check, it undoes its own changes before it stops: it removes the packages it installed (tools already on the server stay), puts back their manual marks and `/root/.bashrc`, and removes the `/backup` and `/root/vstacklet` folders it created and its record of the server; the package upgrades it ran first stay.
 

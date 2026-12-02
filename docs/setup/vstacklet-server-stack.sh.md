@@ -8,7 +8,7 @@ vStacklet 4.0 installs and configures a LEMP stack and WordPress on a fresh Debi
 ---
 
 vStacklet 4.0 installs and configures the following:
-- Nginx from nginx.org, with HTTP/2 and IPv6, and a self-signed certificate on 443 to start with
+- Nginx from nginx.org, with HTTP/2 and IPv6, and a self-signed certificate on 443 to start with; with -d, a Let's Encrypt certificate from acme.sh (pinned release), by HTTP validation or by DNS validation through Cloudflare
 - PHP 8.3, 8.4 (default) or 8.5 (FPM); with OPcache, and the Memcached, igbinary and Imagick PHP extensions where the release offers them
 - MariaDB from the release's own archive (10.11 on Debian 12 and Ubuntu 24.04, 11.8 on Debian 13), or MySQL 8.4 LTS from MySQL's own signed repository, with a database and user staged for WordPress
 - WordPress, staged in your web root
@@ -40,6 +40,14 @@ Options offered in vStacklet 4.0:
 | -mysqlU | --mysql_user | the MySQL admin account to create (do not use root) |
 | -mysqlPw | --mysql_password | a file holding that account's password (owned by root, mode 600), so the password stays off the command line |
 | -wr | --web_root | web root, a folder under /var/www/ |
+| -d | --domain | the site's name, and a Let's Encrypt certificate for it (needs -nginx; the hostname changes only with -hn) |
+| -e | --email | optional with -d or -tls: the Let's Encrypt account's contact address |
+| --dns | --dns_provider | cloudflare: validate through Cloudflare's DNS; the API token is read without echo and the A and AAAA records are made through its API |
+| | --dns-proxied | with --dns cloudflare: the records vStacklet creates are proxied through Cloudflare |
+| | --tls-staging | a test certificate from Let's Encrypt's staging CA |
+| -tls | --tls | on a finished install: a Let's Encrypt certificate for the installed site, with -e, --dns cloudflare, --dns-proxied and --tls-staging |
+| | --tls-token | on a finished install: replace the Cloudflare API token acme.sh renews with |
+| | --tls-update | on a finished install: install the acme.sh release this vStacklet pins over the one on the server |
 | -wp | --wordpress | install WordPress (needs -nginx, and -mariadb or -mysql) |
 | -r | --reboot | reboot the server after the install |
 | | --rollback | undo an install: restore the state recorded before its first change; run it on its own |
@@ -65,7 +73,11 @@ vstacklet -hn 'server.example.com' -nginx -php '8.4' -mariadb -mariadbU 'db_user
 
 ---
 
-Not offered in vStacklet 4.0 (refused before any change): -e, --email; -d, --domain; --dns, --dns_provider; -ftp; -ioncube; -postgre and its options; -redis and its options; -pma; -sendmail, -sendmailP; -varnish, -varnishP; -csf, -csfCf; -hhvm.
+Not offered in vStacklet 4.0 (refused before any change): -ftp; -ioncube; -postgre and its options; -redis and its options; -pma; -sendmail, -sendmailP; -varnish, -varnishP; -csf, -csfCf; -hhvm.
+
+---
+
+Let's Encrypt: with -d, the install checks that the name points at this server before its first change (with --dns cloudflare it reads the token and plans the DNS records instead, asking yes before it creates or changes one) and asks for the certificate at the end; when the name does not point here yet it skips the certificate and says so. On a finished install, `vstacklet -tls` gets it later, for the installed site only. acme.sh renews from its own line in root's crontab, through vStacklet's own Cloudflare hook, which keeps the token off every command line; `vstacklet --tls-update` moves acme.sh to the release a later vStacklet pins. The README's Let's Encrypt item has the details, including where the Cloudflare token is kept and how to replace it.
 
 ---
 
