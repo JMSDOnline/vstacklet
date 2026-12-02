@@ -45,7 +45,7 @@ vstacklet::mariadb::install() {
 		[[ ${#mariadb_autoPw} -eq 24 ]] || vstacklet::apt::fail "could not generate a password"
 		vstacklet::db::sql "CREATE USER '${mariadb_user}'@'localhost' IDENTIFIED BY '${mariadb_password:-${mariadb_autoPw}}';" >>"${vslog}" 2>&1 || vstacklet::error::display 40
 		vstacklet::db::sql "GRANT ALL PRIVILEGES ON *.* TO '${mariadb_user}'@'localhost' WITH GRANT OPTION;" >>"${vslog}" 2>&1 || vstacklet::error::display 41
-		(umask 077 && printf '%s\n' "[client]" "user=${mariadb_user}" "password=${mariadb_password:-${mariadb_autoPw}}" >/root/.my.cnf) || vstacklet::error::display 39
+		(umask 077 && printf '%s\n' "[client]" "user=${mariadb_user}" "password=\"${mariadb_password:-${mariadb_autoPw}}\"" >/root/.my.cnf) || vstacklet::error::display 39
 		chmod 0600 /root/.my.cnf
 		vstacklet::shell::text::green "MariaDB admin account ${mariadb_user} created; its password is in /root/.my.cnf (readable by root only)."
 	fi
@@ -114,7 +114,7 @@ vstacklet::mysql::install() {
 		[[ ${#mysql_autoPw} -eq 24 ]] || vstacklet::apt::fail "could not generate a password"
 		vstacklet::db::sql "CREATE USER '${mysql_user}'@'localhost' IDENTIFIED BY '${mysql_password:-${mysql_autoPw}}';" >>"${vslog}" 2>&1 || vstacklet::error::display 48
 		vstacklet::db::sql "GRANT ALL PRIVILEGES ON *.* TO '${mysql_user}'@'localhost' WITH GRANT OPTION;" >>"${vslog}" 2>&1 || vstacklet::error::display 49
-		(umask 077 && printf '%s\n' "[client]" "user=${mysql_user}" "password=${mysql_password:-${mysql_autoPw}}" >/root/.my.cnf) || vstacklet::error::display 47
+		(umask 077 && printf '%s\n' "[client]" "user=${mysql_user}" "password=\"${mysql_password:-${mysql_autoPw}}\"" >/root/.my.cnf) || vstacklet::error::display 47
 		chmod 0600 /root/.my.cnf
 		vstacklet::shell::text::green "MySQL admin account ${mysql_user} created; its password is in /root/.my.cnf (readable by root only)."
 	fi

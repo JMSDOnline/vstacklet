@@ -76,6 +76,8 @@ vstacklet::args::process() {
 	# value that is present and is not another option, and every value is checked against a strict pattern before
 	# it is stored. Numbers are checked as text before any integer assignment, so a value is never evaluated as
 	# arithmetic (bash evaluates the value of an integer variable, which can run commands).
+	# @script-note: the database accounts and their passwords come from the options only, never from the caller's environment
+	unset mariadb_user mariadb_password mariadb_password_file mariadb_port mysql_user mysql_password mysql_password_file mysql_port
 	while [[ $# -gt 0 ]]; do
 		case "${1}" in
 		-V | --version)
@@ -155,7 +157,8 @@ vstacklet::args::process() {
 			;;
 		-mariadbPw | --mariadb_password | --mariadb-password)
 			vstacklet::args::need_value "$1" $# "${2-}"
-			vstacklet::args::password_file "$1" "$2" mariadb_password
+			# @script-note: the file is read after the option checks below, so a refused combination is named before the file is
+			declare -g mariadb_password_file="${2}"
 			shift 2
 			;;
 		-mariadbP | --mariadb_port)
@@ -176,7 +179,7 @@ vstacklet::args::process() {
 			;;
 		-mysqlPw | --mysql_password)
 			vstacklet::args::need_value "$1" $# "${2-}"
-			vstacklet::args::password_file "$1" "$2" mysql_password
+			declare -g mysql_password_file="${2}"
 			shift 2
 			;;
 		-mysqlP | --mysql_port)
@@ -273,11 +276,14 @@ vstacklet::args::process() {
 	[[ ${#invalid_option[@]} -gt 0 ]] && vstacklet::shell::text::error "invalid option(s): ${invalid_option[*]}" && exit 1
 	# @script-note: run sanity checks on the options provided
 	[[ -n ${mariadb} && -n ${mysql} ]] && vstacklet::shell::text::error "-mariadb and -mysql cannot be installed together: they share one data folder (/var/lib/mysql), socket and port, and MySQL's packages conflict with MariaDB's. Choose one. Nothing was changed." && exit 1
-	[[ -z ${mariadb} && -z ${mysql} && -n ${mariadb_user}${mariadb_password}${mariadb_port} ]] && vstacklet::shell::text::error "-mariadbU, -mariadbPw and -mariadbP set up MariaDB; add -mariadb, or leave them out. Nothing was changed." && exit 1
-	[[ -n ${mysql} && -n ${mariadb_user}${mariadb_password}${mariadb_port} ]] && vstacklet::shell::text::error "with -mysql, use -mysqlU, -mysqlPw and -mysqlP; the -mariadb options set up MariaDB. Nothing was changed." && exit 1
-	[[ -n ${mariadb_password} && -z ${mariadb_user} ]] && vstacklet::shell::text::error "-mariadbPw names the file holding the admin account's password; name the account with -mariadbU." && exit 1
-	[[ -z ${mysql} && (-n ${mysql_user} || -n ${mysql_password} || -n ${mysql_port}) ]] && vstacklet::shell::text::error "-mysqlU, -mysqlPw and -mysqlP set up MySQL; add -mysql, or leave them out. Nothing was changed." && exit 1
-	[[ -n ${mysql_password} && -z ${mysql_user} ]] && vstacklet::shell::text::error "-mysqlPw names the file holding the admin account's password; name the account with -mysqlU." && exit 1
+	[[ -z ${mariadb} && -z ${mysql} && -n ${mariadb_user-}${mariadb_password_file-}${mariadb_port-} ]] && vstacklet::shell::text::error "-mariadbU, -mariadbPw and -mariadbP set up MariaDB; add -mariadb, or leave them out. Nothing was changed." && exit 1
+	[[ -n ${mysql} && -n ${mariadb_user-}${mariadb_password_file-}${mariadb_port-} ]] && vstacklet::shell::text::error "with -mysql, use -mysqlU, -mysqlPw and -mysqlP; the -mariadb options set up MariaDB. Nothing was changed." && exit 1
+	[[ -n ${mariadb} && -n ${mysql_user-}${mysql_password_file-}${mysql_port-} ]] && vstacklet::shell::text::error "with -mariadb, use -mariadbU, -mariadbPw and -mariadbP; the -mysql options set up MySQL. Nothing was changed." && exit 1
+	[[ -n ${mariadb_password_file-} && -z ${mariadb_user-} ]] && vstacklet::shell::text::error "-mariadbPw names the file holding the admin account's password; name the account with -mariadbU." && exit 1
+	[[ -z ${mysql} && -n ${mysql_user-}${mysql_password_file-}${mysql_port-} ]] && vstacklet::shell::text::error "-mysqlU, -mysqlPw and -mysqlP set up MySQL; add -mysql, or leave them out. Nothing was changed." && exit 1
+	[[ -n ${mysql_password_file-} && -z ${mysql_user-} ]] && vstacklet::shell::text::error "-mysqlPw names the file holding the admin account's password; name the account with -mysqlU." && exit 1
+	[[ -n ${mariadb_password_file-} ]] && vstacklet::args::password_file -mariadbPw "${mariadb_password_file}" mariadb_password
+	[[ -n ${mysql_password_file-} ]] && vstacklet::args::password_file -mysqlPw "${mysql_password_file}" mysql_password
 	[[ -n ${sendmail} && -z ${email} ]] && vstacklet::shell::text::error "an email is needed to register the server aliases. please set an email with \`-e your@email.com\`." && exit 1
 	if [[ -n ${wordpress} ]]; then
 		[[ (-z ${mariadb}) && (-z ${mysql}) && (-z ${postgresql}) ]] && vstacklet::shell::text::error "WordPress requires a database to be installed." && exit 1
@@ -378,25 +384,36 @@ vstacklet::args::dbuser() {
 
 ##################################################################################
 # @name: vstacklet::args::password_file (3.g)
-# @description: For an option that takes its password from a file, so the password never goes on the command line (every user on the server can read a command's arguments): exits unless the value is the absolute path of a regular file, not a symbolic link, owned by root and readable by root only (mode 600 or 400), whose first line is a password of 8 to 128 characters from letters, digits and ! # % * + , . : ; = ? @ ^ _ ~ - (quotes, backslashes, dollar signs, spaces and other shell or SQL characters are refused). Stores the password in the variable named by $3 (mariadb_password or mysql_password); the file itself is left as it is.
+# @description: For an option that takes its password from a file, so the password never goes on the command line (every user on the server can read a command's arguments): exits unless the value is the absolute path of a regular file, not a symbolic link, owned by root and readable by root only (mode 600 or 400), in folders that are real folders owned by root and writable by root only (so no other account can swap the file between the checks and the read), whose first line is a password of 8 to 128 characters from letters, digits and ! # % * + , . : ; = ? @ ^ _ ~ - (quotes, backslashes, dollar signs, spaces and other shell or SQL characters are refused). Stores the password in the variable named by $3 (mariadb_password or mysql_password); the file itself is left as it is.
 ##################################################################################
 vstacklet::args::password_file() {
-	local f="$2" pw="" mode re='^[A-Za-z0-9!#%*+,.:;=?@^_~-]{8,128}$' ex
+	local f="$2" pw="" mode re='^[A-Za-z0-9!#%*+,.:;=?@^_~-]{8,128}$' ex how d
 	case "$3" in
 	mariadb_password | mysql_password) ex="/root/${3%_password}-admin.pw" ;;
 	*) printf 'vStacklet: internal error: password_file has no variable for %s. Nothing was changed.\n' "$1" >&2 && exit 1 ;;
 	esac
+	# @script-note: the recipe keeps the password off the command line and out of the shell's history: read -s does not echo it, printf is a shell builtin
+	how="To make the file, run: (umask 077 && read -rsp 'Password: ' pw && printf '%s\\n' \"\$pw\" >${ex}), then use $1 ${ex}. Leave $1 out and vStacklet generates the password. Nothing was changed."
 	if [[ ${f} != /* ]]; then
-		vstacklet::shell::text::error "option '$1' takes the path of a file holding the password (owned by root, mode 600), never the password itself, so it stays off the command line. For example: install -m 600 /dev/null ${ex}, write the password into it, then use $1 ${ex}. Leave $1 out and vStacklet generates the password. Nothing was changed." && exit 1
+		vstacklet::shell::text::error "option '$1' takes the path of a file holding the password (owned by root, mode 600 or 400), never the password itself, so it stays off the command line. ${how}" && exit 1
 	fi
 	if [[ -L ${f} || ! -f ${f} ]]; then
-		vstacklet::shell::text::error "option '$1': ${f} is not a regular file. Nothing was changed." && exit 1
+		vstacklet::shell::text::error "option '$1': ${f} is not a regular file. ${how}" && exit 1
 	fi
+	d="${f%/*}"
+	while :; do
+		[[ -n ${d} ]] || d=/
+		if [[ -L ${d} || ! -d ${d} || $(stat -c %u -- "${d}" 2>/dev/null) != 0 || $((0$(stat -c %a -- "${d}" 2>/dev/null) & 022)) -ne 0 ]]; then
+			vstacklet::shell::text::error "option '$1': ${d} must be a real folder owned by root and writable by root only, so no other account can swap ${f}; keep the file in a folder such as /root. ${how}" && exit 1
+		fi
+		[[ ${d} == / ]] && break
+		d="${d%/*}"
+	done
 	mode="$(stat -c '%u %a' -- "${f}" 2>/dev/null)"
 	if [[ ${mode} != "0 600" && ${mode} != "0 400" ]]; then
 		vstacklet::shell::text::error "option '$1': ${f} must be owned by root and readable by root only (chown root:root ${f} && chmod 600 ${f}). Nothing was changed." && exit 1
 	fi
-	IFS= read -r pw <"${f}" || [[ -n ${pw} ]] || { vstacklet::shell::text::error "option '$1': ${f} is empty. Nothing was changed." && exit 1; }
+	IFS= read -r pw <"${f}" || [[ -n ${pw} ]] || { vstacklet::shell::text::error "option '$1': ${f} is empty; the password goes on its first line. ${how}" && exit 1; }
 	# @script-note: the password is checked here, never shown: a refusal names the rule, not the value
 	if [[ ! ${pw} =~ ${re} ]]; then
 		vstacklet::shell::text::error "option '$1': the password in ${f} must be 8 to 128 characters from letters, digits and ! # % * + , . : ; = ? @ ^ _ ~ - on its first line. Nothing was changed." && exit 1

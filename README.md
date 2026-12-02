@@ -73,7 +73,7 @@ Nginx and PHP-FPM serve everything, set up to work together with MariaDB or MySQ
 
 WordPress runs on 38.2% of all websites, 57.2% of those whose CMS is known ([W3Techs](https://w3techs.com/technologies/details/cm-wordpress), December 2026), so vStacklet treats it as a first-class option.
 
-- **One flag**: `-wp` installs WordPress in your web root with its own database and user, and asks for the site name, admin user and database details.
+- **One flag**: `-wp` installs WordPress in your web root with its own database and user (a new account: the prompt refuses a name that already exists), and asks for the site name, admin user and database details.
 - **Checked and hardened**: WordPress is checked against wordpress.org's published checksum and wp-cli against its published SHA-512; `wp-config.php` is readable by PHP only, no PHP runs from uploads folders, and `xmlrpc.php` is blocked ([how to allow it](#working-with-your-server-back-to-top)).
 - **Tested**: the test installs ran WordPress on MariaDB and on MySQL on every supported release.
 
@@ -119,8 +119,8 @@ vstacklet -hn 'server.example.com' -nginx -php '8.4' -mariadb -wr '/var/www/html
 > [!TIP]
 >
 > - You can choose `-php '8.3'`, `-php '8.4'` or `-php '8.5'`; 8.4 is the default.
-> - MariaDB's `root` user signs in through the server's socket, with no password. `-mariadbU 'name'` also creates a full-access account by that name (not `root`); vStacklet generates its password into `/root/.my.cnf`, readable by root only, or takes it from a file you name with `-mariadbPw` (owned by root, mode 600), never from the command line.
-> - Prefer MySQL? Use `-mysql` in place of `-mariadb` for MySQL 8.4 LTS from MySQL's own repository; its `root` user signs in through the socket the same way. `-mysqlU 'name'` creates the full-access account; vStacklet generates its password into `/root/.my.cnf`, or takes it from a file you name with `-mysqlPw` (owned by root, mode 600), never from the command line. MariaDB and MySQL can't be installed together.
+> - MariaDB's `root` user signs in through the server's socket, with no password. `-mariadbU 'name'` also creates a full-access account by that name (not `root`); vStacklet generates its password into `/root/.my.cnf`, readable by root only, or takes it from a file you name with `-mariadbPw` (see [What changed in 4.0](#what-changed-in-40-back-to-top) for how to make it), never from the command line.
+> - Prefer MySQL? Use `-mysql` in place of `-mariadb` for MySQL 8.4 LTS from MySQL's own repository; its `root` user signs in through the socket the same way. `-mysqlU 'name'` creates the full-access account; vStacklet generates its password into `/root/.my.cnf`, or takes it from a file you name with `-mysqlPw`, made the same way, never from the command line. MariaDB and MySQL can't be installed together.
 > - Add `-d 'example.com'` to name the site and get it a Let's Encrypt certificate (point the domain at the server first, or get the certificate later with `vstacklet -tls`); see Let's Encrypt certificates under [Working with your server](#working-with-your-server-back-to-top).
 > - Add `-wp` to the install command to install WordPress with the stack; it asks for the site name, admin user and database details. The installer runs once, on a fresh server, so WordPress can't be added by a second run.
 
@@ -143,11 +143,11 @@ If the install fails, run `vstacklet --rollback` on its own. It lists what it wi
 vStacklet 4.0 is a rewrite for current Debian and Ubuntu. Some 3.x options were not carried over as they were, because they left servers open or depended on software that is no longer maintained. Passing one of them stops the installer before it changes anything. A 3.x server can't be upgraded to 4.0 in place; see [the 3.x question in the FAQ](#faq-back-to-top). Below is what to use instead, and why each one changed. Options marked *returning* are being rebuilt, hardened, for a later 4.x release; options marked *back* have been rebuilt; an option marked *changed* is still offered and takes a different value.
 
 **MariaDB admin password** (`-mariadbPw`) · *changed*
-- Now: `-mariadbPw` takes the path of a file holding the admin account's password (owned by root, mode 600 or 400; the password on its first line), not the password itself; leave it out and vStacklet generates one into `/root/.my.cnf`. For example: `install -m 600 /dev/null /root/mariadb-admin.pw`, write the password into it, then `-mariadbU 'name' -mariadbPw '/root/mariadb-admin.pw'`.
+- Now: `-mariadbPw` takes the path of a file holding the admin account's password, not the password itself; leave it out and vStacklet generates one into `/root/.my.cnf`. The file must be owned by root, mode 600 or 400, in a folder only root can change (such as `/root`), with the password on its first line. To make it without the password reaching the command line or the shell's history, run `(umask 077 && read -rsp 'Password: ' pw && printf '%s\n' "$pw" >/root/mariadb-admin.pw)`, type the password, then use `-mariadbU 'name' -mariadbPw '/root/mariadb-admin.pw'`.
 - Why: a password on the command line can be read by every account on the server while the installer runs, and stays in the shell's history.
 
 **MySQL** (`-mysql`, `-mysqlU`, `-mysqlPw`, `-mysqlP`) · *back*
-- Now: MySQL 8.4 LTS from MySQL's own repository, its key pinned by fingerprint, listening on the server itself only; `root` signs in through the socket. `-mysqlPw` now takes the path of a file holding the password (owned by root, mode 600), not the password itself; leave it out and vStacklet generates one into `/root/.my.cnf`.
+- Now: MySQL 8.4 LTS from MySQL's own repository, its key pinned by fingerprint, listening on the server itself only; `root` signs in through the socket. `-mysqlPw` now takes the path of a file holding the password, made as for `-mariadbPw` above, not the password itself; leave it out and vStacklet generates one into `/root/.my.cnf`.
 - Why: 3.x found MySQL's repository package by scraping a web page and installed it without checking it.
 
 **phpMyAdmin** (`-pma`) · *back*

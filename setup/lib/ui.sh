@@ -238,7 +238,7 @@ vstacklet::help::display() {
 	vstacklet::shell::text::white "    Creates a full-access MariaDB account by that name (not root)."
 	vstacklet::shell::misc::nl
 	vstacklet::shell::text::white " -mariadbPw, --mariadb_password"
-	vstacklet::shell::text::white "    A file (owned by root, mode 600) holding that account's password; left out, one is generated."
+	vstacklet::shell::text::white "    A file holding that account's password (owned by root, mode 600 or 400, in a folder only root can change, such as /root); left out, one is generated."
 	vstacklet::shell::misc::nl
 	vstacklet::shell::text::white " -mariadbP, --mariadb_port"
 	vstacklet::shell::text::white "    Sets the MariaDB port."
@@ -250,7 +250,7 @@ vstacklet::help::display() {
 	vstacklet::shell::text::white "    Creates a full-access MySQL account by that name (not root)."
 	vstacklet::shell::misc::nl
 	vstacklet::shell::text::white " -mysqlPw, --mysql_password"
-	vstacklet::shell::text::white "    A file (owned by root, mode 600) holding that account's password; left out, one is generated."
+	vstacklet::shell::text::white "    A file holding that account's password (owned by root, mode 600 or 400, in a folder only root can change, such as /root); left out, one is generated."
 	vstacklet::shell::misc::nl
 	vstacklet::shell::text::white " -mysqlP, --mysql_port"
 	vstacklet::shell::text::white "    Sets the MySQL port."
