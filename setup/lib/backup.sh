@@ -326,7 +326,7 @@ vstacklet::backup::accounts() {
 		case "${u}" in root | mysql | mysql.* | mariadb.sys | debian-sys-maint | healthcheck) continue ;; esac
 		[[ ${u} =~ ^[A-Za-z0-9_.-]{1,80}$ && ${h} =~ ^[A-Za-z0-9_.%:-]{1,255}$ ]] || continue
 		# @script-note: a grant row left behind by an account removed by hand has no account to show; it is skipped, not a reason to stop every backup
-		if ! g="$(vstacklet::backup::sql "SHOW GRANTS FOR '${u}'@'${h}';" 2>/dev/null)"; then printf 'skipped %s@%s (a grant with no account)\n' "${u}" "${h}" >>"${vsb_work}/skipped"; continue; fi
+		if ! g="$(vstacklet::backup::sql "SHOW GRANTS FOR '${u}'@'${h}';" 2>/dev/null)"; then printf 'skipped %s@%s: a grant row with no account behind it\n' "${u}" "${h}" >>"${vsb_work}/skipped"; continue; fi
 		keep=1 grants=()
 		while IFS= read -r line; do
 			# @script-note: an account with privileges on every database is the server's own (an admin account); the USAGE line is left out, since MariaDB's carries the password hash and would reset an existing account's password
@@ -335,7 +335,7 @@ vstacklet::backup::accounts() {
 				if [[ ${line} == *" ON \`${db}\`.* "* || ${line} == *" ON \`${db//_/\\_}\`.* "* ]]; then grants+=("${line}") && break; fi
 			done
 		done <<<"${g}"
-		if ((keep == 0)); then printf 'skipped %s@%s (it has privileges on every database; recreate it by hand if a site signs in with it)\n' "${u}" "${h}" >>"${vsb_work}/skipped"; continue; fi
+		if ((keep == 0)); then printf 'skipped %s@%s: it has privileges on every database; recreate it by hand if a site signs in with it\n' "${u}" "${h}" >>"${vsb_work}/skipped"; continue; fi
 		((${#grants[@]})) || continue
 		q="SHOW CREATE USER '${u}'@'${h}';"
 		[[ ${vsb_engine} == mysql ]] && q="SET print_identified_with_as_hex = ON; ${q}"
@@ -384,7 +384,7 @@ vstacklet::backup::take() {
 		st=("${PIPESTATUS[@]}")
 		[[ ${st[*]} == "0 0 0" ]] || vstacklet::backup::die "the database accounts could not be read (${st[*]}); nothing was kept from this run."
 		if [[ -s ${vsb_work}/skipped ]]; then
-			while IFS= read -r p; do vstacklet::backup::say "note: account ${p#skipped } is not in the backup."; done <"${vsb_work}/skipped"
+			while IFS= read -r p; do p="${p#skipped }" && vstacklet::backup::say "note: account ${p%%: *} is not in the backup: ${p#*: }."; done <"${vsb_work}/skipped"
 			cat "${vsb_work}/skipped" >>"${part}/manifest"
 		fi
 	fi
@@ -603,7 +603,7 @@ vstacklet::backup::check() {
 		fi
 		if acc="$(vstacklet::backup::cat accounts.sql.gz.gpg)"; then
 			vstacklet::backup::say "ok: the database accounts decrypt ($(grep -c '^CREATE USER IF NOT EXISTS ' <<<"${acc}") accounts with grants on these databases)."
-			grep '^skipped ' "${vsb_man}" | while IFS= read -r x; do vstacklet::backup::say "note: account ${x#skipped } is not in the backup."; done
+			grep '^skipped ' "${vsb_man}" | while IFS= read -r x; do x="${x#skipped }" && vstacklet::backup::say "note: account ${x%%: *} is not in the backup: ${x#*: }."; done
 		else
 			vstacklet::backup::say "fail: the database accounts do not decrypt."
 			fails=$((fails + 1))
@@ -724,7 +724,7 @@ vstacklet::backup::restore() {
 		vstacklet::backup::cat accounts.sql.gz.gpg | "${vsb_client}" --protocol=socket >/dev/null 2>"${vsb_work}/load.err" || vstacklet::backup::die "the database accounts did not load ($(grep -oE '^ERROR [0-9]+' "${vsb_work}/load.err" | head -n 1)); the databases are restored."
 		after="$(vstacklet::backup::sql "SELECT COUNT(*) FROM mysql.user;")"
 		vstacklet::backup::say "database accounts: $((after - before)) created; existing accounts kept their passwords."
-		grep '^skipped ' "${vsb_man}" | while IFS= read -r m; do vstacklet::backup::say "note: account ${m#skipped } was not in the backup."; done
+		grep '^skipped ' "${vsb_man}" | while IFS= read -r m; do m="${m#skipped }" && vstacklet::backup::say "note: account ${m%%: *} was not in the backup: ${m#*: }."; done
 	fi
 	for d in "${dirs[@]}"; do
 		i="${d%% *}" d="${d#* }"
