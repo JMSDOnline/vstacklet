@@ -31,7 +31,8 @@
   <ol>
     <li><a href="#what-is-vstacklet-back-to-top">What is vStacklet?</a></li>
     <li><a href="#script-features-back-to-top">Script Features</a></li>
-    <li><a href="#not-offered-in-vstacklet-40-back-to-top">Not offered in vStacklet 4.0</a></li>
+    <li><a href="#what-changed-in-40-back-to-top">What changed in 4.0</a></li>
+    <li><a href="#working-with-your-server-back-to-top">Working with your server</a></li>
     <li><a href="#getting-started-back-to-top">Getting Started</a>
           <ul>
             <li><a href="#prerequisites-back-to-top">Prerequisites</a></li>
@@ -58,52 +59,153 @@
 
 ## What is vStacklet? <sup><sub>([Back to top](#vstacklet---a-buff-lemp-stack-kit))</sub></sup>
 
-vStacklet is a kit to quickly install a [LEMP Stack](https://lemp.io) and perform basic configurations of new Debian 12, Debian 13 and Ubuntu 24.04 servers.
+**One command turns a fresh Debian or Ubuntu server into a fast, locked-down WordPress server.**
 
-vStacklet 4.0 installs Nginx from nginx.org, your choice of PHP 8.3, 8.4 or 8.5, MariaDB from the release's own archive (10.11 on Debian 12 and Ubuntu 24.04, 11.8 on Debian 13) and WordPress. Varnish, phpMyAdmin, Sendmail, CSF, ionCube Loader, an FTP server, MySQL, PostgreSQL, Redis and Let's Encrypt certificates are not offered in vStacklet 4.0 (see [Not offered in vStacklet 4.0](#not-offered-in-vstacklet-40-back-to-top)).
+vStacklet installs a [LEMP stack](https://lemp.io) (Linux, Nginx, MariaDB, PHP) and WordPress, configured to work together, with a firewall and SSH protection on by the end of the install, and a rollback if anything goes wrong. It runs on Debian 12, Debian 13 and Ubuntu 24.04.
 
 ---
 
 ## Script Features <sup><sub>([Back to top](#vstacklet---a-buff-lemp-stack-kit))</sub></sup>
 
-- Easy to use - just run the script with your needed arguments and follow the prompts.
-- Fast and lightweight install - no bloatware, just the essentials.
-- Thoroughly documented - each script has its own documentation for easy reference. The code is also heavily commented, making it easier to understand what's going on.
-- Quiet installer - no more long scrolling text vomit, just see what's important; when it's presented.
-- Each run writes its own log to `/var/log/vstacklet/` for additional observations; earlier logs are kept.
-- Color Coding for emphasis on install processes.
-- Nginx from nginx.org, with HTTP/2 and IPv6, and a self-signed certificate on 443 to start with.
-- Certificates you issue yourself with web-root verification (certbot `--webroot`, acme.sh `--webroot`): give the tool either your web root (`-wr`, `/var/www/html/vsapp` by default) or its `public` folder, the document root. Nginx answers the challenge files from both, as plain text, ahead of the rules that refuse hidden files, so issuance and renewal work. vStacklet 4.0 does not issue certificates itself (see [Not offered in vStacklet 4.0](#not-offered-in-vstacklet-40-back-to-top)): to use yours, point `ssl_certificate` and `ssl_certificate_key` in the site's file in `/etc/nginx/sites-available/` at the full-chain certificate and the key the tool wrote, then run `nginx -t` and reload Nginx.
-- Your choice of PHP 8.3, 8.4 or 8.5, with OPcache, and the Memcached, igbinary and Imagick PHP extensions where the release offers them.
-- MariaDB from the release's own archive, with a database and user staged for WordPress.
-- WordPress installed and staged in your web root (`-wp`).
-- With `-wp`, `wp-config.php` (it holds the database password) is set to mode 600, readable by the PHP-FPM user (`www-data`) only, and stays so whenever vStacklet adjusts the web root's permissions.
-- With `-wp`, Nginx refuses PHP files in uploads folders and blocks `xmlrpc.php`. Jetpack and other apps or tools that publish over XML-RPC need it: to allow it, remove the `xmlrpc.php` block from `/etc/nginx/restrictions.conf` and reload Nginx.
-- A firewall for IPv4 and IPv6 that drops inbound traffic except SSH (the ports sshd is set to and listens on, including a port moved with `-ssh`), HTTP and HTTPS (80 and 443, or the `-http` and `-https` ports); ping and other ICMP, DHCP replies and replies to the server's own connections pass, and outbound traffic is not limited. The rules are in their own chain, `vstacklet-input`, saved to `/etc/iptables/rules.v4` and `rules.v6`, which netfilter-persistent loads at boot. To open another port, for example 8080: `iptables -I vstacklet-input 1 -p tcp --dport 8080 -j ACCEPT`, the same with `ip6tables`, then save the rules with fail2ban stopped, so its bans are not saved with them: `systemctl stop fail2ban && netfilter-persistent save; systemctl start fail2ban`. A ban saved with the rules comes back at every boot beside the one fail2ban restores, and lifting the ban then leaves the saved copy in place. `vstacklet --rollback` removes the rules. The package that saves the rules (iptables-persistent) removes ufw: on a server where ufw is installed but inactive, as on a fresh Ubuntu, the installer says so and `vstacklet --rollback` reinstalls ufw; an active ufw stops the installer before it changes anything.
-- fail2ban for SSH: after repeated failed logins (fail2ban's defaults: 5 within 10 minutes) an address is refused on the SSH ports for 10 minutes, on IPv4 and IPv6. It follows the same SSH ports as the firewall, including a port moved with `-ssh`, and reads sshd's log from the systemd journal, so it works on servers without `/var/log/auth.log` (Debian 12 and 13 write none unless rsyslog is installed). The jail is `/etc/fail2ban/jail.d/vstacklet.local`; to change the ban time or retries, or after moving SSH to another port, edit it and run `systemctl restart fail2ban`. `fail2ban-client status sshd` lists banned addresses, and `fail2ban-client set sshd unbanip <address>` lifts a ban. Save firewall rules only with fail2ban stopped (see the firewall above). `vstacklet --rollback` removes fail2ban.
-- SSH moved to another port with `-ssh`: the installer sets the `Port` line in `/etc/ssh/sshd_config` and restarts SSH; where sshd starts from ssh.socket, as on Ubuntu 24.04, it reloads systemd so the socket listens on the new port. Open sessions stay, the firewall and fail2ban follow the new port and close the old one, and the installer stops, with the previous `sshd_config` put back and SSH restarted on it, when sshd does not listen on the new port. Open a new session on the new port before you close the one you installed from. `vstacklet --rollback` puts the previous `sshd_config` and port back.
-- Vendor packages only with repository keys whose fingerprints vStacklet pins.
-- No Apache - Full throttle!
-- Dynamic rollback built-in should the install fail: run `vstacklet --rollback` on its own. It removes the packages and directories the installer added. On the first install on a fresh server, run within six hours of the bootstrap, it also removes the tools the bootstrap installed for itself (git, gpg and the like), while tools that were already on the server, and anything you installed between the bootstrap and the installer, stay. When the installer stops before its first change (an option or check it refuses, or leaving at its prompt), there is no install record yet: `vstacklet --rollback` then undoes the bootstrap from the bootstrap's own record, at any time after it, removing the tools the bootstrap installed and putting back their manual marks and `/root/.bashrc`; tools that were already on the server stay, as does anything installed since and any of the bootstrap's tools it needs. These always stay: sudo, the vStacklet command and its folders (/opt/vstacklet, /usr/local/bin/vstacklet, /root/vstacklet) and the empty /backup folders. It also works after a release leaves regular support, while its packages are still on the Debian mirrors; once a release has moved to archive.debian.org, the rollback cannot restore its package sources and the server must be rebuilt from a fresh image. A server upgraded to a new release since its install cannot be rolled back and must be rebuilt from a fresh image.
-- Actively maintained w/ updates added when stable.
+### The stack
+
+| | |
+|---|---|
+| **Nginx** | From nginx.org, with HTTP/2, IPv6 and a self-signed certificate on 443 to start with |
+| **PHP 8.3, 8.4 or 8.5** | Your choice, 8.4 by default, with OPcache and the Memcached, igbinary and Imagick extensions where the release offers them |
+| **MariaDB** | From your release's own archive (10.11 on Debian 12 and Ubuntu 24.04, 11.8 on Debian 13), with a database and user staged for WordPress |
+| **WordPress** | Installed and staged in your web root with `-wp` |
+
+### Secure from the start
+
+- **Firewall** for IPv4 and IPv6: inbound traffic is dropped except SSH, HTTP and HTTPS.
+- **fail2ban for SSH**: an address with repeated failed logins is refused for 10 minutes.
+- **Hardened WordPress** with `-wp`: `wp-config.php` readable by PHP only, no PHP run from uploads folders, `xmlrpc.php` blocked.
+- **SSH on another port** with `-ssh`: checked before and after, with your previous settings put back if a check fails.
+- **Pinned vendor keys**: packages from nginx.org and PHP's vendor repository are accepted only with keys whose fingerprints vStacklet pins.
+
+### Safe to try
+
+- **One-command rollback**: `vstacklet --rollback` removes what the installer added, and the bootstrap undoes itself if it stops at the download.
+- **A log for every run** in `/var/log/vstacklet/`, earlier logs kept.
+- **A quiet installer**: colour-coded steps and only what matters on screen.
+
+### Lightweight
+
+- No Apache, no bloat: just the essentials, documented script by script and commented throughout.
+- Certificates you issue yourself work out of the box: certbot and acme.sh with `--webroot` can issue and renew.
+
+How each of these works, and how to change it, is in [Working with your server](#working-with-your-server-back-to-top).
 
 ---
 
-## Not offered in vStacklet 4.0 <sup><sub>([Back to top](#vstacklet---a-buff-lemp-stack-kit))</sub></sup>
+## What changed in 4.0 <sup><sub>([Back to top](#vstacklet---a-buff-lemp-stack-kit))</sub></sup>
 
-These options are not offered in vStacklet 4.0. Passing one stops the installer before it changes anything:
+vStacklet 4.0 is a rewrite for current Debian and Ubuntu. Some 3.x options were not carried over as they were, because they left servers open or depended on software that is no longer maintained. Passing one of them stops the installer before it changes anything. Below is what to use instead, and why each one changed. Options marked *returning* are being rebuilt, hardened, for a 4.0.x release.
 
-- Varnish (`-varnish`, `-varnishP`)
-- phpMyAdmin (`-pma`)
-- Sendmail (`-sendmail`, `-sendmailP`)
-- CSF (`-csf`, `-csfCf`)
-- ionCube Loader (`-ioncube`)
-- An FTP server (`-ftp`)
-- MySQL (`-mysql`, `-mysqlU`, `-mysqlPw`, `-mysqlP`), PostgreSQL (`-postgre` and its options) and Redis (`-redis` and its options)
-- Let's Encrypt certificates (`-d`, `--dns`) and the email they registered with (`-e`)
-- HHVM (`-hhvm`)
+**MySQL** (`-mysql`, `-mysqlU`, `-mysqlPw`, `-mysqlP`) · *returning*
+- Use instead: MariaDB (`-mariadb`, `-mariadbU`, `-mariadbPw`), from your release's own archive. It is a drop-in replacement for MySQL, and 4.0's test installs ran WordPress on it on every supported release.
+- Why: 3.x found MySQL's repository package by scraping a web page and installed it without checking it. It returns from MySQL's own signed repository.
 
-The 3.x helper tools `vs-backup` and `vs-perms` are not installed by vStacklet 4.0.
+**phpMyAdmin** (`-pma`) · *returning*
+- Use instead: the `mariadb` command on the server (root signs in through the socket, no password needed), or a desktop database client over an SSH tunnel.
+- Why: 3.x linked phpMyAdmin into every site's public folder with no extra login layer in front of it. It returns reachable only from the server itself, through an SSH tunnel.
+
+**FTP server** (`-ftp`) · *returning, off by default*
+- Use instead: SFTP. It runs on the SSH server you already have; FileZilla, WinSCP and Cyberduck all speak it. Sign in with your SSH user on your SSH port.
+- Why: 3.x installed an FTP server on every server, listening on port 21 with passwords sent in plain text. It returns only when you ask for it, with a warning.
+
+**Sendmail** (`-sendmail`, `-sendmailP`) · *returning*
+- Use instead: an SMTP plugin for WordPress that sends through your mail provider.
+- Why: many hosting providers block outgoing port 25, so mail sent straight from a server often never arrives, and an SMTP relay is the usual route. It returns listening on the server itself only.
+
+**Varnish** (`-varnish`, `-varnishP`) · *returning*
+- Use instead: Nginx serves your pages directly; a WordPress caching plugin covers page caching.
+- Why: the Varnish versions in Debian and Ubuntu are end-of-life upstream, and 3.x left Varnish's admin port open on every address. It returns from the vendor's 9.1 LTS, with its admin port on the server itself only.
+
+**Redis** (`-redis`, `-redisPw`, `-redisP`) · *returning*
+- Use instead: nothing yet in 4.0; WordPress runs without an object cache.
+- Why: 3.x set Redis's password only while Redis was running, so a restart left it with none. It returns with the password in its configuration and listening on the server itself only.
+
+**ionCube Loader** (`-ioncube`) · *returning*
+- Use instead: nothing yet in 4.0.
+- Why: 3.x installed the loader for PHP 8.1 only, from a download it did not check. Loaders now exist for PHP 8.3, 8.4 and 8.5, so it returns checked, for the PHP you choose.
+
+**Let's Encrypt certificates** (`-d`, `--dns`, `-e`) · *returning*
+- Use instead: certbot or acme.sh with `--webroot`; issuance and renewal work out of the box (see [Using your own certificate](#working-with-your-server-back-to-top)).
+- Why: 3.x installed acme.sh from an old, unpinned source. It returns pinned to a current acme.sh release (releases before 3.1.7 let values from the certificate authority run shell commands).
+
+**PostgreSQL** (`-postgre` and its options) · *returning*
+- Use instead: MariaDB for WordPress, which does not use PostgreSQL.
+- Why: 3.x trusted PostgreSQL's repository key for every repository on the server and passed database passwords on the command line. It returns from its own signed repository with its key limited to it.
+
+**CSF** (`-csf`, `-csfCf`) · *removed*
+- Use instead: vStacklet's own firewall and fail2ban, both on by default.
+- Why: ConfigServer closed on 31 August 2025, and CSF gets no more updates.
+
+**HHVM** (`-hhvm`) · *removed*
+- Use instead: PHP 8.3, 8.4 or 8.5 with PHP-FPM.
+- Why: HHVM no longer runs PHP.
+
+**vs-backup and vs-perms** (3.x helper tools) · *backups returning*
+- Use instead: vStacklet 4.0 keeps the web root's permissions itself; for backups, your hosting provider's snapshots or a WordPress backup plugin.
+- Why: both tools updated themselves from the main branch on every run without any check. Backups return as a 4.0 tool with private files and no password on any command line.
+
+---
+
+## Working with your server <sup><sub>([Back to top](#vstacklet---a-buff-lemp-stack-kit))</sub></sup>
+
+<details>
+<summary><b>Firewall: opening another port</b></summary>
+
+The firewall covers IPv4 and IPv6 and drops inbound traffic except SSH (the ports sshd is set to and listens on, including a port moved with `-ssh`), HTTP and HTTPS (80 and 443, or the `-http` and `-https` ports). Ping and other ICMP, DHCP replies and replies to the server's own connections pass, and outbound traffic is not limited. The rules are in their own chain, `vstacklet-input`, saved to `/etc/iptables/rules.v4` and `rules.v6`, which netfilter-persistent loads at boot.
+
+To open another port, for example 8080: `iptables -I vstacklet-input 1 -p tcp --dport 8080 -j ACCEPT`, the same with `ip6tables`, then save the rules with fail2ban stopped, so its bans are not saved with them: `systemctl stop fail2ban && netfilter-persistent save; systemctl start fail2ban`. A ban saved with the rules comes back at every boot beside the one fail2ban restores, and lifting the ban then leaves the saved copy in place.
+
+The package that saves the rules (iptables-persistent) removes ufw: on a server where ufw is installed but inactive, as on a fresh Ubuntu, the installer says so and `vstacklet --rollback` reinstalls ufw; an active ufw stops the installer before it changes anything. `vstacklet --rollback` removes the rules.
+
+</details>
+
+<details>
+<summary><b>fail2ban: ban time, retries and lifting a ban</b></summary>
+
+After repeated failed logins (fail2ban's defaults: 5 within 10 minutes) an address is refused on the SSH ports for 10 minutes, on IPv4 and IPv6. fail2ban follows the same SSH ports as the firewall, including a port moved with `-ssh`, and reads sshd's log from the systemd journal, so it works on servers without `/var/log/auth.log` (Debian 12 and 13 write none unless rsyslog is installed).
+
+The jail is `/etc/fail2ban/jail.d/vstacklet.local`; to change the ban time or retries, or after moving SSH to another port, edit it and run `systemctl restart fail2ban`. `fail2ban-client status sshd` lists banned addresses, and `fail2ban-client set sshd unbanip <address>` lifts a ban. Save firewall rules only with fail2ban stopped (see the firewall above). `vstacklet --rollback` removes fail2ban.
+
+</details>
+
+<details>
+<summary><b>Moving SSH to another port</b></summary>
+
+With `-ssh`, the installer sets the `Port` line in `/etc/ssh/sshd_config` and restarts SSH; where sshd starts from ssh.socket, as on Ubuntu 24.04, it reloads systemd so the socket listens on the new port. Open sessions stay, the firewall and fail2ban follow the new port and close the old one, and the installer stops, with the previous `sshd_config` put back and SSH restarted on it, when sshd does not listen on the new port. Open a new session on the new port before you close the one you installed from. `vstacklet --rollback` puts the previous `sshd_config` and port back.
+
+</details>
+
+<details>
+<summary><b>WordPress hardening and XML-RPC</b></summary>
+
+With `-wp`, `wp-config.php` (it holds the database password) is set to mode 600, readable by the PHP-FPM user (`www-data`) only, and stays so whenever vStacklet adjusts the web root's permissions. Nginx refuses PHP files in uploads folders and blocks `xmlrpc.php`. Jetpack and other apps or tools that publish over XML-RPC need it: to allow it, remove the `xmlrpc.php` block from `/etc/nginx/restrictions.conf` and reload Nginx.
+
+</details>
+
+<details>
+<summary><b>Using your own certificate</b></summary>
+
+Certificates you issue yourself with web-root verification (certbot `--webroot`, acme.sh `--webroot`) work: give the tool either your web root (`-wr`, `/var/www/html/vsapp` by default) or its `public` folder, the document root. Nginx answers the challenge files from both, as plain text, ahead of the rules that refuse hidden files, so issuance and renewal work. To use your certificate, point `ssl_certificate` and `ssl_certificate_key` in the site's file in `/etc/nginx/sites-available/` at the full-chain certificate and the key the tool wrote, then run `nginx -t` and reload Nginx.
+
+</details>
+
+<details>
+<summary><b>Rollback: what it removes and what stays</b></summary>
+
+Should the install fail, run `vstacklet --rollback` on its own. It removes the packages and directories the installer added. On the first install on a fresh server, run within six hours of the bootstrap, it also removes the tools the bootstrap installed for itself (git, gpg and the like), while tools that were already on the server, and anything you installed between the bootstrap and the installer, stay.
+
+When the installer stops before its first change (an option or check it refuses, or leaving at its prompt), there is no install record yet: `vstacklet --rollback` then undoes the bootstrap from the bootstrap's own record, at any time after it, removing the tools the bootstrap installed and putting back their manual marks and `/root/.bashrc`; tools that were already on the server stay, as does anything installed since and any of the bootstrap's tools it needs.
+
+These always stay: sudo, the vStacklet command and its folders (/opt/vstacklet, /usr/local/bin/vstacklet, /root/vstacklet) and the empty /backup folders. The rollback also works after a release leaves regular support, while its packages are still on the Debian mirrors; once a release has moved to archive.debian.org, the rollback cannot restore its package sources and the server must be rebuilt from a fresh image. A server upgraded to a new release since its install cannot be rolled back and must be rebuilt from a fresh image.
+
+</details>
 
 ---
 
@@ -168,7 +270,7 @@ vstacklet -hn 'server.example.com' -nginx -php '8.4' -mariadb -mariadbU 'db_user
 
 #### Rolling back <sup><sub>([Back to top](#vstacklet---a-buff-lemp-stack-kit))</sub></sup>
 
-If the install fails, run `vstacklet --rollback` on its own. It lists what it will do and asks before changing anything. See the rollback item under [Script Features](#script-features-back-to-top) for what it removes and what stays.
+If the install fails, run `vstacklet --rollback` on its own. It lists what it will do and asks before changing anything. See the rollback item under [Working with your server](#working-with-your-server-back-to-top) for what it removes and what stays.
 
 ---
 
@@ -188,6 +290,9 @@ To view the available options, run the script with the `-h` option (`vstacklet -
 **A:** Debian 12 (bookworm), Debian 13 (trixie) and Ubuntu 24.04 (noble). Ubuntu 26.04 is not supported yet; the installer refuses it before making any change. Older releases (Ubuntu 16.04 to 22.04, Debian 8 to 11) are not supported.
 > [!CAUTION]
 > Installing vStacklet on a release that has reached end of life is not recommended and may cause issues.
+
+**Q:** Where is MySQL? Can I still run WordPress?<br>
+**A:** Yes. vStacklet 4.0 installs MariaDB (`-mariadb`), a drop-in replacement for MySQL, from your release's own archive, and WordPress runs on it. MySQL itself, phpMyAdmin, an FTP server and the other 3.x options are covered in [What changed in 4.0](#what-changed-in-40-back-to-top), with what to use instead and why each changed.
 
 **Q:** Which PHP versions can I choose?<br>
 **A:** PHP 8.3, 8.4 or 8.5 on Debian 12, Debian 13 and Ubuntu 24.04. The installer refuses any other version before making any change.
@@ -214,7 +319,7 @@ echo v3.1.2239 > /opt/vstacklet/config/system/branch
 The last 3.x release is the tag v3.1.2239, which is no longer maintained.
 
 **Q:** What happened to vs-backup and vs-perms?<br>
-**A:** They are 3.x tools and vStacklet 4.0 does not install them.
+**A:** They are 3.x tools and vStacklet 4.0 does not install them. vStacklet 4.0 keeps the web root's permissions itself, and backups return as a 4.0 tool; see [What changed in 4.0](#what-changed-in-40-back-to-top) for why and what to use meanwhile.
 
 **Q:** Are you maintaining vStacklet on your own?<br>
 **A:** Yes, I am maintaining vStacklet on my own. I am a web developer and I proudly eat my own dog food (have been using vStacklet for a while now for use with client projects). I have found it to be a very useful tool for quickly getting a server up and running. I have made some modifications to the script to better suit my needs, and I am continuing to work on it to make it even better. I am always looking for ways to improve the script, so if you have any suggestions, please let me know.
@@ -235,12 +340,16 @@ The last 3.x release is the tag v3.1.2239, which is no longer maintained.
 - [x] A firewall for IPv4 and IPv6, inbound open on SSH, HTTP and HTTPS only
 - [x] fail2ban for SSH, on the SSH ports vStacklet sets
 - [ ] Ubuntu 26.04
+- [ ] MySQL, from its signed repository
+- [ ] phpMyAdmin, reachable only from the server itself
+- [ ] FTP server, off by default
+- [ ] Sendmail, listening on the server itself only
+- [ ] Varnish, from the vendor's 9.1 LTS
+- [ ] Redis, with its password in its configuration
+- [ ] ionCube Loader for PHP 8.3, 8.4 and 8.5
 - [ ] Let's Encrypt certificates, with DNS-based verification
-- [ ] Varnish
-- [ ] phpMyAdmin
-- [ ] Sendmail
-- [ ] ionCube Loader
-- [ ] FTP server
+- [ ] PostgreSQL, from its signed repository
+- [ ] Backups
 
 ---
 
