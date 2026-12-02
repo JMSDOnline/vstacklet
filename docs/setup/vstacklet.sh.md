@@ -16,7 +16,7 @@ This script is designed to be run as root on a fresh Debian 12 (bookworm), Debia
 vStacklet 4.0 installs and configures the following:
 - Nginx from nginx.org (HTTP server)
 - PHP 8.3, 8.4 (default) or 8.5 (FPM)
-- MariaDB from the release's own archive (10.11 on Debian 12 and Ubuntu 24.04, 11.8 on Debian 13)
+- MariaDB from the release's own archive (10.11 on Debian 12 and Ubuntu 24.04, 11.8 on Debian 13), or MySQL 8.4 LTS from MySQL's own signed repository
 - WordPress
 - A firewall for IPv4 and IPv6, inbound open on SSH, HTTP and HTTPS only
 - fail2ban for SSH

@@ -10,7 +10,7 @@ vStacklet 4.0 installs and configures a LEMP stack and WordPress on a fresh Debi
 vStacklet 4.0 installs and configures the following:
 - Nginx from nginx.org, with HTTP/2 and IPv6, and a self-signed certificate on 443 to start with
 - PHP 8.3, 8.4 (default) or 8.5 (FPM); with OPcache, and the Memcached, igbinary and Imagick PHP extensions where the release offers them
-- MariaDB from the release's own archive (10.11 on Debian 12 and Ubuntu 24.04, 11.8 on Debian 13), with a database and user staged for WordPress
+- MariaDB from the release's own archive (10.11 on Debian 12 and Ubuntu 24.04, 11.8 on Debian 13), or MySQL 8.4 LTS from MySQL's own signed repository, with a database and user staged for WordPress
 - WordPress, staged in your web root
 - A firewall for IPv4 and IPv6 that drops inbound traffic except SSH, HTTP and HTTPS, saved for netfilter-persistent
 - fail2ban for SSH, on the SSH ports vStacklet sets
@@ -35,8 +35,12 @@ Options offered in vStacklet 4.0:
 | -mariadbP | --mariadb_port | port to use for the MariaDB server |
 | -mariadbU | --mariadb_user | the MariaDB admin account to create (do not use root) |
 | -mariadbPw | --mariadb_password | password for that account |
+| -mysql | --mysql | install MySQL 8.4 LTS from MySQL's own signed repository, instead of MariaDB |
+| -mysqlP | --mysql_port | port to use for the MySQL server |
+| -mysqlU | --mysql_user | the MySQL admin account to create (do not use root) |
+| -mysqlPw | --mysql_password | a file holding that account's password (owned by root, mode 600), so the password stays off the command line |
 | -wr | --web_root | web root, a folder under /var/www/ |
-| -wp | --wordpress | install WordPress (needs -nginx and -mariadb) |
+| -wp | --wordpress | install WordPress (needs -nginx, and -mariadb or -mysql) |
 | -r | --reboot | reboot the server after the install |
 | | --rollback | undo an install: restore the state recorded before its first change; run it on its own |
 | | --refresh-keys | re-fetch the vendor repository keys, accepted only if their pinned fingerprints still match |
@@ -54,7 +58,7 @@ vstacklet -hn 'server.example.com' -nginx -php '8.4' -mariadb -mariadbU 'db_user
 
 ---
 
-Not offered in vStacklet 4.0 (refused before any change): -e, --email; -d, --domain; --dns, --dns_provider; -ftp; -ioncube; -mysql, -mysqlU, -mysqlPw, -mysqlP; -postgre and its options; -redis and its options; -pma; -sendmail, -sendmailP; -varnish, -varnishP; -csf, -csfCf; -hhvm.
+Not offered in vStacklet 4.0 (refused before any change): -e, --email; -d, --domain; --dns, --dns_provider; -ftp; -ioncube; -postgre and its options; -redis and its options; -pma; -sendmail, -sendmailP; -varnish, -varnishP; -csf, -csfCf; -hhvm.
 
 ---
 
