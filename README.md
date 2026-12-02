@@ -51,17 +51,14 @@
 
 ---
 
-> [!WARNING]
->
-> vStacklet 4.0 installs on Debian 12 (bookworm), Debian 13 (trixie) and Ubuntu 24.04 (noble) only. Ubuntu 26.04 is not supported yet; the installer refuses it before making any change. Older releases (Ubuntu 16.04 to 22.04, Debian 8 to 11) are not supported.
->
-> vStacklet is a utility for quickly getting a server with WordPress deployed. It is a full kit that installs what a WordPress server needs in one run, not a tool for installing components one at a time. If you are looking for a modular script, [Quick LEMP](https://github.com/jbradach/quick-lemp/) is the script that inspired vStacklet. Do note that Quick LEMP is not actively maintained and I wouldn't recommend using it for production use.
-
 ## What is vStacklet? <sup><sub>([Back to top](#vstacklet---a-buff-lemp-stack-kit))</sub></sup>
 
-**One command turns a fresh Debian or Ubuntu server into a fast, locked-down WordPress server.**
+**Two commands turn a fresh Debian or Ubuntu server into a hardened LEMP web server for your sites, with WordPress ready to add if you want it.**
 
-vStacklet installs a [LEMP stack](https://lemp.io) (Linux, Nginx, MariaDB, PHP) and WordPress, configured to work together, with a firewall and SSH protection on by the end of the install, and a rollback if anything goes wrong. It runs on Debian 12, Debian 13 and Ubuntu 24.04.
+vStacklet installs a [LEMP stack](https://lemp.io) (Linux, Nginx, MariaDB, PHP), set up to work together, with a firewall and SSH protection on by the end of the install, and a rollback if anything goes wrong. Add `-wp` and it installs WordPress on it too.
+
+> [!NOTE]
+> vStacklet 4.0 installs on Debian 12, Debian 13 and Ubuntu 24.04. The installer refuses any other release before making any change.
 
 ---
 
@@ -69,42 +66,42 @@ vStacklet installs a [LEMP stack](https://lemp.io) (Linux, Nginx, MariaDB, PHP) 
 
 ### The stack
 
-| | |
+| Part | What you get |
 |---|---|
-| **Nginx** | From nginx.org, with HTTP/2, IPv6 and a self-signed certificate on 443 to start with |
-| **PHP 8.3, 8.4 or 8.5** | Your choice, 8.4 by default, with OPcache and the Memcached, igbinary and Imagick extensions where the release offers them |
-| **MariaDB** | From your release's own archive (10.11 on Debian 12 and Ubuntu 24.04, 11.8 on Debian 13), with a database and user staged for WordPress |
-| **WordPress** | Installed and staged in your web root with `-wp` |
+| **Nginx** | From nginx.org, with HTTP/2 and IPv6; HTTPS ready with a temporary certificate until you add your own |
+| **PHP 8.3, 8.4 or 8.5** | Your choice, 8.4 by default, with OPcache for speed and the extensions PHP sites commonly need (image editing, object-cache clients) where the release offers them |
+| **MariaDB** | From your release's own archive (10.11 on Debian 12 and Ubuntu 24.04, 11.8 on Debian 13); with `-wp`, WordPress gets its own database and user |
+| **WordPress** (optional) | Installed in your web root with `-wp`, which asks for the site name, admin user and database details |
 
 ### Secure from the start
 
 - **Firewall** for IPv4 and IPv6: inbound traffic is dropped except SSH, HTTP and HTTPS.
 - **fail2ban for SSH**: an address with repeated failed logins is refused for 10 minutes.
-- **Hardened WordPress** with `-wp`: `wp-config.php` readable by PHP only, no PHP run from uploads folders, `xmlrpc.php` blocked.
+- **Hardened WordPress**, when you add it with `-wp`: `wp-config.php` readable by PHP only, no PHP run from uploads folders, `xmlrpc.php` blocked.
 - **SSH on another port** with `-ssh`: checked before and after, with your previous settings put back if a check fails.
-- **Pinned vendor keys**: packages from nginx.org and PHP's vendor repository are accepted only with keys whose fingerprints vStacklet pins.
+- **Checked downloads**: Nginx and PHP packages install only when signed by the vendor keys vStacklet expects; with `-wp`, WordPress is checked against wordpress.org's published checksum and wp-cli against its published SHA-512.
+- **Bring your own certificate**: Nginx answers the web-root checks that certbot and acme.sh (`--webroot`) use, ahead of its hidden-file rules.
 
 ### Safe to try
 
-- **One-command rollback**: `vstacklet --rollback` removes what the installer added, and the bootstrap undoes itself if it stops at the download.
+- **Checks before it changes anything**: an unsupported release, a refused option or an active firewall manager stops the installer with nothing changed.
+- **One-command rollback**: `vstacklet --rollback` removes what the installer added, and if the first download fails, setup takes back what it installed.
 - **A log for every run** in `/var/log/vstacklet/`, earlier logs kept.
-- **A quiet installer**: colour-coded steps and only what matters on screen.
 
-### Lightweight
+### No Apache
 
-- No Apache, no bloat: just the essentials, documented script by script and commented throughout.
-- Certificates you issue yourself work out of the box: certbot and acme.sh with `--webroot` can issue and renew.
+- Nginx and PHP-FPM serve everything, set up to work together, in scripts that are documented one by one and commented throughout.
 
-How each of these works, and how to change it, is in [Working with your server](#working-with-your-server-back-to-top).
+Ready? [Getting Started](#getting-started-back-to-top) takes two commands. How each feature works, and how to change it, is in [Working with your server](#working-with-your-server-back-to-top).
 
 ---
 
 ## What changed in 4.0 <sup><sub>([Back to top](#vstacklet---a-buff-lemp-stack-kit))</sub></sup>
 
-vStacklet 4.0 is a rewrite for current Debian and Ubuntu. Some 3.x options were not carried over as they were, because they left servers open or depended on software that is no longer maintained. Passing one of them stops the installer before it changes anything. Below is what to use instead, and why each one changed. Options marked *returning* are being rebuilt, hardened, for a 4.0.x release.
+vStacklet 4.0 is a rewrite for current Debian and Ubuntu. Some 3.x options were not carried over as they were, because they left servers open or depended on software that is no longer maintained. Passing one of them stops the installer before it changes anything. Below is what to use instead, and why each one changed. Options marked *returning* are being rebuilt, hardened, for a later 4.x release.
 
 **MySQL** (`-mysql`, `-mysqlU`, `-mysqlPw`, `-mysqlP`) · *returning*
-- Use instead: MariaDB (`-mariadb`, `-mariadbU`, `-mariadbPw`), from your release's own archive. It is a drop-in replacement for MySQL, and 4.0's test installs ran WordPress on it on every supported release.
+- Use instead: MariaDB (`-mariadb`, `-mariadbU`, `-mariadbPw`), from your release's own archive. WordPress runs on it, and 4.0's test installs ran WordPress on it on every supported release.
 - Why: 3.x found MySQL's repository package by scraping a web page and installed it without checking it. It returns from MySQL's own signed repository.
 
 **phpMyAdmin** (`-pma`) · *returning*
@@ -112,31 +109,31 @@ vStacklet 4.0 is a rewrite for current Debian and Ubuntu. Some 3.x options were 
 - Why: 3.x linked phpMyAdmin into every site's public folder with no extra login layer in front of it. It returns reachable only from the server itself, through an SSH tunnel.
 
 **FTP server** (`-ftp`) · *returning, off by default*
-- Use instead: SFTP. It runs on the SSH server you already have; FileZilla, WinSCP and Cyberduck all speak it. Sign in with your SSH user on your SSH port.
+- Use instead: SFTP. It runs on the SSH server you already have; FileZilla, WinSCP and Cyberduck all speak it. Sign in with your SSH user on your SSH port. Files you upload as root belong to root; set them back with [Resetting file permissions](#working-with-your-server-back-to-top).
 - Why: 3.x installed an FTP server on every server, listening on port 21 with passwords sent in plain text. It returns only when you ask for it, with a warning.
 
 **Sendmail** (`-sendmail`, `-sendmailP`) · *returning*
-- Use instead: an SMTP plugin for WordPress that sends through your mail provider.
-- Why: many hosting providers block outgoing port 25, so mail sent straight from a server often never arrives, and an SMTP relay is the usual route. It returns listening on the server itself only.
+- Use instead: send through your mail provider's SMTP service (for WordPress, an SMTP plugin); many hosting providers block outgoing mail on port 25, so this is the usual route.
+- Why: 3.x's sendmail step showed a port in its summary that it never set, and it had not been rebuilt for 4.0. It returns listening on the server itself only.
 
 **Varnish** (`-varnish`, `-varnishP`) · *returning*
-- Use instead: Nginx serves your pages directly; a WordPress caching plugin covers page caching.
+- Use instead: Nginx serves your pages directly; for WordPress, a caching plugin covers page caching.
 - Why: the Varnish versions in Debian and Ubuntu are end-of-life upstream, and 3.x left Varnish's admin port open on every address. It returns from the vendor's 9.1 LTS, with its admin port on the server itself only.
 
 **Redis** (`-redis`, `-redisPw`, `-redisP`) · *returning*
-- Use instead: nothing yet in 4.0; WordPress runs without an object cache.
+- Use instead: nothing yet in 4.0; sites run without an object cache.
 - Why: 3.x set Redis's password only while Redis was running, so a restart left it with none. It returns with the password in its configuration and listening on the server itself only.
 
 **ionCube Loader** (`-ioncube`) · *returning*
 - Use instead: nothing yet in 4.0.
-- Why: 3.x installed the loader for PHP 8.1 only, from a download it did not check. Loaders now exist for PHP 8.3, 8.4 and 8.5, so it returns checked, for the PHP you choose.
+- Why: 3.x installed the loader only for PHP versions 4.0 no longer supports, from a download it did not check. Loaders now exist for PHP 8.3, 8.4 and 8.5 on amd64, so it returns checked, for the PHP you choose.
 
 **Let's Encrypt certificates** (`-d`, `--dns`, `-e`) · *returning*
-- Use instead: certbot or acme.sh with `--webroot`; issuance and renewal work out of the box (see [Using your own certificate](#working-with-your-server-back-to-top)).
+- Use instead: certbot or acme.sh with `--webroot`; Nginx answers their web-root checks (see [Using your own certificate](#working-with-your-server-back-to-top)). To name the site, use `-hn`. `-e` is no longer needed: with `-wp`, the installer asks for the admin email.
 - Why: 3.x installed acme.sh from an old, unpinned source. It returns pinned to a current acme.sh release (releases before 3.1.7 let values from the certificate authority run shell commands).
 
-**PostgreSQL** (`-postgre` and its options) · *returning*
-- Use instead: MariaDB for WordPress, which does not use PostgreSQL.
+**PostgreSQL** (`-postgre`, `-postgreU`, `-postgrePw`, `-postgreP`) · *returning*
+- Use instead: MariaDB (`-mariadb`) where your site supports it; WordPress does not use PostgreSQL.
 - Why: 3.x trusted PostgreSQL's repository key for every repository on the server and passed database passwords on the command line. It returns from its own signed repository with its key limited to it.
 
 **CSF** (`-csf`, `-csfCf`) · *removed*
@@ -145,10 +142,10 @@ vStacklet 4.0 is a rewrite for current Debian and Ubuntu. Some 3.x options were 
 
 **HHVM** (`-hhvm`) · *removed*
 - Use instead: PHP 8.3, 8.4 or 8.5 with PHP-FPM.
-- Why: HHVM no longer runs PHP.
+- Why: HHVM ended PHP support after its 3.30 release series (HHVM project, September 2018).
 
-**vs-backup and vs-perms** (3.x helper tools) · *backups returning*
-- Use instead: vStacklet 4.0 keeps the web root's permissions itself; for backups, your hosting provider's snapshots or a WordPress backup plugin.
+**vs-backup and vs-perms** (3.x helper tools) · *vs-perms replaced; backups returning*
+- Use instead: vStacklet 4.0 sets the web root's permissions at install; to set them again later, see [Resetting file permissions](#working-with-your-server-back-to-top). For backups, your hosting provider's snapshots or a WordPress backup plugin.
 - Why: both tools updated themselves from the main branch on every run without any check. Backups return as a 4.0 tool with private files and no password on any command line.
 
 ---
@@ -192,7 +189,21 @@ With `-wp`, `wp-config.php` (it holds the database password) is set to mode 600,
 <details>
 <summary><b>Using your own certificate</b></summary>
 
-Certificates you issue yourself with web-root verification (certbot `--webroot`, acme.sh `--webroot`) work: give the tool either your web root (`-wr`, `/var/www/html/vsapp` by default) or its `public` folder, the document root. Nginx answers the challenge files from both, as plain text, ahead of the rules that refuse hidden files, so issuance and renewal work. To use your certificate, point `ssl_certificate` and `ssl_certificate_key` in the site's file in `/etc/nginx/sites-available/` at the full-chain certificate and the key the tool wrote, then run `nginx -t` and reload Nginx.
+Certificates you issue yourself with web-root verification (certbot `--webroot`, acme.sh `--webroot`) work: give the tool either your web root (`-wr`, `/var/www/html/vsapp` by default) or its `public` folder, the document root. Nginx answers the challenge files from both, as plain text, ahead of the rules that refuse hidden files. To use your certificate, point `ssl_certificate` and `ssl_certificate_key` in the site's file in `/etc/nginx/sites-available/` at the full-chain certificate and the key the tool wrote, then run `nginx -t` and reload Nginx.
+
+</details>
+
+<details>
+<summary><b>Resetting file permissions</b></summary>
+
+The installer sets the web root's permissions once: owned by `www-data` (the PHP-FPM user), folders 2775, files 664 and `wp-config.php` 600. To set them again, for example after uploading files as root, run these as root (use your own web root if you set one with `-wr`):
+
+```bash
+chown -R www-data:www-data /var/www/html/vsapp
+find /var/www/html/vsapp -type d -exec chmod 2775 {} +
+find /var/www/html/vsapp -type f -exec chmod 664 {} +
+chmod 600 /var/www/html/vsapp/public/wp-config.php
+```
 
 </details>
 
@@ -256,7 +267,7 @@ Once the script has been downloaded and made executable, you can then run the sc
 > - set the server's hostname (`-hn`),
 > - install Nginx (`-nginx`),
 > - install PHP 8.4 (`-php '8.4'`),
-> - install MariaDB and create the WordPress database user (`-mariadb` | `-mariadbU` | `-mariadbPw`),
+> - install MariaDB and create a database user (`-mariadb` | `-mariadbU` | `-mariadbPw`),
 > - set the web root (`-wr`),
 > - install WordPress (`-wp`).
 >
@@ -284,15 +295,15 @@ To view the available options, run the script with the `-h` option (`vstacklet -
 ## F.A.Q. <sup><sub>([Back to top](#vstacklet---a-buff-lemp-stack-kit))</sub></sup>
 
 **Q:** What is the purpose of vStacklet?<br>
-**A:** vStacklet is a utility for quickly getting a server with WordPress deployed. It is a full kit that installs what a WordPress server needs in one run, not a tool for installing components one at a time.
+**A:** vStacklet sets up a complete, hardened LEMP web server in one run: Nginx, PHP and MariaDB with a firewall and SSH protection, for the sites you host on it, with WordPress as an option. It is a full kit, not a tool for installing components one at a time.
 
 **Q:** Which releases does vStacklet 4.0 support?<br>
 **A:** Debian 12 (bookworm), Debian 13 (trixie) and Ubuntu 24.04 (noble). Ubuntu 26.04 is not supported yet; the installer refuses it before making any change. Older releases (Ubuntu 16.04 to 22.04, Debian 8 to 11) are not supported.
 > [!CAUTION]
 > Installing vStacklet on a release that has reached end of life is not recommended and may cause issues.
 
-**Q:** Where is MySQL? Can I still run WordPress?<br>
-**A:** Yes. vStacklet 4.0 installs MariaDB (`-mariadb`), a drop-in replacement for MySQL, from your release's own archive, and WordPress runs on it. MySQL itself, phpMyAdmin, an FTP server and the other 3.x options are covered in [What changed in 4.0](#what-changed-in-40-back-to-top), with what to use instead and why each changed.
+**Q:** Where is MySQL?<br>
+**A:** vStacklet 4.0 installs MariaDB (`-mariadb`) from your release's own archive; WordPress runs on it. MySQL itself, phpMyAdmin, an FTP server and the other 3.x options are covered in [What changed in 4.0](#what-changed-in-40-back-to-top), with what to use instead and why each changed.
 
 **Q:** Which PHP versions can I choose?<br>
 **A:** PHP 8.3, 8.4 or 8.5 on Debian 12, Debian 13 and Ubuntu 24.04. The installer refuses any other version before making any change.
@@ -319,7 +330,7 @@ echo v3.1.2239 > /opt/vstacklet/config/system/branch
 The last 3.x release is the tag v3.1.2239, which is no longer maintained.
 
 **Q:** What happened to vs-backup and vs-perms?<br>
-**A:** They are 3.x tools and vStacklet 4.0 does not install them. vStacklet 4.0 keeps the web root's permissions itself, and backups return as a 4.0 tool; see [What changed in 4.0](#what-changed-in-40-back-to-top) for why and what to use meanwhile.
+**A:** They are 3.x tools and vStacklet 4.0 does not install them. vStacklet 4.0 sets the web root's permissions at install (see Resetting file permissions under [Working with your server](#working-with-your-server-back-to-top) to set them again), and backups return as a 4.0 tool; see [What changed in 4.0](#what-changed-in-40-back-to-top) for why and what to use meanwhile.
 
 **Q:** Are you maintaining vStacklet on your own?<br>
 **A:** Yes, I am maintaining vStacklet on my own. I am a web developer and I proudly eat my own dog food (have been using vStacklet for a while now for use with client projects). I have found it to be a very useful tool for quickly getting a server up and running. I have made some modifications to the script to better suit my needs, and I am continuing to work on it to make it even better. I am always looking for ways to improve the script, so if you have any suggestions, please let me know.
@@ -356,6 +367,8 @@ The last 3.x release is the tag v3.1.2239, which is no longer maintained.
 ## Additional Notes and honorable mentions <sup><sub>([Back to top](#vstacklet---a-buff-lemp-stack-kit))</sub></sup>
 
 This is a modification of it's original branch provided by <a href="https://github.com/jbradach/quick-lemp/" target="_blank">quick-lemp</a>. The scripts within vStacklet LEMP Kit come with heavy modifications to the origianl quick-lemp script... in this regards, these two scripts are entirely separate and not similar to one another. Quick-LEMP is mentioned as it started the vStacklet Kit Project... what was to be a simple pull request to it's original repository, took on a new scope and thus became a new project. The 3.x series ushered in **CSF**, **Varnish** as well as installing and configuring **Sendmail** and **phpMyAdmin** for ease of use... and many other changes. The original quick-lemp script is still available and can be found at the link above. Although, it is no longer being maintained.
+
+The original quick-lemp script is no longer actively maintained, and I wouldn't recommend it for production use.
 
 Quick-Lemp is geared towards python based application installs and using default Boilerplate templates on Nginx/stable versions of no higher than 1.8. This limits the use of new functions and features in Nginx, nothing wrong with that, but some of us are sticklers for a recent version.
 
