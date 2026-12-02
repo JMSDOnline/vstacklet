@@ -293,6 +293,12 @@ vstacklet::rollback::plan() {
 		vstacklet::shell::text::white " - check ${#rb_versions[@]} packages whose version changed since the record: a version the restored sources still offer is kept (updated by the system since the record); any other moves to the restored release's version (up or back), or to the recorded version when the release offers none (simulated first):"
 		for p in "${rb_versions[@]}"; do vstacklet::shell::text::white "   ${p% *} -> now ${p##* }"; done
 	fi
+	# @script-note: the backup schedule is vStacklet's own and goes; the backups and their key stay, since the rollback deletes the sites and databases they may be the only copy of
+	[[ -e /etc/systemd/system/vstacklet-backup.timer || -e /etc/systemd/system/vstacklet-backup.service ]] && vstacklet::shell::text::white " - remove the backup schedule (vstacklet-backup.timer)"
+	local sets
+	sets="$(find /backup/vstacklet -mindepth 1 -maxdepth 1 -type d -regextype posix-extended -regex '.*/[0-9]{8}T[0-9]{6}Z' 2>/dev/null | wc -l)"
+	if ((sets)); then vstacklet::shell::text::white " - keep the ${sets} backups in /backup/vstacklet ($(du -sh /backup/vstacklet 2>/dev/null | cut -f1)) and their key /root/vstacklet/backup.key: they may be the only copy of the sites and databases below; remove them yourself when you no longer need them"; fi
+	if compgen -G '/root/vstacklet/restore-*' >/dev/null; then vstacklet::shell::text::white " - keep the configuration copies a restore unpacked in /root/vstacklet/restore-*; remove them yourself when you no longer need them"; fi
 	for p in "${rb_paths[@]}"; do
 		size="$(du -sh -- "${p}" 2>/dev/null | cut -f1)"
 		case "${p}" in
@@ -306,7 +312,7 @@ vstacklet::rollback::plan() {
 
 ################################################################################
 # @name: vstacklet::rollback::restore
-# @description: Applies the plan: finishes any interrupted dpkg run (reinstalling first any package dpkg left reinstall-required), swaps the recorded apt sources back in, disables the services added since the record, removes the installer's firewall rules and any fail2ban chains left behind (while iptables is still installed), removes exactly the planned packages, reinstalls recorded packages that went missing, applies only the differences in the manual marks, deletes the planned installer paths, restores the files, root's crontab and the SSH listener, then compares packages, units, paths and sources with the record. Succeeds only when nothing differs.
+# @description: Applies the plan: finishes any interrupted dpkg run (reinstalling first any package dpkg left reinstall-required), swaps the recorded apt sources back in, disables the services added since the record and removes the backup schedule (the backups and their key stay), removes the installer's firewall rules and any fail2ban chains left behind (while iptables is still installed), removes exactly the planned packages, reinstalls recorded packages that went missing, applies only the differences in the manual marks, deletes the planned installer paths, restores the files, root's crontab and the SSH listener, then compares packages, units, paths and sources with the record. Succeeds only when nothing differs.
 ################################################################################
 vstacklet::rollback::restore() {
 	local -x LC_ALL=C DEBIAN_FRONTEND=noninteractive
@@ -385,6 +391,13 @@ vstacklet::rollback::restore() {
 		systemctl disable --now "${u}" >/dev/null 2>&1 || rc=1
 		vstacklet::shell::text::white " - ${u}"
 	done
+	# @script-note: the backup schedule's unit files are vStacklet's own, whatever the record lists; the backups in /backup/vstacklet and their key stay
+	if [[ -e /etc/systemd/system/vstacklet-backup.timer || -e /etc/systemd/system/vstacklet-backup.service ]]; then
+		systemctl disable --now vstacklet-backup.timer >/dev/null 2>&1
+		systemctl stop vstacklet-backup.service >/dev/null 2>&1
+		rm -f /etc/systemd/system/vstacklet-backup.timer /etc/systemd/system/vstacklet-backup.service || rc=1
+		vstacklet::shell::text::white " - the backup schedule (vstacklet-backup.timer) removed"
+	fi
 	# @script-note: the installer's firewall rules come out while iptables is still installed (the purge below may remove it, and the rules would stay live until a reboot)
 	vstacklet::shell::text::white "removing the installer's firewall rules ..."
 	while iptables -D INPUT -p udp -m udp --dport 1900 -j DROP 2>/dev/null; do :; done

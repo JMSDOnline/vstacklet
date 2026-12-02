@@ -45,6 +45,13 @@
 # | | --rollback | undo an install: restore the state recorded before its first change; run it on its own |
 # | | --refresh-keys | re-fetch the vendor repository keys, accepted only if their pinned fingerprints still match |
 # | | --check_update | check the installed branch for a newer 4.x release |
+# | | --backup | on a finished install: back up the databases, /var/www and vStacklet's configuration now, encrypted, to /backup/vstacklet |
+# | | --backup-check | check that a backup restores (the newest, or the one named): each database loaded into a scratch database |
+# | | --restore | put a backup back, after a plan and a typed yes; a backup of the current state is taken first |
+# | | --backup-schedule | back up every day at a time (HH:MM), or off |
+# | | --backup-db, --backup-dir | choose the databases and folders to back up (none for neither) |
+# | | --backup-keep | keep the newest backups (1 to 365) and remove older ones |
+# | | --backup-remote | also copy each backup to an rclone remote (S3, Backblaze B2, Dropbox, Google Drive and others) |
 #
 # Example:
 #
@@ -53,6 +60,8 @@
 # ```
 #
 # Not offered in vStacklet 4.0 (refused before any change): -e, --email; -d, --domain; --dns, --dns_provider; -ftp; -ioncube; -postgre and its options; -redis and its options; -pma; -sendmail, -sendmailP; -varnish, -varnishP; -csf, -csfCf; -hhvm.
+#
+# Backups: on a finished install, `vstacklet --backup` writes one encrypted backup to /backup/vstacklet (databases dumped through the socket with no password on any command line, /var/www, vStacklet's configuration); `vstacklet --backup-check` proves it restores; `vstacklet --restore <time>` puts it back; `vstacklet --backup-schedule 02:30` runs it every day. The README's backups item has the details.
 #
 # Rollback: `vstacklet --rollback` lists what it will do and asks before changing anything; the README's rollback item says what it removes and what stays. It also works after a release leaves regular support, while its packages are still on the Debian mirrors; once a release has moved to archive.debian.org, it cannot restore the release's package sources, and the server must be rebuilt from a fresh image. A server upgraded to a new release since its install cannot be rolled back.
 #
@@ -157,8 +166,8 @@ vstacklet::gate::system() {
 }
 # <<< vstacklet gate
 # >>> vstacklet modules: the installer's functions live in setup/lib/ (one file per area); the loader trusts only root-owned, non-writable regular files whose SHA-256 matches this list, so a copy and a checkout from different versions never mix. Regenerate the list with developer_resources/pin-modules.sh in the same commit as any module change.
-declare -gar VSTACKLET_MODULES=("core" "ui" "gate" "args" "environment" "apt" "system" "php" "nginx" "varnish" "database" "redis" "phpmyadmin" "wordpress" "tls" "ssh" "ftp" "mail" "rollback" "update")
-declare -gA VSTACKLET_MODULE_SHA256=([core]="ce5370d399fdba3e9bd4b60ea28f77cbf17c4985323c4e8f430e2ca6f9b04354" [ui]="160b9e4a8f55a4ded5f71eaef13818b33221a9fc3a4785eaa7bd845942e951e8" [gate]="1c39003acfb7af23f97771d30f602b8046cdbc2f5943467519e15a35410b333c" [args]="47801c51cb16827c469f240436eddcd04ff9551ba4e5a99b39e887df4bc2054b" [environment]="a37cc3fd4152a8594065823713344ff5bc81e6eb24fcb37549f51656f874f4b2" [apt]="f0c469de0bc9fb73d805eef11dab7cd05e131fce2769b8e5d1c43a07e569b5d5" [system]="b20b65c689477b336dea3d94c3ae31ba148d62b93cc4c1cdba1a9c1e9363c9eb" [php]="e13a9c0cd7140f539a431b5c4fff7123a6ea9469d26453efdfce36bc8fd66051" [nginx]="c81848fad09dd126986e52a457d6326ac9274eb97d7b45b630efd8db29606e20" [varnish]="1104d569974ccfb80a54fe1c86d704dfdcb703f1bbaff27d99b42c888e09eea3" [database]="25ce1bd5b5789b233ed8711e61e18dfb70c5069dba1a412828a0b689e3b5883e" [redis]="b8ab1217304731e1edb7de1b51b708f3988b0456ac586c590e70c0b025c7e427" [phpmyadmin]="625a57eb811e5de0da43069349b6c9770242a40b039b41a50d8f50662b0a565f" [wordpress]="1161a2c6947390ce058014a7ed2da4d411e85804605a5e06652e85fbfda55cc9" [tls]="d9d8e4de501654c57a59487190b83eeeb060bb48ea15d8d7003edd59b05ba2af" [ssh]="88383e953b3976fb965039b5b21c6669b5f52b8e8fc7dae5140aa3b67818ae82" [ftp]="a262099a9e080f27a8bd312b1920de38b497710a89f82578151c549270058b86" [mail]="4b0c1c4b22bbe432f6656f143325fa11cdf535e3e98704329fe8115e7b31ea99" [rollback]="3a4c99bcb2b626dbbf7b7fbb6c690838b0e501ff3e292125077a8517b141ebee" [update]="b2f41fcb57e3fe07c1eeee40c232afac614f2250650e09afef38635190b5f66a")
+declare -gar VSTACKLET_MODULES=("core" "ui" "gate" "args" "environment" "apt" "system" "php" "nginx" "varnish" "database" "redis" "phpmyadmin" "wordpress" "tls" "ssh" "ftp" "mail" "rollback" "update" "backup")
+declare -gA VSTACKLET_MODULE_SHA256=([core]="ce5370d399fdba3e9bd4b60ea28f77cbf17c4985323c4e8f430e2ca6f9b04354" [ui]="cd3f9a4b80b826ece54d522e33d11862356746a827265b695c1f64f7b06522e8" [gate]="1c39003acfb7af23f97771d30f602b8046cdbc2f5943467519e15a35410b333c" [args]="47801c51cb16827c469f240436eddcd04ff9551ba4e5a99b39e887df4bc2054b" [environment]="a37cc3fd4152a8594065823713344ff5bc81e6eb24fcb37549f51656f874f4b2" [apt]="f0c469de0bc9fb73d805eef11dab7cd05e131fce2769b8e5d1c43a07e569b5d5" [system]="b20b65c689477b336dea3d94c3ae31ba148d62b93cc4c1cdba1a9c1e9363c9eb" [php]="e13a9c0cd7140f539a431b5c4fff7123a6ea9469d26453efdfce36bc8fd66051" [nginx]="c81848fad09dd126986e52a457d6326ac9274eb97d7b45b630efd8db29606e20" [varnish]="1104d569974ccfb80a54fe1c86d704dfdcb703f1bbaff27d99b42c888e09eea3" [database]="25ce1bd5b5789b233ed8711e61e18dfb70c5069dba1a412828a0b689e3b5883e" [redis]="b8ab1217304731e1edb7de1b51b708f3988b0456ac586c590e70c0b025c7e427" [phpmyadmin]="625a57eb811e5de0da43069349b6c9770242a40b039b41a50d8f50662b0a565f" [wordpress]="1161a2c6947390ce058014a7ed2da4d411e85804605a5e06652e85fbfda55cc9" [tls]="d9d8e4de501654c57a59487190b83eeeb060bb48ea15d8d7003edd59b05ba2af" [ssh]="88383e953b3976fb965039b5b21c6669b5f52b8e8fc7dae5140aa3b67818ae82" [ftp]="a262099a9e080f27a8bd312b1920de38b497710a89f82578151c549270058b86" [mail]="4b0c1c4b22bbe432f6656f143325fa11cdf535e3e98704329fe8115e7b31ea99" [rollback]="f49f6e794426da826b42375880d574c098c63f194769a9e0712be969a32e1601" [update]="b2f41fcb57e3fe07c1eeee40c232afac614f2250650e09afef38635190b5f66a" [backup]="749c21c9dd701af28a267e463ecb53aac514c5fba6c5eb864554d331954f48e0")
 vstacklet::lib::load() {
 	local lib="${vstacklet_base_path}/setup/lib" m f p sum
 	[[ -d ${vstacklet_base_path} ]] || { printf 'vStacklet: %s is missing; restore it with: git clone --branch <branch> https://github.com/JMSDOnline/vstacklet.git %s (the branch you installed from, main if unsure), then run vstacklet again. Nothing was changed.\n' "${vstacklet_base_path}" "${vstacklet_base_path}" >&2; exit 1; }
@@ -195,6 +204,7 @@ trap '[[ -n ${pg_pid} ]] && kill -9 "${pg_pid}" 2>/dev/null; vstacklet::error::d
 vstacklet::environment::functions             #(2)
 vstacklet::args::info "$@"                    # -h and -V only print: before the gate, no root or supported release needed
 vstacklet::gate::rollback_first "$@"          # --rollback: root, then the rollback, before the release gates, so a server whose release left support can still roll back
+vstacklet::backup::first "$@"                 # --backup, --backup-check, --restore, --backup-schedule: on a finished 4.x install only, before the release gates, and only with their own --backup- options
 vstacklet::gate::system                       #(0) root, release, support dates, architecture: before any change
 vstacklet::gate::interim "${codename}"        # until the Ubuntu 26.04 pairs are proven: Debian 12 and 13 and Ubuntu 24.04
 vstacklet::args::process "$@"                 #(3)

@@ -65,6 +65,7 @@ Nginx and PHP-FPM serve everything, set up to work together with MariaDB or MySQ
 
 - **Checks before it changes anything**: an unsupported release, a refused option or an active firewall manager stops the installer with nothing changed.
 - **One-command rollback**: `vstacklet --rollback` lists what it will do and asks before it removes what the installer added.
+- **Backups you can restore**: `vstacklet --backup` writes an encrypted backup of your databases, sites and server configuration, `vstacklet --backup-check` checks that it restores, and `--backup-schedule` runs it every day, with a copy to cloud storage if you want one ([how](#working-with-your-server-back-to-top)).
 - **A log for every run** in `/var/log/vstacklet/`, earlier logs kept; the scripts are documented one by one and commented throughout.
 
 ### WordPress, when you want it
@@ -183,9 +184,9 @@ vStacklet 4.0 is a rewrite for current Debian and Ubuntu. Some 3.x options were 
 - Use instead: PHP 8.3, 8.4 or 8.5 with PHP-FPM.
 - Why: HHVM ended PHP support after its 3.30 release series (announced by the HHVM project, September 2018).
 
-**vs-backup and vs-perms** (3.x helper tools) · *vs-perms replaced; backups returning*
-- Use instead: vStacklet 4.0 sets the web root's permissions at install; to set them again later, see [Resetting file permissions](#working-with-your-server-back-to-top). For backups, your hosting provider's snapshots, or on WordPress a backup plugin.
-- Why: both tools updated themselves from the main branch on every run without any check. Backups return as a 4.0 tool with private files and no password on any command line.
+**vs-backup and vs-perms** (3.x helper tools) · *vs-perms replaced; backups back*
+- Now: vStacklet 4.0 sets the web root's permissions at install; to set them again later, see [Resetting file permissions](#working-with-your-server-back-to-top). Backups are part of the `vstacklet` command: `vstacklet --backup`, `--backup-check`, `--restore` and `--backup-schedule`, with a copy to cloud storage through rclone; see Backups under [Working with your server](#working-with-your-server-back-to-top).
+- Why: both tools updated themselves from the main branch on every run without any check; vs-backup also left its files readable by other users, put the database password on the command line when `/root/.my.cnf` was missing, and used the database password as its encryption key. The 4.0 backups change only when vStacklet does, keep every file readable by root only and encrypted with a key of their own, and put no password on any command line. vs-backup stays as it was for 3.x servers.
 
 ---
 
@@ -247,13 +248,36 @@ find /var/www/html/vsapp -type f -exec chmod 664 {} +
 </details>
 
 <details>
+<summary><b>Backups: taking, checking, scheduling and restoring</b></summary>
+
+`vstacklet --backup` backs up every database, the sites in `/var/www` and the configuration vStacklet writes (Nginx, PHP, the database server, the firewall, fail2ban, `sshd_config`) into a folder of its own named by the UTC time, such as `/backup/vstacklet/20261201T023000Z`. Databases are dumped by root through the database server's socket, so no password goes on any command line, together with the database accounts that hold grants on them. Every file is compressed and encrypted with gpg (AES-256) as it is written, so no unencrypted copy of a database or a file reaches the disk; `/backup` and everything in it is readable by root only, and each backup has a `SHA256SUMS` file. A folder with another disk mounted inside it is refused, since the backup would leave that disk out: back up the mounted folder in a backup of its own.
+
+The key is `/root/vstacklet/backup.key`, made the first time you take a backup; it is not your database password. Keep a copy of it away from the server: without it no backup can be restored.
+
+To choose what is backed up, give `--backup-db NAME` and `--backup-dir FOLDER` as often as needed, or `none` for neither; a folder can be any folder outside the system's own, such as `/srv/app`. `--backup-keep 14` keeps the newest 14 backups and removes older ones, counting every backup in `/backup/vstacklet` (the ones a restore takes first included); without it, nothing is removed.
+
+`vstacklet --backup-check` checks the newest backup, or the one you name, the way a restore uses it: the files against `SHA256SUMS`, every file decrypted, each database loaded into a scratch database, its table count compared and the scratch database dropped, and every archive listed. Run it after your first backup and now and then after that.
+
+`vstacklet --backup-schedule 02:30` takes a backup every day at 02:30 server time with the options you give beside it, keeping the newest 7 unless you add `--backup-keep`. It is a systemd timer, so a run missed while the server was off runs at the next boot, and each run's output is in `journalctl -u vstacklet-backup`; a failed run shows in `systemctl status vstacklet-backup` and nowhere else, so look now and then. `vstacklet --backup-schedule off` removes it.
+
+To keep a copy away from the server too, install rclone (`apt-get install rclone`), set up your storage as root with `rclone config` (Amazon S3 and S3-compatible storage, Backblaze B2, Dropbox, Google Drive, SFTP and more; the credentials stay in rclone's own config, readable by root only, and must not be encrypted with an rclone password), and add `--backup-remote NAME:PATH`, for example `vstacklet --backup-schedule 02:30 --backup-remote offsite:my-bucket/backups`. On bucket storage such as S3 and B2 the path starts with your bucket's name. Dropbox and Google Drive connect through a browser: on the server, `rclone config` tells you to run `rclone authorize` on a computer that has one and paste back what it prints. Each backup is copied to a folder named after the server's hostname (`offsite:my-bucket/backups/<hostname>/20261201T023000Z`), so several servers can share one remote, and compared with the local one; `--backup-keep` applies there too, to this server's folder only.
+
+`vstacklet --restore 20261201T023000Z` puts a backup back. It checks the backup, refuses one taken on the other database server (MariaDB or MySQL), lists what it will replace and goes ahead only when you type yes. It refuses a backup taken on a newer version of the database server, and a folder that is, or holds, a mount point. It first takes a backup of the same databases and folders as they are now and loads every dump into a scratch database, then replaces each database, creates the database accounts that are missing (existing accounts keep their passwords; the backup's grants on these databases are added to them) and replaces each folder. If it stops part way, it names the backup of the state before it, which `vstacklet --restore` puts back. The backup's configuration is unpacked to `/root/vstacklet/restore-20261201T023000Z` for you to compare; nothing in `/etc` is changed, and the restore lists the Nginx files that differ from the backup's.
+
+To restore on a new server, install vStacklet with the same database server, at the same or a newer version, and without `-wp` (the backup brings back WordPress, its database and its database user; an account with privileges on every database, such as the `-mariadbU` admin, is not in a backup, and the backup says so), put your key back at `/root/vstacklet/backup.key` (owned by root, mode 600), copy the backup into `/backup/vstacklet/` (from the remote: `rclone copy offsite:my-bucket/backups/<hostname>/20261201T023000Z /backup/vstacklet/20261201T023000Z`), then run the restore. For a WordPress site, then copy the site's file in `/etc/nginx/sites-available/` and `wordpress.conf` and `restrictions.conf` from `/root/vstacklet/restore-20261201T023000Z/etc/nginx/` to `/etc/nginx/`, run `nginx -t` and `systemctl reload nginx`: without them Nginx serves PHP from uploads folders and `xmlrpc.php`. Without vStacklet, a file decrypts with `gpg --batch --pinentry-mode loopback --passphrase-file /root/vstacklet/backup.key -d FILE | gunzip` (install gpg first if a rollback removed it).
+
+`vstacklet --rollback` removes the backup schedule and keeps the backups and their key.
+
+</details>
+
+<details>
 <summary><b>Rollback: what it removes and what stays</b></summary>
 
 Should the install fail, run `vstacklet --rollback` on its own. It removes the packages and directories the installer added. On the first install on a fresh server, run within six hours of the bootstrap, it also removes the tools the bootstrap installed for itself (git, gpg and the like), while tools that were already on the server, and anything you installed between the bootstrap and the installer, stay.
 
 When the installer stops before its first change (an option or check it refuses, or leaving at its prompt), there is no install record yet: `vstacklet --rollback` then undoes the bootstrap from the bootstrap's own record, at any time after it, removing the tools the bootstrap installed and putting back their manual marks and `/root/.bashrc`; tools that were already on the server stay, as does anything installed since and any of the bootstrap's tools it needs.
 
-These always stay: sudo, the vStacklet command and its folders (/opt/vstacklet, /usr/local/bin/vstacklet, /root/vstacklet) and the empty /backup folders. The rollback also works after a release leaves regular support, while its packages are still on the Debian mirrors; once a release has moved to archive.debian.org, the rollback cannot restore its package sources and the server must be rebuilt from a fresh image. A server upgraded to a new release since its install cannot be rolled back and must be rebuilt from a fresh image.
+These always stay: sudo, the vStacklet command and its folders (/opt/vstacklet, /usr/local/bin/vstacklet, /root/vstacklet), and the /backup folders with any backups in them and their key, `/root/vstacklet/backup.key`, since they may be the only copy of the sites and databases the rollback deletes; the rollback lists them, and removes the backup schedule. The rollback also works after a release leaves regular support, while its packages are still on the Debian mirrors; once a release has moved to archive.debian.org, the rollback cannot restore its package sources and the server must be rebuilt from a fresh image. A server upgraded to a new release since its install cannot be rolled back and must be rebuilt from a fresh image.
 
 If the bootstrap's download from GitHub fails, or the branch changes after its version check so the download no longer holds vStacklet 4, the bootstrap undoes its own changes before it stops, since no `vstacklet` command is in place yet to run `--rollback`: on a fresh server it removes the tools it installed (git, gpg and the like; tools that were already on the server stay, as do sudo and any boot, kernel, SSH or package-manager package), puts back their manual marks and `/root/.bashrc`, and removes the `/backup` and `/root/vstacklet` folders it created and its record of the server. The package upgrades it ran first stay. If it cannot undo all of it, it names the packages left and the `apt-get purge` line that removes them.
 
@@ -290,7 +314,7 @@ echo v3.1.2239 > /opt/vstacklet/config/system/branch
 The last 3.x release is the tag v3.1.2239, which is no longer maintained.
 
 **Q:** What happened to vs-backup and vs-perms?<br>
-**A:** They are 3.x tools and vStacklet 4.0 does not install them. vStacklet 4.0 sets the web root's permissions at install (see Resetting file permissions under [Working with your server](#working-with-your-server-back-to-top) to set them again), and backups return as a 4.0 tool; see [What changed in 4.0](#what-changed-in-40-back-to-top) for why and what to use meanwhile.
+**A:** They are 3.x tools and vStacklet 4.0 does not install them. vStacklet 4.0 sets the web root's permissions at install (see Resetting file permissions under [Working with your server](#working-with-your-server-back-to-top) to set them again), and backups are part of the `vstacklet` command (`vstacklet --backup`; see Backups under [Working with your server](#working-with-your-server-back-to-top)). [What changed in 4.0](#what-changed-in-40-back-to-top) says why.
 
 **Q:** Why Nginx and not Apache?<br>
 **A:** vStacklet is built on Nginx with PHP-FPM, set up to work together. New to Nginx? Try it on a test server first; vStacklet sets up the configuration for you, and `vstacklet --rollback` removes what the installer added.
@@ -316,7 +340,6 @@ Coming in a later 4.x release:
 - ionCube Loader for PHP 8.3, 8.4 and 8.5
 - Let's Encrypt certificates, issued and renewed by the installer
 - PostgreSQL, from its signed repository
-- Backups
 
 ---
 

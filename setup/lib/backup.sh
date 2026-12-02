@@ -1,0 +1,802 @@
+#!/usr/bin/env bash
+# vStacklet installer module: backup. Sourced by setup/vstacklet-server-stack.sh through its loader; defines functions only, nothing runs at load time.
+# shellcheck shell=bash disable=1091,2034,2068,2119,2154,2249,2312,2317
+
+##################################################################################
+# @name: vstacklet::backup::first
+# @description: The backup commands of a finished vStacklet 4 install: `--backup` takes a backup now, `--backup-check` proves a backup can be restored, `--restore` puts one back, `--backup-schedule` runs `--backup` every day. They run before the release gates, after the root check, so a server whose release has left support can still be backed up, and they take only their own `--backup-` options.
+#
+# notes:
+# - a backup is one folder, /backup/vstacklet/<UTC time>, holding the databases (each dumped by root through the socket, with no password on any command line), the database accounts that hold grants on them, the chosen folders (/var/www by default) and the configuration vStacklet writes, each file encrypted with gpg (AES256) from the key in /root/vstacklet/backup.key, never the database password
+# - /backup and its folders are mode 700 and every file in them 600; a backup is built in a private folder (mktemp -d) beside the others and renamed into place only when it is whole
+# - the commands change only with vStacklet itself, through its pinned modules; nothing updates itself
+# - with `--backup-remote`, each backup is also copied with rclone to a remote set up with `rclone config` (its credentials stay in rclone's own root-only file)
+# @option: `--backup` - take a backup now
+# @option: `--backup-check [time]` - check a backup (the newest by default): its checksums, every file decrypted, each database loaded into a scratch database and dropped again, each archive listed, the remote copy compared
+# @option: `--restore <time>` - put a backup back, after a plan and a typed yes; a backup of the same databases and folders is taken first
+# @option: `--backup-schedule <HH:MM|off>` - run `--backup` every day at that time (server time), with the options given beside it; `off` removes the schedule
+# @option: `--backup-db <name|none>` - back up this database (repeat for more); `none` for no database; by default every database
+# @option: `--backup-dir <folder|none>` - back up this folder (repeat for more); `none` for no folder; by default /var/www
+# @option: `--backup-keep <1-365>` - keep the newest backups, here and at the remote, and remove older ones (the schedule keeps 7 unless told otherwise)
+# @option: `--backup-remote <remote:path>` - also copy each backup to this rclone remote
+# @example: vstacklet --backup
+# @example: vstacklet --backup-schedule 02:30 --backup-keep 14 --backup-remote offsite:vstacklet
+# @example: vstacklet --backup-check
+# @example: vstacklet --restore 20261201T023000Z
+# @break
+##################################################################################
+vstacklet::backup::first() {
+	local a found=0
+	for a in "$@"; do
+		case "${a}" in --backup | --backup-* | --restore) found=1 ;; esac
+	done
+	((found)) || return 0
+	declare -g vsb_who="vStacklet backup"
+	[[ ${EUID} -eq 0 ]] || vstacklet::backup::die "run vstacklet as root."
+	declare -g vsb_root=/backup/vstacklet vsb_key=/root/vstacklet/backup.key vsb_rconf=/root/.config/rclone/rclone.conf vsb_unit=/etc/systemd/system/vstacklet-backup vsb_work="" vsb_scratch="" vsb_pre="" vsb_new=""
+	vstacklet::backup::args "$@"
+	local t
+	for t in gpg gpgconf flock gzip tar findmnt; do
+		command -v "${t}" >/dev/null 2>&1 || vstacklet::backup::die "${t} is not installed; the backup commands need it (apt-get install gpg for gpg and gpgconf). Nothing was changed."
+	done
+	[[ -f ${VSTACKLET_MARKER} ]] || vstacklet::backup::die "this server has no finished vStacklet 4 install (${VSTACKLET_MARKER} is missing); the backup commands work on servers vStacklet 4 installed. On a vStacklet 3.x server, vs-backup keeps working. Nothing was changed."
+	trap 'vstacklet::backup::cleanup' EXIT
+	trap 'exit 1' SIGINT SIGTERM SIGHUP
+	umask 077
+	case "${vsb_mode}" in
+	backup)
+		vstacklet::backup::lock
+		vstacklet::backup::run
+		;;
+	backup-check)
+		vstacklet::backup::lock
+		vstacklet::backup::check
+		;;
+	restore)
+		vsb_who="vStacklet restore"
+		vstacklet::backup::lock
+		vstacklet::backup::restore
+		;;
+	backup-schedule) vstacklet::backup::schedule ;;
+	esac
+	exit 0
+}
+
+vstacklet::backup::say() {
+	printf '%s: %s\n' "${vsb_who}" "$*"
+}
+
+vstacklet::backup::die() {
+	printf '%s: %s\n' "${vsb_who}" "$*" >&2
+	# @script-note: once a restore has begun changing things, every stop names the backup of the state before it
+	[[ -n ${vsb_pre} ]] && printf '%s: the restore stopped part way; backup %s holds the state before it: vstacklet --restore %s\n' "${vsb_who}" "${vsb_pre}" "${vsb_pre}" >&2
+	exit 1
+}
+
+# @script-note: removes the private work folder and a scratch database left by a stopped check; the gpg agent started for the work folder is stopped first
+vstacklet::backup::cleanup() {
+	if [[ -n ${vsb_scratch} ]]; then
+		vstacklet::backup::sql "DROP DATABASE IF EXISTS \`${vsb_scratch}\`;" >/dev/null 2>&1
+		vsb_scratch=""
+	fi
+	if [[ -n ${vsb_new} && -d ${vsb_new} ]]; then
+		rm -rf --one-file-system -- "${vsb_new}"
+		vsb_new=""
+	fi
+	if [[ -n ${vsb_work} && -d ${vsb_work} ]]; then
+		if [[ -d ${vsb_work}/gnupg ]]; then
+			gpgconf --homedir "${vsb_work}/gnupg" --kill all >/dev/null 2>&1
+			gpgconf --homedir "${vsb_work}/gnupg" --remove-socketdir >/dev/null 2>&1
+		fi
+		rm -rf -- "${vsb_work}"
+	fi
+	vsb_work=""
+}
+
+##################################################################################
+# @name: vstacklet::backup::args
+# @description: Reads the backup commands' options strictly: one command, only `--backup-` options beside it, every value checked against a strict pattern before it is used (it may end up in the schedule's unit file).
+##################################################################################
+vstacklet::backup::args() {
+	declare -g vsb_mode="" vsb_set="" vsb_keep="" vsb_remote="" vsb_time=""
+	declare -ga vsb_dbs=() vsb_dirs=()
+	local d e
+	while (($#)); do
+		case "$1" in
+		--backup | --backup-check | --restore | --backup-schedule)
+			[[ -z ${vsb_mode} ]] || vstacklet::backup::die "use one of --backup, --backup-check, --restore and --backup-schedule at a time. Nothing was changed."
+			vsb_mode="${1#--}"
+			if [[ $1 == --backup-check ]] && (($# > 1)) && [[ $2 != -* ]]; then
+				vstacklet::backup::setname "$1" "$2"
+				shift
+			elif [[ $1 == --restore ]]; then
+				vstacklet::backup::need "$@"
+				vstacklet::backup::setname "$1" "$2"
+				shift
+			elif [[ $1 == --backup-schedule ]]; then
+				vstacklet::backup::need "$@"
+				[[ $2 == off || $2 =~ ^([01][0-9]|2[0-3]):[0-5][0-9]$ ]] || vstacklet::backup::die "--backup-schedule takes a time of day as HH:MM (for example 02:30), or off. Nothing was changed."
+				vsb_time="$2"
+				shift
+			fi
+			shift
+			;;
+		--backup-db)
+			vstacklet::backup::need "$@"
+			[[ $2 == none || $2 =~ ^[A-Za-z0-9_]{1,64}$ ]] || vstacklet::backup::die "--backup-db takes a database name of letters, digits and _ (64 at most), or none. Nothing was changed."
+			vsb_dbs+=("$2")
+			shift 2
+			;;
+		--backup-dir)
+			vstacklet::backup::need "$@"
+			vstacklet::backup::dirok "$2"
+			vsb_dirs+=("$2")
+			shift 2
+			;;
+		--backup-keep)
+			vstacklet::backup::need "$@"
+			if ! [[ $2 =~ ^[0-9]{1,3}$ ]] || ((10#$2 < 1 || 10#$2 > 365)); then vstacklet::backup::die "--backup-keep takes how many backups to keep, from 1 to 365. Nothing was changed."; fi
+			vsb_keep="$((10#$2))"
+			shift 2
+			;;
+		--backup-remote)
+			vstacklet::backup::need "$@"
+			[[ $2 =~ ^[A-Za-z0-9_][A-Za-z0-9_.-]{0,63}:[A-Za-z0-9_./-]{0,200}$ && $2 != *..* ]] || vstacklet::backup::die "--backup-remote takes an rclone remote and path, such as offsite:vstacklet (letters, digits and _ . - /). Nothing was changed."
+			vsb_remote="$2"
+			shift 2
+			;;
+		*)
+			vstacklet::backup::die "${1} cannot go with the backup commands; run --backup, --backup-check, --restore or --backup-schedule with only the --backup- options. Nothing was changed."
+			;;
+		esac
+	done
+	[[ -n ${vsb_mode} ]] || vstacklet::backup::die "the --backup- options go with --backup or --backup-schedule. Nothing was changed."
+	if [[ ${vsb_mode} == backup-check || ${vsb_mode} == restore || ${vsb_time} == off ]]; then
+		if ((${#vsb_dbs[@]} + ${#vsb_dirs[@]})) || [[ -n ${vsb_keep}${vsb_remote} ]]; then vstacklet::backup::die "--${vsb_mode}${vsb_time:+ ${vsb_time}} takes no other options. Nothing was changed."; fi
+	fi
+	if [[ ${vsb_dbs[0]-} == none && ${vsb_dirs[0]-} == none ]]; then vstacklet::backup::die "--backup-db none with --backup-dir none leaves nothing to back up. Nothing was changed."; fi
+	if ((${#vsb_dbs[@]} > 1)) && printf '%s\n' "${vsb_dbs[@]}" | grep -qx none; then vstacklet::backup::die "--backup-db none cannot go with database names. Nothing was changed."; fi
+	if ((${#vsb_dirs[@]} > 1)) && printf '%s\n' "${vsb_dirs[@]}" | grep -qx none; then vstacklet::backup::die "--backup-dir none cannot go with folders. Nothing was changed."; fi
+	for d in "${vsb_dirs[@]}"; do
+		for e in "${vsb_dirs[@]}"; do
+			[[ ${e} == "${d}"/* ]] && vstacklet::backup::die "--backup-dir ${d} holds ${e}, also given; give the outer folder only. Nothing was changed."
+		done
+	done
+	if (($(printf '%s\n' "${vsb_dbs[@]}" "${vsb_dirs[@]}" | sort | uniq -d | grep -c .))); then vstacklet::backup::die "a database or folder is given twice. Nothing was changed."; fi
+	return 0
+}
+
+vstacklet::backup::need() {
+	if (($# < 2)) || [[ -z $2 || $2 == -* ]]; then vstacklet::backup::die "option '$1' needs a value. Nothing was changed."; fi
+}
+
+vstacklet::backup::setname() {
+	[[ $2 =~ ^[0-9]{8}T[0-9]{6}Z$ ]] || vstacklet::backup::die "$1 takes a backup's name, the UTC time it was taken (for example 20261201T023000Z); ls ${vsb_root} lists them. Nothing was changed."
+	vsb_set="$2"
+}
+
+# @script-note: a folder to back up: an absolute path of plain parts, outside the system's own folders, /root and /backup (a restore replaces the whole folder, so a system folder is never one)
+vstacklet::backup::dirok() {
+	local d="$1" p
+	[[ ${d} == none ]] && return 0
+	[[ ${#d} -le 200 && ${d} =~ ^(/[A-Za-z0-9][A-Za-z0-9._-]*)+$ && ${d} != *..* ]] || vstacklet::backup::die "--backup-dir takes an absolute folder of letters, digits and . _ - (for example /var/www or /srv/app). Nothing was changed."
+	for p in /backup /bin /boot /dev /etc /lib /lib32 /lib64 /libx32 /proc /root /run /sbin /snap /sys /tmp /usr /var/backups /var/cache /var/lib /var/log /var/tmp /opt/vstacklet; do
+		[[ ${d} == "${p}" || ${d} == "${p}"/* ]] && vstacklet::backup::die "--backup-dir ${d}: ${p} and the folders in it are the system's or vStacklet's own and are not backed up as a folder (vStacklet's configuration is in every backup). Nothing was changed."
+	done
+	[[ ${d} == /var || ${d} == /opt || ${d} == /home || ${d} == /srv || ${d} == /mnt || ${d} == /media ]] && vstacklet::backup::die "--backup-dir ${d}: name the folder inside it to back up (for example /var/www). Nothing was changed."
+	return 0
+}
+
+# @script-note: one backup, check or restore at a time; the lock is in /run/vstacklet, root's only (in the shared /run/lock another user could take it first and stop every backup), and never outlives a reboot
+vstacklet::backup::lock() {
+	[[ -L /run/vstacklet ]] && vstacklet::backup::die "/run/vstacklet is a symbolic link. Nothing was changed."
+	if ! install -d -m 700 -o root -g root /run/vstacklet || [[ $(stat -c '%u %a' /run/vstacklet) != "0 700" ]]; then vstacklet::backup::die "cannot make /run/vstacklet root's only. Nothing was changed."; fi
+	exec 8>/run/vstacklet/backup.lock || vstacklet::backup::die "cannot open /run/vstacklet/backup.lock."
+	flock -n 8 || vstacklet::backup::die "another vStacklet backup, check or restore is running; wait for it to finish. Nothing was changed."
+	# @script-note: with the lock held, a work folder left in /backup/vstacklet is from a run that stopped; it is removed
+	if [[ -d ${vsb_root} && ! -L ${vsb_root} ]]; then rm -rf -- "${vsb_root}"/.work-* "${vsb_root}/.rclone.err"; fi
+}
+
+# @script-note: /backup and /backup/vstacklet are root's only, whatever made them (the bootstrap makes /backup under umask 022)
+vstacklet::backup::folders() {
+	local p
+	for p in /backup "${vsb_root}"; do
+		[[ -L ${p} ]] && vstacklet::backup::die "${p} is a symbolic link; backups go to a real folder. Nothing was changed."
+		if [[ -e ${p} && ! -d ${p} ]]; then vstacklet::backup::die "${p} is not a folder. Nothing was changed."; fi
+		if ! { mkdir -p "${p}" && chown root:root "${p}" && chmod 700 "${p}"; }; then vstacklet::backup::die "cannot make ${p} root's only (mode 700)."; fi
+	done
+}
+
+# @script-note: the work folder: private (mktemp -d, mode 700), inside /backup/vstacklet so a finished backup is moved into place by a rename; gpg's own home is in it, so the server's keyrings are never used or changed
+vstacklet::backup::workdir() {
+	vsb_work="$(mktemp -d "${vsb_root}/.work-XXXXXX")" || vstacklet::backup::die "cannot make a private work folder in ${vsb_root}."
+	mkdir -m 700 "${vsb_work}/gnupg" || vstacklet::backup::die "cannot make a private work folder in ${vsb_root}."
+}
+
+##################################################################################
+# @name: vstacklet::backup::key
+# @description: The encryption key: /root/vstacklet/backup.key, owned by root, mode 600, made from 48 random bytes the first time a backup is taken; it is never the database password. With "make" a missing key is made; otherwise a missing key stops the command.
+##################################################################################
+vstacklet::backup::key() {
+	declare -g vsb_newkey=""
+	[[ -L ${vsb_key} ]] && vstacklet::backup::die "${vsb_key} is a symbolic link; the key must be a file. Nothing was changed."
+	if [[ ! -e ${vsb_key} ]]; then
+		[[ ${1-} == make ]] || vstacklet::backup::die "the backup key ${vsb_key} is missing, and no backup can be decrypted without it. Put your copy of the key back (owned by root, mode 600), then run this again. Nothing was changed."
+		[[ -d /root/vstacklet && ! -L /root/vstacklet ]] || vstacklet::backup::die "/root/vstacklet is missing; it holds the backup key."
+		# @script-note: the key is written by a redirect, never passed as an argument
+		(umask 077 && head -c 48 /dev/urandom | base64 -w 0 >"${vsb_key}.new" && printf '\n' >>"${vsb_key}.new" && mv -f "${vsb_key}.new" "${vsb_key}") || { rm -f "${vsb_key}.new"; vstacklet::backup::die "cannot write the backup key ${vsb_key}."; }
+		vsb_newkey=1
+	fi
+	[[ -f ${vsb_key} && $(stat -c '%u %a' "${vsb_key}") =~ ^0\ [46]00$ ]] || vstacklet::backup::die "${vsb_key} must be a file owned by root and readable by root only (chown root:root ${vsb_key} && chmod 600 ${vsb_key}). Nothing was changed."
+	(($(head -n 1 "${vsb_key}" | wc -c) > 32)) || vstacklet::backup::die "${vsb_key} holds no key (its first line must be the key). Nothing was changed."
+}
+
+# @script-note: encrypts stdin to stdout; the key is read from its file (--passphrase-file), never from a command's arguments
+vstacklet::backup::seal() {
+	gpg --batch --yes --quiet --no-tty --homedir "${vsb_work}/gnupg" --pinentry-mode loopback --passphrase-file "${vsb_key}" --no-symkey-cache --symmetric --cipher-algo AES256 --s2k-digest-algo SHA512 --s2k-mode 3 --s2k-count 65011712 --compress-algo none --output -
+}
+
+# @script-note: decrypts stdin to stdout; gpg fails on a wrong key or a changed file (its integrity check)
+vstacklet::backup::open() {
+	gpg --batch --quiet --no-tty --homedir "${vsb_work}/gnupg" --pinentry-mode loopback --passphrase-file "${vsb_key}" --no-symkey-cache --decrypt
+}
+
+##################################################################################
+# @name: vstacklet::backup::engine
+# @description: Sets vsb_engine (mariadb or mysql, the database server vStacklet installed, or empty), its client and its dump tool. Every call signs in as root through the socket (or as the admin account in /root/.my.cnf where -mariadbU or -mysqlU made one), so no password is ever in a command's arguments.
+##################################################################################
+vstacklet::backup::engine() {
+	declare -g vsb_engine="" vsb_client="" vsb_dump="" vsb_version=""
+	if [[ $(dpkg-query -W -f='${db:Status-Status}' mariadb-server 2>/dev/null) == installed ]]; then
+		vsb_engine=mariadb vsb_client=mariadb vsb_dump=mariadb-dump
+	elif [[ $(dpkg-query -W -f='${db:Status-Status}' mysql-community-server 2>/dev/null) == installed || $(dpkg-query -W -f='${db:Status-Status}' mysql-server 2>/dev/null) == installed ]]; then
+		vsb_engine=mysql vsb_client=mysql vsb_dump=mysqldump
+	fi
+	[[ -n ${vsb_engine} ]] || return 0
+	vsb_version="$(vstacklet::backup::sql 'SELECT VERSION();')" || vstacklet::backup::die "${vsb_engine} does not answer root through its socket (is it running? systemctl status ${vsb_engine}). Nothing was changed."
+}
+
+# @script-note: SQL on stdin, never in arguments; prints raw rows without column names
+vstacklet::backup::sql() {
+	printf '%s\n' "$1" | "${vsb_client}" --protocol=socket --batch --skip-column-names --raw
+}
+
+# @script-note: the databases a backup takes: those named, or every database except the server's own
+vstacklet::backup::databases() {
+	declare -ga vsb_take_dbs=()
+	local n all
+	[[ ${vsb_dbs[0]-} == none ]] && return 0
+	if ((${#vsb_dbs[@]})); then
+		[[ -n ${vsb_engine} ]] || vstacklet::backup::die "--backup-db names a database, but no MariaDB or MySQL server from vStacklet is installed. Nothing was changed."
+		all="$(vstacklet::backup::sql 'SHOW DATABASES;')" || vstacklet::backup::die "cannot list the databases."
+		for n in "${vsb_dbs[@]}"; do
+			printf '%s\n' "${all}" | grep -qxF -- "${n}" || vstacklet::backup::die "there is no database named ${n}. Nothing was changed."
+			vsb_take_dbs+=("${n}")
+		done
+		return 0
+	fi
+	[[ -n ${vsb_engine} ]] || return 0
+	all="$(vstacklet::backup::sql 'SHOW DATABASES;')" || vstacklet::backup::die "cannot list the databases."
+	while IFS= read -r n; do
+		case "${n}" in information_schema | performance_schema | mysql | sys | vstacklet_check_* | "") continue ;; esac
+		if [[ ${n} =~ ^[A-Za-z0-9_]{1,64}$ ]]; then vsb_take_dbs+=("${n}"); else vstacklet::backup::say "warning: the database '${n}' is left out: its name has characters other than letters, digits and _; back it up with ${vsb_dump} yourself."; fi
+	done <<<"${all}"
+}
+
+# @script-note: the mount points inside folder $1, not $1 itself, one per line (findmnt writes a space as \x20)
+vstacklet::backup::mounts_in() {
+	local m
+	while IFS= read -r m; do
+		m="$(printf '%b' "${m}")"
+		[[ ${m} == "$1"/* ]] && printf '%s\n' "${m}"
+	done < <(findmnt -rn -o TARGET 2>/dev/null)
+	return 0
+}
+
+# @script-note: the folders a backup takes: those named, or /var/www where it exists
+vstacklet::backup::directories() {
+	declare -ga vsb_take_dirs=()
+	local d
+	[[ ${vsb_dirs[0]-} == none ]] && return 0
+	if ((${#vsb_dirs[@]})); then
+		for d in "${vsb_dirs[@]}"; do
+			[[ -d ${d} && ! -L ${d} ]] || vstacklet::backup::die "--backup-dir ${d} is not a folder on this server. Nothing was changed."
+			vsb_take_dirs+=("${d}")
+		done
+		return 0
+	fi
+	[[ -d /var/www && ! -L /var/www ]] && vsb_take_dirs+=(/var/www)
+	# @script-note: tar stays on one file system, so a disk mounted inside a folder would be left out without a word; the backup stops and names it
+	local m
+	for d in "${vsb_take_dirs[@]}"; do
+		m="$(vstacklet::backup::mounts_in "${d}")"
+		[[ -z ${m} ]] || vstacklet::backup::die "${d} holds another file system mounted at ${m//$'\n'/, }, which a backup of ${d} would leave out; back that up separately (a backup of its own with --backup-dir naming it), or choose folders without mounts inside. Nothing was changed."
+	done
+	return 0
+}
+
+# @script-note: the accounts that hold grants on the databases taken (the server's own accounts and accounts with grants on every database left out), as CREATE USER IF NOT EXISTS and GRANT lines, so a restore on a rebuilt server brings back a site's own database user with its password hash
+vstacklet::backup::accounts() {
+	local list u h g line db keep q
+	local -a grants=()
+	list="$(vstacklet::backup::sql "SELECT DISTINCT User, Host FROM mysql.db WHERE User <> '' ORDER BY User, Host;")" || return 1
+	while IFS=$'\t' read -r u h; do
+		[[ -n ${u} ]] || continue
+		case "${u}" in root | mysql.* | mariadb.sys | debian-sys-maint | healthcheck) continue ;; esac
+		[[ ${u} =~ ^[A-Za-z0-9_.-]{1,80}$ && ${h} =~ ^[A-Za-z0-9_.%:-]{1,255}$ ]] || continue
+		# @script-note: a grant row left behind by an account removed by hand has no account to show; it is skipped, not a reason to stop every backup
+		if ! g="$(vstacklet::backup::sql "SHOW GRANTS FOR '${u}'@'${h}';" 2>/dev/null)"; then printf 'skipped %s@%s (a grant with no account)\n' "${u}" "${h}" >>"${vsb_work}/skipped"; continue; fi
+		keep=1 grants=()
+		while IFS= read -r line; do
+			# @script-note: an account with privileges on every database is the server's own (an admin account); the USAGE line is left out, since MariaDB's carries the password hash and would reset an existing account's password
+			if [[ ${line} == *" ON *.* "* && ${line} != "GRANT USAGE ON *.* "* ]]; then keep=0; fi
+			for db in "${vsb_take_dbs[@]}"; do
+				if [[ ${line} == *" ON \`${db}\`.* "* || ${line} == *" ON \`${db//_/\\_}\`.* "* ]]; then grants+=("${line}") && break; fi
+			done
+		done <<<"${g}"
+		((${#grants[@]})) || continue
+		if ((keep == 0)); then printf 'skipped %s@%s (it has privileges on every database; recreate it by hand if a site signs in with it)\n' "${u}" "${h}" >>"${vsb_work}/skipped"; continue; fi
+		q="SHOW CREATE USER '${u}'@'${h}';"
+		[[ ${vsb_engine} == mysql ]] && q="SET print_identified_with_as_hex = ON; ${q}"
+		line="$(vstacklet::backup::sql "${q}")" || return 1
+		[[ ${line} == "CREATE USER "* ]] || return 1
+		printf '%s;\n' "CREATE USER IF NOT EXISTS ${line#CREATE USER }" "${grants[@]}"
+	done <<<"${list}"
+	return 0
+}
+
+##################################################################################
+# @name: vstacklet::backup::take
+# @description: Takes one backup into a new folder /backup/vstacklet/<UTC time>: each database dumped by root through the socket (one transaction, routines, events and triggers), the accounts that hold grants on them, each folder as a tar archive with owners and modes, and the configuration vStacklet writes, every file compressed and encrypted on the way to disk, so no plain copy is ever written; then SHA256SUMS. Built in the private work folder and renamed into place only when whole. Sets vsb_stamp to the backup's name.
+# @arg: $1 - a note for the manifest (for example "before restoring <time>")
+##################################################################################
+vstacklet::backup::take() {
+	local - stamp part i=0 n rc tables count d cfg=() p cs co
+	local -a st=()
+	set -o pipefail
+	stamp="$(date -u +%Y%m%dT%H%M%SZ)"
+	while [[ -e ${vsb_root}/${stamp} ]]; do sleep 1 && stamp="$(date -u +%Y%m%dT%H%M%SZ)"; done
+	vstacklet::backup::workdir
+	part="${vsb_work}/set"
+	mkdir -m 700 "${part}" || vstacklet::backup::die "cannot write to ${vsb_work}."
+	{
+		printf 'format=1\ncreated=%s\nhost=%s\nvstacklet=%s\nengine=%s %s\nnote=%s\n' "${stamp}" "$(hostname)" "$(awk '/^# @version:/ {print $3; exit}' "${vstacklet_base_path}/setup/vstacklet-server-stack.sh" 2>/dev/null)" "${vsb_engine:-none}" "${vsb_version}" "${1-}"
+	} >"${part}/manifest"
+	for n in "${vsb_take_dbs[@]}"; do
+		i=$((i + 1))
+		vstacklet::backup::say "database ${n} ..."
+		tables="$(vstacklet::backup::sql "SELECT COUNT(*) FROM information_schema.tables WHERE table_schema = '${n}';")" || vstacklet::backup::die "cannot read database ${n}."
+		IFS=$'\t' read -r cs co < <(vstacklet::backup::sql "SELECT DEFAULT_CHARACTER_SET_NAME, DEFAULT_COLLATION_NAME FROM information_schema.SCHEMATA WHERE SCHEMA_NAME = '${n}';")
+		[[ ${cs} =~ ^[a-z0-9_]{1,64}$ && ${co} =~ ^[a-z0-9_]{1,64}$ ]] || vstacklet::backup::die "cannot read the character set of database ${n}."
+		if [[ ${vsb_engine} == mysql ]]; then
+			"${vsb_dump}" --protocol=socket --single-transaction --routines --events --triggers --hex-blob --default-character-set=utf8mb4 --skip-dump-date --set-gtid-purged=OFF "${n}" | gzip -6 | vstacklet::backup::seal >"${part}/db-${i}.sql.gz.gpg"
+		else
+			"${vsb_dump}" --protocol=socket --single-transaction --routines --events --triggers --hex-blob --default-character-set=utf8mb4 --skip-dump-date "${n}" | gzip -6 | vstacklet::backup::seal >"${part}/db-${i}.sql.gz.gpg"
+		fi
+		st=("${PIPESTATUS[@]}")
+		[[ ${st[*]} == "0 0 0" ]] || vstacklet::backup::die "the dump of database ${n} failed (${vsb_dump}, gzip and gpg ended with ${st[*]}); nothing was kept from this run."
+		printf 'db %s %s %s %s %s\n' "${i}" "${n}" "${tables}" "${cs}" "${co}" >>"${part}/manifest" || vstacklet::backup::die "cannot write the manifest."
+	done
+	if ((${#vsb_take_dbs[@]})); then
+		vstacklet::backup::say "database accounts ..."
+		vstacklet::backup::accounts | gzip -6 | vstacklet::backup::seal >"${part}/accounts.sql.gz.gpg"
+		st=("${PIPESTATUS[@]}")
+		[[ ${st[*]} == "0 0 0" ]] || vstacklet::backup::die "the database accounts could not be read (${st[*]}); nothing was kept from this run."
+		if [[ -s ${vsb_work}/skipped ]]; then
+			while IFS= read -r p; do vstacklet::backup::say "note: account ${p#skipped } is not in the backup."; done <"${vsb_work}/skipped"
+			cat "${vsb_work}/skipped" >>"${part}/manifest"
+		fi
+	fi
+	i=0
+	for d in "${vsb_take_dirs[@]}"; do
+		i=$((i + 1))
+		vstacklet::backup::say "folder ${d} ..."
+		# @script-note: GNU tar lists each member on stderr when the archive goes to stdout; the count lets the check compare the archive with what was read
+		tar -C / --one-file-system -cpvf - "${d#/}" 2>"${vsb_work}/list-${i}" | gzip -6 | vstacklet::backup::seal >"${part}/dir-${i}.tar.gz.gpg"
+		st=("${PIPESTATUS[@]}")
+		rc="${st[0]}"
+		if [[ ${st[1]} != 0 || ${st[2]} != 0 ]] || ((rc > 1)); then vstacklet::backup::die "the archive of ${d} failed (tar, gzip and gpg ended with ${st[*]}: $(grep '^tar: ' "${vsb_work}/list-${i}" | head -n 2 | tr '\n' ' ')); nothing was kept from this run."; fi
+		((rc == 1)) && vstacklet::backup::say "warning: files in ${d} changed while they were read; the archive holds them as tar found them."
+		count="$(grep -vc '^tar: ' "${vsb_work}/list-${i}")"
+		rm -f "${vsb_work}/list-${i}"
+		printf 'dir %s %s %s\n' "${i}" "${d}" "${count}" >>"${part}/manifest" || vstacklet::backup::die "cannot write the manifest."
+	done
+	for p in /etc/vstacklet /etc/nginx /etc/php /etc/mysql /etc/iptables /etc/fail2ban /etc/ssh/sshd_config "${vsb_unit}.service" "${vsb_unit}.timer"; do
+		[[ -e ${p} ]] && cfg+=("${p#/}")
+	done
+	if ((${#cfg[@]})); then
+		vstacklet::backup::say "configuration ..."
+		tar -C / -cpf - "${cfg[@]}" 2>"${vsb_work}/list-config" | gzip -6 | vstacklet::backup::seal >"${part}/config.tar.gz.gpg"
+		st=("${PIPESTATUS[@]}")
+		if [[ ${st[1]} != 0 || ${st[2]} != 0 ]] || ((st[0] > 1)); then vstacklet::backup::die "the configuration archive failed (${st[*]}); nothing was kept from this run."; fi
+		rm -f "${vsb_work}/list-config"
+		printf 'config /%s\n' "${cfg[@]}" >>"${part}/manifest"
+	fi
+	[[ -n ${vsb_remote} ]] && printf 'remote %s\nrhost %s\n' "${vsb_remote}" "${vsb_rhost}" >>"${part}/manifest"
+	vstacklet::backup::seal <"${part}/manifest" >"${part}/manifest.gpg" || vstacklet::backup::die "cannot encrypt the manifest; nothing was kept from this run."
+	rm -f "${part}/manifest"
+	(cd "${part}" && sha256sum -- *.gpg >SHA256SUMS) || vstacklet::backup::die "cannot write SHA256SUMS; nothing was kept from this run."
+	if ! { chmod 600 "${part}"/* && chmod 700 "${part}"; }; then vstacklet::backup::die "cannot set the backup's modes."; fi
+	mv -T "${part}" "${vsb_root}/${stamp}" || vstacklet::backup::die "cannot move the backup into ${vsb_root}; nothing was kept from this run."
+	sync
+	vstacklet::backup::cleanup
+	declare -g vsb_stamp="${stamp}"
+}
+
+##################################################################################
+# @name: vstacklet::backup::run
+# @description: `vstacklet --backup`: the key (made the first time), the folders, one backup, the copy to the remote when one is given, then the old backups removed when `--backup-keep` is given (here and at the remote).
+##################################################################################
+vstacklet::backup::run() {
+	local stamp size
+	vstacklet::backup::folders
+	vstacklet::backup::key make
+	[[ -n ${vsb_newkey} ]] && vstacklet::backup::say "a new backup key was made: ${vsb_key}. Keep a copy of it away from this server: without it no backup can be restored."
+	[[ -n ${vsb_remote} ]] && vstacklet::backup::remote_ok
+	[[ ${vsb_dbs[0]-} == none ]] || vstacklet::backup::engine
+	vstacklet::backup::databases
+	vstacklet::backup::directories
+	((${#vsb_take_dbs[@]} + ${#vsb_take_dirs[@]})) || vstacklet::backup::die "nothing to back up: no database and no folder (by default every database and /var/www). Nothing was changed."
+	vstacklet::backup::take ""
+	stamp="${vsb_stamp}"
+	size="$(du -sh -- "${vsb_root}/${stamp}" | cut -f1)"
+	vstacklet::backup::say "backup ${stamp} written to ${vsb_root}/${stamp} (${size}): ${#vsb_take_dbs[@]} databases (${vsb_take_dbs[*]:-none}), ${#vsb_take_dirs[@]} folders (${vsb_take_dirs[*]:-none}) and the configuration, encrypted with ${vsb_key}."
+	# @script-note: a failed copy to the remote still lets the local rotation run, so a remote that stays down does not fill the disk; the run then ends with an error
+	local rfail=0
+	if [[ -n ${vsb_remote} ]]; then vstacklet::backup::remote_copy "${stamp}" || rfail=1; fi
+	if [[ -n ${vsb_keep} ]]; then vstacklet::backup::rotate "${vsb_keep}" "${stamp}" "${rfail}"; fi
+	((rfail)) && vstacklet::backup::die "backup ${stamp} is kept here, but its copy to ${vsb_remote} failed (above)."
+	vstacklet::backup::say "check that it restores with: vstacklet --backup-check ${stamp}"
+}
+
+# @script-note: rclone and the remote are checked before anything is written; its config holds the remote's credentials, so it must be root's only
+vstacklet::backup::remote_ok() {
+	command -v rclone >/dev/null 2>&1 || vstacklet::backup::die "--backup-remote copies with rclone, which is not installed: apt-get install rclone, then set up the remote with rclone config. Nothing was changed."
+	[[ -f ${vsb_rconf} && ! -L ${vsb_rconf} ]] || vstacklet::backup::die "no rclone config at ${vsb_rconf}: set up the remote with rclone config, as root. Nothing was changed."
+	[[ $(stat -c '%u %a' "${vsb_rconf}") =~ ^0\ [46]00$ ]] || vstacklet::backup::die "${vsb_rconf} holds the remote's credentials and must be readable by root only (chmod 600 ${vsb_rconf}). Nothing was changed."
+	local list
+	list="$(rclone --ask-password=false --config "${vsb_rconf}" listremotes 2>/dev/null)" || vstacklet::backup::die "rclone cannot read ${vsb_rconf}; an encrypted rclone config needs its password, which vStacklet does not give it: use an unencrypted config, readable by root only. Nothing was changed."
+	grep -qxF -- "${vsb_remote%%:*}:" <<<"${list}" || vstacklet::backup::die "rclone has no remote named ${vsb_remote%%:*} in ${vsb_rconf}: set it up with rclone config, as root. Nothing was changed."
+	# @script-note: each server's backups go in a folder of their own at the remote, named by its hostname, so servers sharing a remote never rotate each other's away
+	vsb_rhost="$(hostname)"
+	[[ ${vsb_rhost} =~ ^[A-Za-z0-9][A-Za-z0-9.-]{0,252}$ ]] || vstacklet::backup::die "this server's hostname '${vsb_rhost}' cannot name its folder at the remote (letters, digits, . and -). Nothing was changed."
+}
+
+# @script-note: this server's folder at the remote (remote:path/<hostname>), or a backup in it when $1 names one
+vstacklet::backup::remote_path() {
+	local b
+	if [[ ${vsb_remote} == *: ]]; then b="${vsb_remote}${vsb_rhost}"; else b="${vsb_remote%/}/${vsb_rhost}"; fi
+	printf '%s%s' "${b}" "${1:+/$1}"
+}
+
+vstacklet::backup::remote_copy() {
+	local to
+	to="$(vstacklet::backup::remote_path "$1")"
+	vstacklet::backup::say "copying ${1} to ${to} ..."
+	if ! rclone --ask-password=false --config "${vsb_rconf}" copy --immutable "${vsb_root}/$1" "${to}" >/dev/null 2>"${vsb_root}/.rclone.err"; then
+		vstacklet::backup::say "error: the copy to ${to} failed: $(head -n 3 "${vsb_root}/.rclone.err" | tr '\n' ' ' | cut -c1-300)"
+		rm -f "${vsb_root}/.rclone.err"
+		return 1
+	fi
+	if ! rclone --ask-password=false --config "${vsb_rconf}" check --one-way "${vsb_root}/$1" "${to}" >/dev/null 2>"${vsb_root}/.rclone.err"; then
+		vstacklet::backup::say "error: the copy at ${to} does not match the backup: $(grep -iE 'differ|not found|error' "${vsb_root}/.rclone.err" | head -n 3 | tr '\n' ' ' | cut -c1-300)"
+		rm -f "${vsb_root}/.rclone.err"
+		return 1
+	fi
+	rm -f "${vsb_root}/.rclone.err"
+	vstacklet::backup::say "copied to ${to} and compared."
+}
+
+# @script-note: keeps the newest N backups and removes the rest, here and at the remote (not at the remote when $3 is 1: its copy failed this run); a backup named in $2 is never removed
+vstacklet::backup::rotate() {
+	local keep="$1" spare="${2-}" s
+	local -a sets=() old=()
+	mapfile -t sets < <(find "${vsb_root}" -mindepth 1 -maxdepth 1 -type d -regextype posix-extended -regex '.*/[0-9]{8}T[0-9]{6}Z' -printf '%f\n' | LC_ALL=C sort)
+	((${#sets[@]} > keep)) && old=("${sets[@]:0:${#sets[@]}-keep}")
+	for s in "${old[@]}"; do
+		[[ ${s} == "${spare}" ]] && continue
+		rm -rf --one-file-system -- "${vsb_root:?}/${s}" && vstacklet::backup::say "removed the old backup ${s} (keeping the newest ${keep})."
+	done
+	[[ -n ${vsb_remote} && ${3-0} != 1 ]] || return 0
+	mapfile -t sets < <(rclone --ask-password=false --config "${vsb_rconf}" lsf --dirs-only "$(vstacklet::backup::remote_path "")" 2>/dev/null | sed 's#/$##' | grep -E '^[0-9]{8}T[0-9]{6}Z$' | LC_ALL=C sort)
+	old=()
+	((${#sets[@]} > keep)) && old=("${sets[@]:0:${#sets[@]}-keep}")
+	for s in "${old[@]}"; do
+		if rclone --ask-password=false --config "${vsb_rconf}" purge "$(vstacklet::backup::remote_path "${s}")" >/dev/null 2>&1; then vstacklet::backup::say "removed the old backup ${s} at $(vstacklet::backup::remote_path "")."; else vstacklet::backup::say "warning: could not remove the old backup ${s} at $(vstacklet::backup::remote_path "")."; fi
+	done
+}
+
+# @script-note: picks the backup to check or restore (the newest when none is named), then checks its files against SHA256SUMS and decrypts its manifest into vsb_man
+vstacklet::backup::load() {
+	local s
+	if [[ -z ${vsb_set} ]]; then
+		vsb_set="$(find "${vsb_root}" -mindepth 1 -maxdepth 1 -type d -regextype posix-extended -regex '.*/[0-9]{8}T[0-9]{6}Z' -printf '%f\n' 2>/dev/null | LC_ALL=C sort | tail -n 1)"
+		[[ -n ${vsb_set} ]] || vstacklet::backup::die "there is no backup in ${vsb_root}. Nothing was changed."
+	fi
+	s="${vsb_root}/${vsb_set}"
+	[[ -d ${s} && ! -L ${s} ]] || vstacklet::backup::die "there is no backup ${vsb_set} in ${vsb_root} (ls ${vsb_root} lists them; to use a remote copy, fetch it first: rclone copy <remote:path>/${vsb_set} ${s}). Nothing was changed."
+	[[ -f ${s}/SHA256SUMS && -f ${s}/manifest.gpg ]] || vstacklet::backup::die "${s} is not a whole backup (SHA256SUMS or the manifest is missing). Nothing was changed."
+	(cd "${s}" && sha256sum --quiet --strict -c SHA256SUMS >/dev/null 2>&1) || vstacklet::backup::die "the files of ${vsb_set} do not match its SHA256SUMS: the backup is damaged or incomplete. Nothing was changed."
+	vstacklet::backup::key
+	vstacklet::backup::workdir
+	vstacklet::backup::open <"${s}/manifest.gpg" >"${vsb_work}/manifest" 2>/dev/null || vstacklet::backup::die "the manifest of ${vsb_set} cannot be decrypted with ${vsb_key}: a different key, or a changed file. Nothing was changed."
+	grep -qx 'format=1' "${vsb_work}/manifest" || vstacklet::backup::die "${vsb_set} is in a format this vStacklet does not read. Nothing was changed."
+	declare -g vsb_man="${vsb_work}/manifest" vsb_set_engine vsb_set_version
+	vsb_set_engine="$(sed -n 's/^engine=\([a-z]*\).*/\1/p' "${vsb_man}")"
+	vsb_set_version="$(sed -n 's/^engine=[a-z]* //p' "${vsb_man}")"
+	# @script-note: the manifest is authenticated by the key, and its names are still checked before they reach SQL or a path
+	local x y z
+	while read -r _ x y z; do [[ ${x} =~ ^[0-9]{1,4}$ && ${y} =~ ^[A-Za-z0-9_]{1,64}$ && ${z} =~ ^[0-9]{1,6}\ [a-z0-9_]{1,64}\ [a-z0-9_]{1,64}$ ]] || vstacklet::backup::die "the manifest of ${vsb_set} has a database line this vStacklet does not accept. Nothing was changed."; done < <(grep '^db ' "${vsb_man}")
+	while read -r _ x y z; do [[ ${x} =~ ^[0-9]{1,4}$ && ${z} =~ ^[0-9]+$ ]] || vstacklet::backup::die "the manifest of ${vsb_set} has a folder line this vStacklet does not accept. Nothing was changed."; vstacklet::backup::dirok "${y}" >/dev/null; done < <(grep '^dir ' "${vsb_man}")
+	vsb_rhost="$(sed -n 's/^rhost //p' "${vsb_man}")"
+}
+
+# @script-note: streams one encrypted, compressed file of the backup to stdout
+vstacklet::backup::cat() {
+	vstacklet::backup::open <"${vsb_root}/${vsb_set}/$1" | gzip -dc
+}
+
+# @script-note: true when server version $1 is a newer major.minor than $2 (a dump from a newer server may use what an older one lacks, such as a collation)
+vstacklet::backup::newer() {
+	local a b
+	[[ $1 =~ ^([0-9]+)\.([0-9]+) ]] || return 1
+	a=$((BASH_REMATCH[1] * 1000 + BASH_REMATCH[2]))
+	[[ $2 =~ ^([0-9]+)\.([0-9]+) ]] || return 1
+	b=$((BASH_REMATCH[1] * 1000 + BASH_REMATCH[2]))
+	((a > b))
+}
+
+# @script-note: loads dump number $1 into a scratch database made with the backup's character set $3 and collation $4, compares its table count with $2 and drops it; vsb_why says why on failure (the client's error with any quoted SQL cut, since it may quote data)
+vstacklet::backup::trial() {
+	local got rid rc=0
+	vsb_why=""
+	rid="$(head -c 6 /dev/urandom | od -An -tx1 | tr -d ' \n')"
+	vsb_scratch="vstacklet_check_${rid}"
+	if ! vstacklet::backup::sql "CREATE DATABASE \`${vsb_scratch}\` CHARACTER SET $3 COLLATE $4;" >/dev/null 2>"${vsb_work}/load.err"; then
+		vsb_why="this server cannot make a database with its character set $3 and collation $4"
+		rc=1
+	elif ! vstacklet::backup::cat "db-$1.sql.gz.gpg" | "${vsb_client}" --protocol=socket "${vsb_scratch}" >/dev/null 2>"${vsb_work}/load.err"; then
+		vsb_why="it does not load: $(head -n 2 "${vsb_work}/load.err" | sed "s/ near '.*//" | tr '\n' ' ' | cut -c1-200)"
+		rc=1
+	else
+		got="$(vstacklet::backup::sql "SELECT COUNT(*) FROM information_schema.tables WHERE table_schema = '${vsb_scratch}';")"
+		[[ ${got} == "$2" ]] || { vsb_why="it loaded with ${got} tables, the backup took $2"; rc=1; }
+	fi
+	vstacklet::backup::sql "DROP DATABASE IF EXISTS \`${vsb_scratch}\`;" >/dev/null || rc=1
+	vsb_scratch=""
+	return "${rc}"
+}
+
+# @script-note: scratch databases a check stopped by a kill left behind; dropped under the lock, where no check is running
+vstacklet::backup::scratch_sweep() {
+	local n
+	while IFS= read -r n; do
+		[[ ${n} =~ ^vstacklet_check_[0-9a-f]{12}$ ]] && vstacklet::backup::sql "DROP DATABASE IF EXISTS \`${n}\`;" >/dev/null
+	done < <(vstacklet::backup::sql "SHOW DATABASES LIKE 'vstacklet\\_check\\_%';")
+	return 0
+}
+
+##################################################################################
+# @name: vstacklet::backup::check
+# @description: `vstacklet --backup-check [time]`, the restore check: the backup's files against SHA256SUMS, every file decrypted (gpg's integrity check), each database loaded into a scratch database whose table count must match the backup's, then dropped; the accounts read; each folder archive listed in full and its count matched; the configuration listed; and the copy at the remote compared when the backup has one. Changes nothing but the scratch database, which it drops.
+##################################################################################
+vstacklet::backup::check() {
+	local - i n t got d count fails=0 acc cs co x
+	set -o pipefail
+	vstacklet::backup::load
+	vstacklet::backup::say "checking ${vsb_set} ..."
+	if grep -q '^db ' "${vsb_man}"; then
+		vstacklet::backup::engine
+		if [[ -z ${vsb_engine} ]]; then
+			vstacklet::backup::say "fail: the backup holds databases, but no MariaDB or MySQL server is installed to load them into."
+			fails=$((fails + 1))
+		elif [[ ${vsb_engine} != "${vsb_set_engine}" ]]; then
+			vstacklet::backup::say "fail: the backup's databases are from ${vsb_set_engine}, and this server runs ${vsb_engine}."
+			fails=$((fails + 1))
+		else
+			vstacklet::backup::scratch_sweep
+			vstacklet::backup::newer "${vsb_set_version}" "${vsb_version}" && vstacklet::backup::say "note: the backup was taken on ${vsb_set_engine} ${vsb_set_version%%-*}, newer than this server's ${vsb_version%%-*}; a restore here is refused."
+			while read -r _ i n t cs co; do
+				if vstacklet::backup::trial "${i}" "${t}" "${cs}" "${co}"; then vstacklet::backup::say "ok: database ${n} loads into a scratch database with all ${t} tables."; else vstacklet::backup::say "fail: database ${n}: ${vsb_why}."; fails=$((fails + 1)); fi
+			done < <(grep '^db ' "${vsb_man}")
+		fi
+		if acc="$(vstacklet::backup::cat accounts.sql.gz.gpg)"; then
+			vstacklet::backup::say "ok: the database accounts decrypt ($(grep -c '^CREATE USER IF NOT EXISTS ' <<<"${acc}") accounts with grants on these databases)."
+			grep '^skipped ' "${vsb_man}" | while IFS= read -r x; do vstacklet::backup::say "note: account ${x#skipped } is not in the backup."; done
+		else
+			vstacklet::backup::say "fail: the database accounts do not decrypt."
+			fails=$((fails + 1))
+		fi
+	fi
+	while read -r _ i d count; do
+		if got="$(vstacklet::backup::cat "dir-${i}.tar.gz.gpg" | tar -tf - | wc -l)" && [[ ${got} == "${count}" ]]; then vstacklet::backup::say "ok: the archive of ${d} lists all ${count} entries."; else vstacklet::backup::say "fail: the archive of ${d} lists ${got:-no} entries, the backup took ${count}."; fails=$((fails + 1)); fi
+	done < <(grep '^dir ' "${vsb_man}")
+	if [[ -f ${vsb_root}/${vsb_set}/config.tar.gz.gpg ]]; then
+		if got="$(vstacklet::backup::cat config.tar.gz.gpg | tar -tf - | wc -l)" && ((got > 0)); then vstacklet::backup::say "ok: the configuration archive lists ${got} entries."; else vstacklet::backup::say "fail: the configuration archive does not list."; fails=$((fails + 1)); fi
+	fi
+	vsb_remote="$(sed -n 's/^remote //p' "${vsb_man}")"
+	if [[ -n ${vsb_remote} ]]; then
+		if ! command -v rclone >/dev/null 2>&1 || [[ ! -f ${vsb_rconf} ]]; then
+			vstacklet::backup::say "note: the copy at $(vstacklet::backup::remote_path "${vsb_set}") was not compared (rclone or its config is missing here)."
+		elif rclone --ask-password=false --config "${vsb_rconf}" check --one-way "${vsb_root}/${vsb_set}" "$(vstacklet::backup::remote_path "${vsb_set}")" >/dev/null 2>&1; then
+			vstacklet::backup::say "ok: the copy at $(vstacklet::backup::remote_path "${vsb_set}") matches."
+		else
+			vstacklet::backup::say "fail: the copy at $(vstacklet::backup::remote_path "${vsb_set}") is missing or does not match."
+			fails=$((fails + 1))
+		fi
+	fi
+	vstacklet::backup::cleanup
+	if ((fails)); then vstacklet::backup::die "${vsb_set} failed ${fails} checks (above)."; fi
+	vstacklet::backup::say "${vsb_set} passed: it can be restored with vstacklet --restore ${vsb_set}."
+}
+
+##################################################################################
+# @name: vstacklet::backup::restore
+# @description: `vstacklet --restore <time>` puts a backup back. It runs only on that flag, after checking the backup (SHA256SUMS, the key, every file decrypted whole) and what is installed (the same database server, not older than the one the backup was taken on; no folder that is, or holds, a mount point), and stops with nothing changed when they do not match. It shows its plan and goes ahead only on the word yes. Before any change it takes a backup of the same databases and folders as they are now, and loads every dump into a scratch database; then it replaces each database (dropped and loaded, with its own character set and collation), creates the accounts that are missing (existing accounts keep their passwords; the backup's grants on these databases are added to them), and replaces each folder (unpacked beside it, then swapped in). The configuration is unpacked to /root/vstacklet/restore-<time> for comparing and is never applied; the Nginx files that differ from it are listed. A stop after the first change names the backup of the state before.
+##################################################################################
+vstacklet::backup::restore() {
+	local - i n t d count confirm before after parent old cfgdir have="" cs co m diffs
+	local -a dbs=() dirs=()
+	set -o pipefail
+	vstacklet::backup::folders
+	vstacklet::backup::load
+	# @script-note: gpg finds a changed file only at its end, after it has streamed what it read, so every file is decrypted whole once before anything is changed
+	vstacklet::backup::say "checking that every file of ${vsb_set} decrypts ..."
+	for d in "${vsb_root}/${vsb_set}"/*.gpg; do
+		vstacklet::backup::open <"${d}" >/dev/null 2>&1 || vstacklet::backup::die "${d##*/} of ${vsb_set} does not decrypt whole (a changed file, a different key, or a backup from a newer GnuPG); nothing was changed."
+	done
+	while read -r _ i n t cs co; do dbs+=("${i} ${n} ${t} ${cs} ${co}"); done < <(grep '^db ' "${vsb_man}")
+	while read -r _ i d count; do dirs+=("${i} ${d}"); done < <(grep '^dir ' "${vsb_man}")
+	# @script-note: the outer folder first, so a folder inside it is unpacked after it
+	mapfile -t dirs < <(printf '%s\n' "${dirs[@]}" | awk 'NF {print length($2), $0}' | sort -n | cut -d' ' -f2-)
+	vstacklet::backup::engine
+	if ((${#dbs[@]})); then
+		[[ -n ${vsb_engine} ]] || vstacklet::backup::die "${vsb_set} holds databases from ${vsb_set_engine}, and no MariaDB or MySQL server is installed here; install the same one with vStacklet first. Nothing was changed."
+		[[ ${vsb_engine} == "${vsb_set_engine}" ]] || vstacklet::backup::die "${vsb_set} holds databases from ${vsb_set_engine}, and this server runs ${vsb_engine}; a dump from one does not load reliably into the other. Nothing was changed."
+		if vstacklet::backup::newer "${vsb_set_version}" "${vsb_version}"; then vstacklet::backup::die "${vsb_set} was taken on ${vsb_set_engine} ${vsb_set_version%%-*}, newer than this server's ${vsb_version%%-*}; its dumps may use what this version lacks (a collation, for one). Restore it on a server with the same or a newer version. Nothing was changed."; fi
+		have="$(vstacklet::backup::sql 'SHOW DATABASES;')" || vstacklet::backup::die "cannot list the databases. Nothing was changed."
+		vstacklet::backup::scratch_sweep
+	fi
+	# @script-note: a folder swapped by rename carries a mount inside it along, and removing the old copy would reach into the mounted disk; such a folder is never restored in place
+	for d in "${dirs[@]}"; do
+		d="${d#* }"
+		[[ -L ${d} ]] && vstacklet::backup::die "${d} is a symbolic link here; restore refuses to replace it. Nothing was changed."
+		[[ -e ${d} && ! -d ${d} ]] && vstacklet::backup::die "${d} is not a folder here; restore refuses to replace it. Nothing was changed."
+		if [[ -d ${d} ]]; then
+			mountpoint -q -- "${d}" && vstacklet::backup::die "${d} is a mount point; restore its files by hand from the archive (see the README's backups item). Nothing was changed."
+			m="$(vstacklet::backup::mounts_in "${d}")"
+			[[ -z ${m} ]] || vstacklet::backup::die "${d} holds another file system mounted at ${m//$'\n'/, }; unmount it before the restore, or restore by hand. Nothing was changed."
+		fi
+	done
+	vstacklet::backup::say "${vsb_set} ($(sed -n 's/^host=//p' "${vsb_man}"), $(sed -n 's/^engine=//p' "${vsb_man}")) will be restored. It will:"
+	vstacklet::backup::say " - first take a backup of these databases and folders as they are now, and load every dump into a scratch database to check it"
+	for n in "${dbs[@]}"; do
+		read -r _ n _ <<<"${n}"
+		if grep -qxF -- "${n}" <<<"${have}"; then vstacklet::backup::say " - replace the database ${n} (its current tables are dropped)"; else vstacklet::backup::say " - create the database ${n}"; fi
+	done
+	((${#dbs[@]})) && vstacklet::backup::say " - create the database accounts in the backup that are missing here; existing accounts keep their passwords, and the backup's grants on these databases are added to them"
+	for d in "${dirs[@]}"; do
+		d="${d#* }"
+		if [[ -e ${d} ]]; then vstacklet::backup::say " - replace the folder ${d} ($(du -sh -- "${d}" 2>/dev/null | cut -f1)) with the one in the backup"; else vstacklet::backup::say " - create the folder ${d}"; fi
+	done
+	[[ -f ${vsb_root}/${vsb_set}/config.tar.gz.gpg ]] && vstacklet::backup::say " - unpack the backup's configuration to /root/vstacklet/restore-${vsb_set} for you to compare (nothing in /etc is changed)"
+	vstacklet::backup::say "Type yes to restore as listed above (run this inside screen or tmux if your connection may drop):"
+	printf '> '
+	read -r confirm || confirm=""
+	[[ ${confirm} == yes ]] || vstacklet::backup::die "restore cancelled; nothing was changed."
+	trap '' SIGHUP
+	# @script-note: the backup before the restore: the same databases and folders, where they exist now; no rotation and no remote copy, so nothing is removed
+	vsb_take_dbs=() vsb_take_dirs=()
+	for n in "${dbs[@]}"; do read -r _ n _ <<<"${n}"; grep -qxF -- "${n}" <<<"${have}" && vsb_take_dbs+=("${n}"); done
+	for d in "${dirs[@]}"; do [[ -d ${d#* } ]] && vsb_take_dirs+=("${d#* }"); done
+	local keep_set="${vsb_set}" keep_man
+	keep_man="$(cat "${vsb_man}")"
+	vstacklet::backup::cleanup
+	if ((${#vsb_take_dbs[@]} + ${#vsb_take_dirs[@]})); then
+		vsb_remote=""
+		vstacklet::backup::key make
+		vstacklet::backup::take "before restoring ${keep_set}"
+		vstacklet::backup::say "the state before the restore is backup ${vsb_stamp}."
+	fi
+	local pre="${vsb_stamp-}"
+	vsb_set="${keep_set}"
+	vstacklet::backup::workdir
+	vsb_man="${vsb_work}/manifest"
+	printf '%s\n' "${keep_man}" >"${vsb_man}"
+	# @script-note: every dump is loaded into a scratch database before the first database is dropped, so a dump this server cannot load stops the restore with nothing changed
+	for n in "${dbs[@]}"; do
+		read -r i n t cs co <<<"${n}"
+		vstacklet::backup::trial "${i}" "${t}" "${cs}" "${co}" || vstacklet::backup::die "database ${n}: ${vsb_why}; nothing was restored."
+		vstacklet::backup::say "database ${n} loads into a scratch database."
+	done
+	vsb_pre="${pre}"
+	trap 'vstacklet::backup::die "stopped by a signal."' SIGINT SIGTERM
+	for n in "${dbs[@]}"; do
+		read -r i n t cs co <<<"${n}"
+		vstacklet::backup::say "database ${n} ..."
+		vstacklet::backup::sql "DROP DATABASE IF EXISTS \`${n}\`; CREATE DATABASE \`${n}\` CHARACTER SET ${cs} COLLATE ${co};" >/dev/null || vstacklet::backup::die "cannot recreate the database ${n}."
+		vstacklet::backup::cat "db-${i}.sql.gz.gpg" | "${vsb_client}" --protocol=socket "${n}" >/dev/null 2>"${vsb_work}/load.err" || vstacklet::backup::die "the database ${n} did not load: $(head -n 2 "${vsb_work}/load.err" | sed "s/ near '.*//" | tr '\n' ' ' | cut -c1-200)."
+	done
+	if ((${#dbs[@]})); then
+		before="$(vstacklet::backup::sql "SELECT COUNT(*) FROM mysql.user;")"
+		# @script-note: an error here may quote a password hash, so only its number is shown
+		vstacklet::backup::cat accounts.sql.gz.gpg | "${vsb_client}" --protocol=socket >/dev/null 2>"${vsb_work}/load.err" || vstacklet::backup::die "the database accounts did not load ($(grep -oE '^ERROR [0-9]+' "${vsb_work}/load.err" | head -n 1)); the databases are restored."
+		after="$(vstacklet::backup::sql "SELECT COUNT(*) FROM mysql.user;")"
+		vstacklet::backup::say "database accounts: $((after - before)) created; existing accounts kept their passwords."
+		grep '^skipped ' "${vsb_man}" | while IFS= read -r m; do vstacklet::backup::say "note: account ${m#skipped } was not in the backup."; done
+	fi
+	for d in "${dirs[@]}"; do
+		i="${d%% *}" d="${d#* }"
+		vstacklet::backup::say "folder ${d} ..."
+		parent="${d%/*}"
+		[[ -n ${parent} ]] || parent=/
+		mkdir -p "${parent}" || vstacklet::backup::die "cannot make ${parent}."
+		vsb_new="$(mktemp -d "${parent%/}/.vstacklet-restore-XXXXXX")" || vstacklet::backup::die "cannot make a folder beside ${d}."
+		vstacklet::backup::cat "dir-${i}.tar.gz.gpg" | tar -C "${vsb_new}" -xpf - 2>"${vsb_work}/tar.err" || vstacklet::backup::die "the archive of ${d} did not unpack: $(head -n 2 "${vsb_work}/tar.err" | tr '\n' ' ' | cut -c1-200); ${d} was left as it was."
+		[[ -d ${vsb_new}${d} ]] || vstacklet::backup::die "the archive of ${d} does not hold it; ${d} was left as it was."
+		if [[ -e ${d} ]]; then
+			old="$(mktemp -u "${parent%/}/.vstacklet-old-XXXXXX")"
+			mv -T -- "${d}" "${old}" || vstacklet::backup::die "cannot move ${d} aside; it was left as it was."
+			mv -T -- "${vsb_new}${d}" "${d}" || { mv -T -- "${old}" "${d}"; vstacklet::backup::die "cannot put ${d} in place; the current one was put back."; }
+			rm -rf --one-file-system -- "${old}"
+		else
+			mv -T -- "${vsb_new}${d}" "${d}" || vstacklet::backup::die "cannot put ${d} in place."
+		fi
+		rm -rf --one-file-system -- "${vsb_new}"
+		vsb_new=""
+	done
+	if [[ -f ${vsb_root}/${vsb_set}/config.tar.gz.gpg ]]; then
+		cfgdir="/root/vstacklet/restore-${vsb_set}"
+		if ! { rm -rf --one-file-system -- "${cfgdir}" && mkdir -m 700 "${cfgdir}" && vstacklet::backup::cat config.tar.gz.gpg | tar -C "${cfgdir}" -xpf -; }; then vstacklet::backup::die "the configuration did not unpack to ${cfgdir}; the databases and folders are restored."; fi
+		vstacklet::backup::say "the backup's configuration is in ${cfgdir} (compare it with /etc; nothing there was changed)."
+		# @script-note: a site restored onto a server installed with other options may need the backup's Nginx files (a WordPress site's wordpress.conf and restrictions.conf includes, for one); they are listed, never copied
+		if [[ -d ${cfgdir}/etc/nginx && -d /etc/nginx ]]; then
+			diffs="$(diff -rq "${cfgdir}/etc/nginx" /etc/nginx 2>/dev/null | sed -e "s#^Files ${cfgdir}/etc/nginx/\([^ ]*\) and .*#\1#" -e "s#^Only in ${cfgdir}/etc/nginx\(/[^:]*\)\{0,1\}: #only in the backup: \1/#" -e 's#^Only in /etc/nginx\(/[^:]*\)\{0,1\}: #only here: \1/#' | head -n 20)"
+			if [[ -n ${diffs} ]]; then
+				vstacklet::backup::say "these Nginx files differ from the backup's: ${diffs//$'\n'/; }. If the site needs the backup's (a WordPress site's file in sites-available includes wordpress.conf and restrictions.conf), copy them from ${cfgdir}/etc/nginx, then run nginx -t and systemctl reload nginx."
+			fi
+		fi
+	fi
+	vsb_pre=""
+	vstacklet::backup::cleanup
+	vstacklet::backup::say "${vsb_set} restored: ${#dbs[@]} databases and ${#dirs[@]} folders.${pre:+ The state before the restore is backup ${pre}.}"
+}
+
+##################################################################################
+# @name: vstacklet::backup::schedule
+# @description: `vstacklet --backup-schedule HH:MM` runs `vstacklet --backup` every day at that time through a systemd timer (Persistent, so a run missed while the server was off happens at the next boot), with the `--backup-` options given beside it and `--backup-keep 7` unless another count is given; its output is in the journal (journalctl -u vstacklet-backup). The options are checked as a run would check them before the timer is written. `vstacklet --backup-schedule off` removes it; vstacklet --rollback removes it too.
+##################################################################################
+vstacklet::backup::schedule() {
+	local -a cmd=(/usr/local/bin/vstacklet --backup) a=()
+	local x
+	if [[ ${vsb_time} == off ]]; then
+		[[ -e ${vsb_unit}.timer || -e ${vsb_unit}.service ]] || { vstacklet::backup::say "no backup schedule is set; nothing was changed." && return 0; }
+		systemctl disable --now vstacklet-backup.timer >/dev/null 2>&1
+		if ! { rm -f -- "${vsb_unit}.timer" "${vsb_unit}.service" && systemctl daemon-reload; }; then vstacklet::backup::die "cannot remove the backup schedule."; fi
+		vstacklet::backup::say "the backup schedule is removed; the backups in ${vsb_root} stay."
+		return 0
+	fi
+	vstacklet::backup::folders
+	vstacklet::backup::key make
+	[[ -n ${vsb_newkey} ]] && vstacklet::backup::say "a new backup key was made: ${vsb_key}. Keep a copy of it away from this server: without it no backup can be restored."
+	[[ -n ${vsb_remote} ]] && vstacklet::backup::remote_ok
+	[[ ${vsb_dbs[0]-} == none ]] || vstacklet::backup::engine
+	vstacklet::backup::databases
+	vstacklet::backup::directories
+	((${#vsb_take_dbs[@]} + ${#vsb_take_dirs[@]})) || vstacklet::backup::die "nothing to back up: no database and no folder. Nothing was changed."
+	for x in "${vsb_dbs[@]}"; do a+=(--backup-db "${x}"); done
+	for x in "${vsb_dirs[@]}"; do a+=(--backup-dir "${x}"); done
+	a+=(--backup-keep "${vsb_keep:-7}")
+	[[ -n ${vsb_remote} ]] && a+=(--backup-remote "${vsb_remote}")
+	cmd+=("${a[@]}")
+	# @script-note: every value in the unit was checked against a strict pattern (no spaces, quotes, % or $), so systemd reads each as one word
+	(
+		umask 022
+		printf '%s\n' "# Written by vStacklet (vstacklet --backup-schedule); remove with vstacklet --backup-schedule off" "[Unit]" "Description=vStacklet backup" "After=network-online.target mariadb.service mysql.service" "Wants=network-online.target" "" "[Service]" "Type=oneshot" "Environment=HOME=/root" "ExecStart=${cmd[*]}" "UMask=0077" "Nice=10" "IOSchedulingClass=idle" "NoNewPrivileges=yes" "PrivateTmp=yes" >"${vsb_unit}.service.new" &&
+			printf '%s\n' "# Written by vStacklet (vstacklet --backup-schedule); remove with vstacklet --backup-schedule off" "[Unit]" "Description=vStacklet backup every day at ${vsb_time}" "" "[Timer]" "OnCalendar=*-*-* ${vsb_time}:00" "Persistent=true" "" "[Install]" "WantedBy=timers.target" >"${vsb_unit}.timer.new" &&
+			mv -f "${vsb_unit}.service.new" "${vsb_unit}.service" && mv -f "${vsb_unit}.timer.new" "${vsb_unit}.timer"
+	) || { rm -f "${vsb_unit}.service.new" "${vsb_unit}.timer.new"; vstacklet::backup::die "cannot write the backup schedule."; }
+	if ! { systemctl daemon-reload && systemctl enable --now vstacklet-backup.timer >/dev/null 2>&1 && systemctl restart vstacklet-backup.timer; }; then vstacklet::backup::die "systemd did not take the backup schedule (systemctl status vstacklet-backup.timer)."; fi
+	vstacklet::backup::say "backups run every day at ${vsb_time} (server time): ${cmd[*]}"
+	vstacklet::backup::say "next run: $(systemctl show -P NextElapseUSecRealtime vstacklet-backup.timer 2>/dev/null); each run's output is in journalctl -u vstacklet-backup. Take one now with vstacklet --backup."
+}

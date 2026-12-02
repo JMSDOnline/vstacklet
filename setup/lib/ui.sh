@@ -171,6 +171,20 @@ vstacklet::help::display() {
 	vstacklet::shell::text::white "    Undoes an install: restores the state recorded before its first change. Run it on its own, with no other options."
 	vstacklet::shell::text::white "    It also works after a release leaves regular support, while its packages are still on the Debian mirrors; once a release has moved to archive.debian.org, rebuild the server from a fresh image instead. A server upgraded to a new release since its install cannot be rolled back; rebuild it from a fresh image."
 	vstacklet::shell::misc::nl
+	vstacklet::shell::text::white " --backup"
+	vstacklet::shell::text::white "    On a finished install: backs up every database, /var/www and vStacklet's configuration now, encrypted, to /backup/vstacklet."
+	vstacklet::shell::text::white "    Choose instead with --backup-db NAME and --backup-dir FOLDER (repeat them; none for neither); --backup-keep N keeps the newest N and removes older ones; --backup-remote REMOTE:PATH also copies it to this server's folder (named by its hostname) at an rclone remote."
+	vstacklet::shell::text::white "    The key is /root/vstacklet/backup.key (made the first time): keep a copy away from the server."
+	vstacklet::shell::misc::nl
+	vstacklet::shell::text::white " --backup-check [TIME]"
+	vstacklet::shell::text::white "    Checks that a backup restores (the newest, or the one named): every file decrypted, each database loaded into a scratch database and dropped."
+	vstacklet::shell::misc::nl
+	vstacklet::shell::text::white " --restore TIME"
+	vstacklet::shell::text::white "    Puts a backup back after a plan and a typed yes; a backup of the current state is taken first. The configuration is unpacked to /root/vstacklet/restore-TIME, never applied."
+	vstacklet::shell::misc::nl
+	vstacklet::shell::text::white " --backup-schedule HH:MM|off"
+	vstacklet::shell::text::white "    Runs --backup every day at that time, with the --backup- options given beside it (keeping 7 unless --backup-keep says otherwise); off removes the schedule."
+	vstacklet::shell::misc::nl
 	vstacklet::shell::text::white " -r, --reboot"
 	vstacklet::shell::text::white "    Reboots the server after installation is complete."
 	vstacklet::shell::misc::nl
