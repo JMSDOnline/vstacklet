@@ -134,14 +134,16 @@ vstacklet::message::complete() {
 
 ##################################################################################
 # @name: vstacklet::marker::write (38.1)
-# @description: Writes the 4.x install marker after every step has finished. The gate refuses a second install where it exists, and --check_update needs it.
+# @description: Writes the 4.x install marker after every step has finished, with the site's name when Nginx was installed (site=, read by -tls). The gate refuses a second install where it exists, and --check_update needs it.
 # @return_code: 120 - failed to write the install marker.
 ##################################################################################
 vstacklet::marker::write() {
 	local version branch
 	version="$(awk '/^# @version:/ {print $3; exit}' "${vstacklet_base_path}/setup/vstacklet-server-stack.sh")"
 	branch="$(cat "${vstacklet_base_path}/config/system/branch" 2>/dev/null || true)"
-	{ mkdir -p "${VSTACKLET_MARKER%/*}" && printf 'version=%s\nbranch=%s\ninstalled=%s\n' "${version:-unknown}" "${branch:-unknown}" "$(date +%F)" >"${VSTACKLET_MARKER}"; } || vstacklet::error::display 120
+	local site=""
+	[[ -n ${nginx} ]] && site="site=${domain:-${hostname:-vs-site1}}"
+	{ mkdir -p "${VSTACKLET_MARKER%/*}" && { printf 'version=%s\nbranch=%s\ninstalled=%s\n' "${version:-unknown}" "${branch:-unknown}" "$(date +%F)" && if [[ -n ${site} ]]; then printf '%s\n' "${site}"; fi; } >"${VSTACKLET_MARKER}"; } || vstacklet::error::display 120
 }
 
 ################################################################################
@@ -188,14 +190,30 @@ vstacklet::help::display() {
 	vstacklet::shell::text::white " -r, --reboot"
 	vstacklet::shell::text::white "    Reboots the server after installation is complete."
 	vstacklet::shell::misc::nl
-	vstacklet::shell::text::white " -d, --domain"
-	vstacklet::shell::text::white "    Not offered in vStacklet 4.0."
+	vstacklet::shell::text::white " -d, --domain NAME"
+	vstacklet::shell::text::white "    Names the site and gets it a Let's Encrypt certificate (needs -nginx); the server's hostname changes only with -hn. The name must point at this server first; if it does not yet, the install goes on without the certificate and vstacklet -tls gets it later."
 	vstacklet::shell::misc::nl
-	vstacklet::shell::text::white " --dns, --dns_provider"
-	vstacklet::shell::text::white "    Not offered in vStacklet 4.0."
+	vstacklet::shell::text::white " --dns cloudflare"
+	vstacklet::shell::text::white "    With -d or -tls: validates through Cloudflare's DNS instead of HTTP. Asks for a Cloudflare API token (Zone Read and DNS Edit on the zone; not shown as you type) and makes the name's A and AAAA records through Cloudflare's API, after a typed yes when it creates or changes one."
+	vstacklet::shell::text::white "    The token is kept for renewals in /root/.acme.sh/account.conf (SAVED_CF_Token, root only); replace it with --tls-token."
 	vstacklet::shell::misc::nl
-	vstacklet::shell::text::white " -e, --email"
-	vstacklet::shell::text::white "    Not offered in vStacklet 4.0."
+	vstacklet::shell::text::white " --dns-proxied"
+	vstacklet::shell::text::white "    With --dns cloudflare: the records vStacklet creates are proxied through Cloudflare (orange cloud) instead of DNS only."
+	vstacklet::shell::misc::nl
+	vstacklet::shell::text::white " -e, --email ADDRESS"
+	vstacklet::shell::text::white "    Optional, with -d or -tls: the contact address of the Let's Encrypt account, sent to Let's Encrypt only."
+	vstacklet::shell::misc::nl
+	vstacklet::shell::text::white " --tls-staging"
+	vstacklet::shell::text::white "    With -d or -tls: a test certificate from Let's Encrypt's staging CA (not trusted by browsers), to try the setup without production limits."
+	vstacklet::shell::misc::nl
+	vstacklet::shell::text::white " -tls"
+	vstacklet::shell::text::white "    On a finished install: gets the installed site its Let's Encrypt certificate, with -e, --dns cloudflare, --dns-proxied and --tls-staging. The only way to re-run an install step."
+	vstacklet::shell::misc::nl
+	vstacklet::shell::text::white " --tls-token"
+	vstacklet::shell::text::white "    On a finished install whose certificate came through Cloudflare: reads a new API token, checks it can edit the zone, and saves it for renewals. Delete the old token at Cloudflare afterwards."
+	vstacklet::shell::misc::nl
+	vstacklet::shell::text::white " --tls-update"
+	vstacklet::shell::text::white "    On a finished install with a certificate from vStacklet: installs the acme.sh release this vStacklet pins over the one on the server, checked the same way; the account, certificates and renewals stay."
 	vstacklet::shell::misc::nl
 	vstacklet::shell::text::white " -ftp, --ftp"
 	vstacklet::shell::text::white "    Not offered in vStacklet 4.0."

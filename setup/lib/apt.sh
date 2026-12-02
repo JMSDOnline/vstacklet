@@ -64,6 +64,8 @@ vstacklet::dependencies::array() {
 		[[ ${php} == "8.3" || ${php} == "8.4" ]] && vs_php_optional=("opcache" "${vs_php_optional[@]}")
 	fi
 	[[ -n ${nginx} ]] && vs_packages+=("nginx")
+	# @script-note: -d: acme.sh renews from root's crontab, so cron must be installed
+	[[ -n ${domain} ]] && vs_packages+=("cron")
 	[[ -n ${mariadb} ]] && vs_packages+=("mariadb-server" "mariadb-client")
 	[[ -n ${mysql} ]] && vs_packages+=("mysql-server" "mysql-client")
 	return 0

@@ -28,14 +28,14 @@ vstacklet::args::info() {
 # | ----- | -------------------------- | ------------------------------------------
 # | -h    | --help                     | show help
 # | -V    | --version                  | show version
-# | -e    | --email                    | not offered in 4.0
+# | -e    | --email                    | optional with -d or -tls: the Let's Encrypt account's contact address
 # | -ftp  | --ftp_port                 | not offered in 4.0
 # | -ssh  | --ssh_port                 | port to use for the SSH server
 # | -http | --http_port                | port to use for the HTTP server
 # | -https| --https_port               | port to use for the HTTPS server
 # | -ioncube | --ioncube               | not offered in 4.0
 # | -hn   | --hostname                 | hostname to use for the server
-# | -d    | --domain                   | not offered in 4.0
+# | -d    | --domain                   | the site's name, and a Let's Encrypt certificate for it
 # | -php  | --php                      | PHP version to install (8.3, 8.4, 8.5; default 8.4)
 # | -hhvm | --hhvm                     | refused: HHVM is no longer supported
 # | -nginx| --nginx                    | install Nginx
@@ -54,7 +54,12 @@ vstacklet::args::info() {
 # | -csfCf | --csf_cloudflare          | refused: CSF is no longer supported
 # | -sendmail | --sendmail              | not offered in 4.0
 # | -sendmailP | --sendmail_port        | not offered in 4.0
-# | --dns | --dns_provider             | not offered in 4.0
+# | --dns | --dns_provider             | cloudflare: validate through Cloudflare's DNS (API token read without echo)
+# | --dns-proxied |                    | with --dns cloudflare: records vStacklet creates are proxied
+# | --tls-staging |                    | a test certificate from Let's Encrypt's staging CA
+# | -tls  | --tls                      | on a finished install: a certificate for the installed site
+# | --tls-token |                      | on a finished install: replace the Cloudflare token acme.sh renews with
+# | --tls-update |                     | on a finished install: install the acme.sh release this vStacklet pins
 # | -wr | --web_root				   | web root to use for the server
 # | -wp | --wordpress				   | install WordPress
 # | -r | --reboot					   | reboot the server after installation
@@ -87,10 +92,29 @@ vstacklet::args::process() {
 			vstacklet::shell::text::error "CSF is no longer supported by vStacklet 4.0." && exit 1
 			;;
 		-d | --domain)
-			vstacklet::args::not_yet "$1"
+			vstacklet::args::need_value "$1" $# "${2-}"
+			vstacklet::args::fqdn "$1" "$2"
+			declare -g domain="${2,,}"
+			shift 2
 			;;
 		-e | --email)
-			vstacklet::shell::text::error "${1} is not offered in vStacklet 4.0; with -wp, the installer asks for the WordPress admin email. Nothing was changed." && exit 1
+			vstacklet::args::need_value "$1" $# "${2-}"
+			vstacklet::args::email "$1" "$2"
+			declare -g email="${2}"
+			shift 2
+			;;
+		--dns-proxied)
+			declare -g tls_proxied="1"
+			shift
+			;;
+		--tls-staging)
+			declare -g tls_staging="1"
+			shift
+			;;
+		-tls | --tls | --tls-token | --tls-update)
+			# @script-note: -tls, --tls-token and --tls-update are handled by vstacklet::tls::first after the release gates and never return; reaching this line is an internal error
+			printf 'vStacklet: internal error: %s reached the option reader. Nothing was changed.\n' "$1" >&2
+			exit 1
 			;;
 		-ftp | --ftp_port)
 			vstacklet::args::not_yet "$1"
@@ -202,7 +226,9 @@ vstacklet::args::process() {
 			vstacklet::args::not_yet "$1"
 			;;
 		--dns | --dns_provider)
-			vstacklet::args::not_yet "$1"
+			vstacklet::args::need_value "$1" $# "${2-}"
+			vstacklet::tls::dns_value "$1" "$2"
+			shift 2
 			;;
 		-ssh | --ssh_port)
 			vstacklet::args::need_value "$1" $# "${2-}"
@@ -247,7 +273,6 @@ vstacklet::args::process() {
 	[[ ${#invalid_option[@]} -gt 0 ]] && vstacklet::shell::text::error "invalid option(s): ${invalid_option[*]}" && exit 1
 	# @script-note: run sanity checks on the options provided
 	[[ -n ${mariadb_password} && -z ${mariadb_user} ]] && vstacklet::shell::text::error "-mariadbPw sets the password of the admin account; name the account with -mariadbU." && exit 1
-	[[ -n ${domain} && -z ${email} ]] && vstacklet::shell::text::error "an email is needed to register with Let's Encrypt. please set an email with \`-e\`." && exit 1
 	[[ -n ${mariadb} && -n ${mysql} ]] && vstacklet::shell::text::error "-mariadb and -mysql cannot be installed together: they share one data folder (/var/lib/mysql), socket and port, and MySQL's packages conflict with MariaDB's. Choose one. Nothing was changed." && exit 1
 	[[ -z ${mysql} && (-n ${mysql_user} || -n ${mysql_password} || -n ${mysql_port}) ]] && vstacklet::shell::text::error "-mysqlU, -mysqlPw and -mysqlP set up MySQL; add -mysql, or leave them out. Nothing was changed." && exit 1
 	[[ -n ${mysql_password} && -z ${mysql_user} ]] && vstacklet::shell::text::error "-mysqlPw names the file holding the admin account's password; name the account with -mysqlU." && exit 1
@@ -257,14 +282,10 @@ vstacklet::args::process() {
 		[[ (-z ${mariadb}) && (-z ${mysql}) && (-z ${postgresql}) ]] && vstacklet::shell::text::error "WordPress requires a database to be installed." && exit 1
 		[[ (-z ${nginx}) && (-z ${varnish}) ]] && vstacklet::shell::text::error "WordPress requires a webserver to be installed." && exit 1
 	fi
-	if [[ -n ${domain_ssl} ]]; then
-		[[ -z ${email} ]] && vstacklet::shell::text::error "please provide an email address with \`-e\`." && exit 1
-		[[ -z ${nginx} && ${nginx_installed} -eq 0 ]] && vstacklet::shell::text::error "nginx is required to install an SSL certificate. please install nginx with \`-nginx\`." && exit 1
-	fi
-	if [[ -n ${dns_verification} ]]; then
-		[[ -z ${domain_ssl} ]] && vstacklet::shell::text::error "DNS verification requires a domain to be specified with \`-d\`." && exit 1
-		[[ ${dns_provider} == "cloudflare" && -z ${CF_Token} ]] && declare -gi cf_token_required="1"
-	fi
+	# @script-note: Let's Encrypt (4.x): -d names the site and asks for its certificate; the other TLS options only with it
+	[[ -n ${domain} && -z ${nginx} ]] && vstacklet::shell::text::error "-d sets up the site and its certificate in Nginx; add -nginx. Nothing was changed." && exit 1
+	[[ -z ${domain} && -n ${email}${tls_dns}${tls_proxied}${tls_staging} ]] && vstacklet::shell::text::error "-e, --dns, --dns-proxied and --tls-staging set up the Let's Encrypt certificate; add -d with the site's name, or leave them out. Nothing was changed." && exit 1
+	[[ -n ${tls_proxied} && ${tls_dns} != "cloudflare" ]] && vstacklet::shell::text::error "--dns-proxied sets up the records vStacklet makes at Cloudflare; use it with --dns cloudflare. Nothing was changed." && exit 1
 	# @script-note: PHP is the default version unless -php names one; only an exact version in the tested range is accepted
 	[[ -z ${php} ]] && declare -g php="${DEFAULT_PHP}"
 	declare php_ok="" v

@@ -562,7 +562,7 @@ vstacklet::setup::pre_record_after() {
 # - This script function will also check for the existence of the required packages and install them if they are not found.
 #   - these include:
 #     ```bash
-#     curl sudo wget git gpg lsb-release bind9-dnsutils openssl bc
+#     curl sudo wget git gpg lsb-release bind9-dnsutils openssl bc jq
 #     ```
 # - On a fresh server, when the clone fails or the branch no longer holds vStacklet 4 after the check, it undoes its own changes before it stops: it removes the packages it installed (tools already on the server stay), puts back their manual marks and `/root/.bashrc`, and removes the `/backup` and `/root/vstacklet` folders it created and its record of the server; the package upgrades it ran first stay.
 #
@@ -591,7 +591,7 @@ vstacklet::setup::download() {
 	# @script-note: on a server vStacklet already changed, only missing tools are added; present ones keep their versions, so the rollback's record still matches
 	local -a vs_apt_opts=()
 	[[ -e /root/vstacklet/baseline/complete || -e /etc/vstacklet ]] && vs_apt_opts=(--no-upgrade)
-	apt-get -yqq -o DPkg::Lock::Timeout=300 "${vs_apt_opts[@]}" install curl sudo wget git gpg lsb-release bind9-dnsutils openssl bc >/dev/null 2>&1 || { printf -- "%s\n" "Error: Unable to install script dependencies" && exit 1; }
+	apt-get -yqq -o DPkg::Lock::Timeout=300 "${vs_apt_opts[@]}" install curl sudo wget git gpg lsb-release bind9-dnsutils openssl bc jq >/dev/null 2>&1 || { printf -- "%s\n" "Error: Unable to install script dependencies" && exit 1; }
 	# @script-note: adjust .bashrc TERM variable if not set (fixes some issues with nano)
 	vstacklet::setup::term_line /root/.bashrc
 	# @script-note: on a fresh server, record the state the bootstrap's install left, so the installer's record keeps anything added after it

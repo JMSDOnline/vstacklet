@@ -49,7 +49,7 @@ Nginx and PHP-FPM serve everything, set up to work together with MariaDB or MySQ
 
 | Part | What you get |
 |---|---|
-| **Nginx** | From nginx.org, with HTTP/2 and IPv6. HTTPS ready with a temporary certificate until you add your own; Nginx answers the web-root checks certbot and acme.sh use with `--webroot`. |
+| **Nginx** | From nginx.org, with HTTP/2 and IPv6. HTTPS with a Let's Encrypt certificate when you name the site with `-d`, renewed automatically; otherwise a temporary certificate until you add one, with `vstacklet -tls` or your own tool. |
 | **PHP 8.3, 8.4 or 8.5** | Your choice, 8.4 by default, on PHP-FPM with OPcache and the extensions PHP sites commonly need, where the release offers them. |
 | **MariaDB** | From your release's own archive: 10.11 on Debian 12 and Ubuntu 24.04, 11.8 on Debian 13. |
 | **or MySQL** | With `-mysql` instead of `-mariadb`: MySQL 8.4 LTS from MySQL's own repository, listening on the server itself only. |
@@ -60,6 +60,7 @@ Nginx and PHP-FPM serve everything, set up to work together with MariaDB or MySQ
 - **fail2ban for SSH**: an address with repeated failed logins is refused for 10 minutes.
 - **Pinned vendor keys**: Nginx, PHP and MySQL packages install only when signed by the vendor keys vStacklet pins by fingerprint.
 - **SSH on another port** with `-ssh`: checked before and after, with your previous settings put back if a check fails.
+- **Let's Encrypt certificates** with `-d`: from a pinned, checked acme.sh release, with the full chain, after a check that your domain points at the server; by HTTP, or through Cloudflare's DNS with `--dns cloudflare` ([how](#working-with-your-server-back-to-top)).
 
 ### Safe to try
 
@@ -120,6 +121,7 @@ vstacklet -hn 'server.example.com' -nginx -php '8.4' -mariadb -wr '/var/www/html
 > - You can choose `-php '8.3'`, `-php '8.4'` or `-php '8.5'`; 8.4 is the default.
 > - MariaDB's `root` user signs in through the server's socket, with no password. `-mariadbU 'name'` also creates a full-access account by that name (not `root`); leave out `-mariadbPw` and vStacklet generates its password and keeps it in `/root/.my.cnf`, readable by root only, so no password goes on the command line.
 > - Prefer MySQL? Use `-mysql` in place of `-mariadb` for MySQL 8.4 LTS from MySQL's own repository; its `root` user signs in through the socket the same way. `-mysqlU 'name'` creates the full-access account; vStacklet generates its password into `/root/.my.cnf`, or takes it from a file you name with `-mysqlPw` (owned by root, mode 600), never from the command line. MariaDB and MySQL can't be installed together.
+> - Add `-d 'example.com'` to name the site and get it a Let's Encrypt certificate (point the domain at the server first, or get the certificate later with `vstacklet -tls`); see Let's Encrypt certificates under [Working with your server](#working-with-your-server-back-to-top).
 > - Add `-wp` to the install command to install WordPress with the stack; it asks for the site name, admin user and database details. The installer runs once, on a fresh server, so WordPress can't be added by a second run.
 
 ---
@@ -168,9 +170,9 @@ vStacklet 4.0 is a rewrite for current Debian and Ubuntu. Some 3.x options were 
 - Use instead: nothing yet in 4.0.
 - Why: 3.x installed the loader only for PHP versions 4.0 no longer supports, from a download it did not check. Loaders now exist for PHP 8.3, 8.4 and 8.5 on amd64, so it returns checked, for the PHP you choose.
 
-**Let's Encrypt certificates** (`-d`, `--dns`, `-e`) · *returning*
-- Use instead: certbot or acme.sh with `--webroot`; Nginx answers their web-root checks (see [Using your own certificate](#working-with-your-server-back-to-top)). To name the site, use `-hn`. `-e` is no longer needed: with `-wp`, the installer asks for the admin email.
-- Why: 3.x installed acme.sh from an old, unpinned source. It returns pinned to a current acme.sh release (releases before 3.1.7 let values from the certificate authority run shell commands).
+**Let's Encrypt certificates** (`-d`, `-e`, `--dns`) · *back*
+- Now: `-d example.com` names the site and gets it a Let's Encrypt certificate through acme.sh 3.1.7, pinned by its commit and checked before it runs. The install first checks that the domain points at the server; Let's Encrypt is set as the certificate authority before any account is made; the certificate is installed with its full chain and renews on its own. `-e` is optional and goes to Let's Encrypt only. `--dns cloudflare` validates through Cloudflare's DNS and makes the domain's records itself. On a finished install, `vstacklet -tls` gets the certificate later. See Let's Encrypt certificates under [Working with your server](#working-with-your-server-back-to-top).
+- Why: 3.x installed acme.sh from an old, unpinned source (releases before 3.1.7 let values from the certificate authority run shell commands), registered your account and email with acme.sh's default authority, ZeroSSL, before it switched to Let's Encrypt, served the certificate without its intermediate, which many clients reject, and showed the Cloudflare token on screen as you typed it.
 
 **PostgreSQL** (`-postgre`, `-postgreU`, `-postgrePw`, `-postgreP`) · *returning*
 - Use instead: MariaDB (`-mariadb`) or MySQL (`-mysql`) where your site supports it; WordPress does not use PostgreSQL.
@@ -223,6 +225,35 @@ With `-ssh`, the installer sets the `Port` line in `/etc/ssh/sshd_config` and re
 <summary><b>WordPress hardening and XML-RPC</b></summary>
 
 With `-wp`, `wp-config.php` (it holds the database password) is set to mode 600, readable by the PHP-FPM user (`www-data`) only, and stays so whenever vStacklet adjusts the web root's permissions. Nginx refuses PHP files in uploads folders and blocks `xmlrpc.php`. Jetpack and other apps or tools that publish over XML-RPC need it: to allow it, remove the `xmlrpc.php` block from `/etc/nginx/restrictions.conf` and reload Nginx.
+
+</details>
+
+<details>
+<summary><b>Let's Encrypt certificates</b></summary>
+
+Name the site with `-d` at install and vStacklet gets it a certificate from Let's Encrypt at the end of the install:
+
+```bash
+vstacklet -nginx -php '8.4' -mariadb -d 'example.com'
+```
+
+Before it changes anything, the installer checks that `example.com` points at this server: its public A and AAAA records must hold the address the server reaches the internet from, since Let's Encrypt checks the site at that address on port 80. Just before it asks Let's Encrypt, it also fetches a test file through the site's challenge folder, so a broken setup does not use up Let's Encrypt's allowance of failed checks. If the domain does not point here yet, the install goes on with a temporary certificate and says so; once the domain points here, run `vstacklet -tls` and it gets the certificate then. That is the usual order when moving a site: install, test through a hosts entry, point the domain at the server, then `vstacklet -tls`. `-tls` works only on a finished install and only for the site it installed (the name from `-d`, or from `-hn` when `-d` was left out); it is the only way to re-run an install step. `-d` names the site; the server's own hostname changes only with `-hn`.
+
+vStacklet installs acme.sh 3.1.7 in `/root/.acme.sh`, downloaded from GitHub by its commit and checked against the digest vStacklet pins before any of it runs, and sets Let's Encrypt as its certificate authority before any account exists, so nothing is sent to acme.sh's default authority, ZeroSSL. `-e you@example.com` is optional: it gives Let's Encrypt a contact address for your account and goes nowhere else (Let's Encrypt no longer sends expiry emails). The certificate (ECDSA) and its full chain are in `/etc/nginx/ssl/example.com/fullchain.pem`, the key in `privkey.pem` beside it, readable by root only, and the site's file points at them. acme.sh's own line in root's crontab (`crontab -l`), which the installer checks before it asks for the certificate, runs several times a day and renews the certificate when Let's Encrypt says it is time (ARI) or when acme.sh's schedule comes round, then reloads Nginx; certificates are getting shorter lives (Let's Encrypt plans 64 days from February 2027 and 45 days from February 2028), and renewal follows on its own. To renew now, before it is due: `/root/.acme.sh/acme.sh --home /root/.acme.sh --renew -d example.com --ecc --force` (each one counts against Let's Encrypt's limits). vStacklet never runs acme.sh's `--upgrade`, which fetches acme.sh's newest unreleased code without the pin. When a later vStacklet release moves the pin (for a security fix in acme.sh, say), update vStacklet and run `vstacklet --tls-update`: it installs the pinned release over the one on the server with the same checks, and keeps the account, the certificate and its renewals.
+
+The site's HTTPS block sends `Strict-Transport-Security` with a one-year `max-age`, so once the site has a trusted certificate browsers keep to HTTPS for it. `includeSubDomains` and `preload` are left out, since they would bind every subdomain of your domain to HTTPS too; add them in `/etc/nginx/server.configs/directives/ssl.conf` when every subdomain serves HTTPS.
+
+`--tls-staging` asks Let's Encrypt's staging service instead, for a test certificate browsers do not trust, without the production limits (five certificates for the same name a week, five failed checks an hour); run `vstacklet -tls` without it afterwards for a trusted one.
+
+**Through Cloudflare's DNS** (`--dns cloudflare`): if your domain is on Cloudflare, Let's Encrypt can check it through DNS instead of the site, which works with Cloudflare's proxy on and on any HTTP port. vStacklet asks for a Cloudflare API token as it starts (not shown as you type, and never on the command line). Create it in Cloudflare's dashboard under My Profile, API Tokens, Create Token: start from the Edit zone DNS template, add the Zone Read permission, and limit the token to your domain's zone (you can also limit it to the server's addresses, IPv4 and IPv6 if it has both, and give it an expiry date). vStacklet then reads the domain's records, shows what it will do and, when it creates or changes any record, asks you to type yes: a missing A record (and AAAA where the server has public IPv6) is created pointing here, DNS only, or proxied through Cloudflare with `--dns-proxied`; a record that already points here is kept; a record that points elsewhere is changed. For a new name, the records are created before the certificate is asked for; when any record points elsewhere, every create and change waits until the certificate is installed, so a failed step never sends a live site's visitors to a server without its certificate, or splits them between servers. A CNAME, more than one record of a type, or a record of a kind (IPv4 or IPv6) the server has no public address for is refused. The records it creates or changes, with where a changed one pointed before, are listed in `/etc/vstacklet/tls`.
+
+```bash
+vstacklet -nginx -php '8.4' -mariadb -d 'example.com' --dns cloudflare
+```
+
+**Where the Cloudflare token is kept, and replacing it**: acme.sh needs the token at every renewal, so it is kept in `/root/.acme.sh/account.conf` as `SAVED_CF_Token`, in a folder readable by root only (the file is mode 600); it is in no log and no backup. vStacklet renews through its own small Cloudflare hook for acme.sh (`/root/.acme.sh/dnsapi/dns_vstacklet_cf.sh`), which hands the token to curl on its input: acme.sh's built-in Cloudflare plugin passes it as a command argument, which any account on the server can read while it runs. If the certificate is not issued and installed, vStacklet removes the token from the server again. The hook needs curl and jq at every renewal, so keep both installed. Anyone who reads that file can change every DNS record in the zone, so replace the token when it is about to expire, when someone who knew it or had root on the server leaves, if the server or a copy of that file may have been exposed, and otherwise on a schedule you choose. To replace it, create the new token at Cloudflare as above, run `vstacklet --tls-token` and paste it: vStacklet checks that it can read the zone and edit its records (it adds and removes a TXT record named `_vstacklet-check`) and only then saves it in place of the old one. Then delete the old token in Cloudflare's dashboard (My Profile, API Tokens). Cloudflare's own Roll action (the three dot icon, Roll) also works: it ends the old token at once, so run `vstacklet --tls-token` with the new one straight away, before the next renewal.
+
+`vstacklet --rollback` removes acme.sh, its renewal line, its account and the saved token with the rest of the install; the certificate stays valid at Let's Encrypt until it expires. DNS records vStacklet created or changed at Cloudflare are not on the server, so they stay: the rollback lists them, with where a changed record pointed before, in its plan and in its log, for you to delete or point back in Cloudflare's dashboard.
 
 </details>
 
@@ -338,7 +369,6 @@ Coming in a later 4.x release:
 - Varnish, from the vendor's 9.1 LTS
 - Redis, with its password in its configuration
 - ionCube Loader for PHP 8.3, 8.4 and 8.5
-- Let's Encrypt certificates, issued and renewed by the installer
 - PostgreSQL, from its signed repository
 
 ---

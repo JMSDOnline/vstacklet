@@ -30,8 +30,7 @@ vstacklet::bashrc::set() {
 #   - It can contain only letters, numbers, and hyphens.
 #   - It must start with a letter and end with a letter or number.
 #   - It must not contain consecutive hyphens.
-#   - If hostname is not provided, it will be set to the domain name if provided.
-#   - If domain name is not provided, it will be set to the server hostname.
+#   - If hostname is not provided, the server keeps its hostname (-d names the site, not the server).
 # @option: $1 - `-hn | --hostname` (optional) (takes one argument)
 # @arg: $2 - `[hostname]` - the hostname to set for the system (optional)
 # @example: vstacklet -hn myhostname
@@ -41,8 +40,8 @@ vstacklet::bashrc::set() {
 # @break
 ##################################################################################
 vstacklet::hostname::set() {
-	local name="${hostname:-${domain}}"
-	# @script-note: nothing changes unless -hn or -d names the host
+	local name="${hostname}"
+	# @script-note: nothing changes unless -hn names the host; -d names the site only, so a server keeps its own name
 	[[ -n ${name} ]] || return 0
 	vstacklet::shell::text::white "setting hostname to ${name} ... "
 	hostnamectl set-hostname "${name}" >>"${vslog}" 2>&1 || vstacklet::error::display 6

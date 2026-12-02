@@ -12,7 +12,7 @@
 # @brief: vStacklet 4.0 installs and configures a LEMP stack and WordPress on a fresh Debian 12 (bookworm), Debian 13 (trixie) or Ubuntu 24.04 (noble) server, run as root. Ubuntu 26.04 is not supported yet; the installer refuses it, and every option it does not offer, before making any change. The bootstrap (setup/vstacklet.sh) installs this script as the `vstacklet` command; its functions live in setup/lib/, one file per area, and the loader accepts only the files whose SHA-256 it pins.
 #
 # vStacklet 4.0 installs and configures the following:
-# - Nginx from nginx.org, with HTTP/2 and IPv6, and a self-signed certificate on 443 to start with
+# - Nginx from nginx.org, with HTTP/2 and IPv6, and a self-signed certificate on 443 to start with; with -d, a Let's Encrypt certificate from acme.sh (pinned release), by HTTP validation or by DNS validation through Cloudflare
 # - PHP 8.3, 8.4 (default) or 8.5 (FPM); with OPcache, and the Memcached, igbinary and Imagick PHP extensions where the release offers them
 # - MariaDB from the release's own archive (10.11 on Debian 12 and Ubuntu 24.04, 11.8 on Debian 13), or MySQL 8.4 LTS from MySQL's own signed repository, with a database and user staged for WordPress
 # - WordPress, staged in your web root
@@ -40,6 +40,14 @@
 # | -mysqlU | --mysql_user | the MySQL admin account to create (do not use root) |
 # | -mysqlPw | --mysql_password | a file holding that account's password (owned by root, mode 600), so the password stays off the command line |
 # | -wr | --web_root | web root, a folder under /var/www/ |
+# | -d | --domain | the site's name, and a Let's Encrypt certificate for it (needs -nginx; the hostname changes only with -hn) |
+# | -e | --email | optional with -d or -tls: the Let's Encrypt account's contact address |
+# | --dns | --dns_provider | cloudflare: validate through Cloudflare's DNS; the API token is read without echo and the A and AAAA records are made through its API |
+# | | --dns-proxied | with --dns cloudflare: the records vStacklet creates are proxied through Cloudflare |
+# | | --tls-staging | a test certificate from Let's Encrypt's staging CA |
+# | -tls | --tls | on a finished install: a Let's Encrypt certificate for the installed site, with -e, --dns cloudflare, --dns-proxied and --tls-staging |
+# | | --tls-token | on a finished install: replace the Cloudflare API token acme.sh renews with |
+# | | --tls-update | on a finished install: install the acme.sh release this vStacklet pins over the one on the server |
 # | -wp | --wordpress | install WordPress (needs -nginx, and -mariadb or -mysql) |
 # | -r | --reboot | reboot the server after the install |
 # | | --rollback | undo an install: restore the state recorded before its first change; run it on its own |
@@ -59,7 +67,9 @@
 # vstacklet -hn 'server.example.com' -nginx -php '8.4' -mariadb -mariadbU 'db_username' -mariadbPw 'db_password' -wr '/var/www/html/vsapp' -wp
 # ```
 #
-# Not offered in vStacklet 4.0 (refused before any change): -e, --email; -d, --domain; --dns, --dns_provider; -ftp; -ioncube; -postgre and its options; -redis and its options; -pma; -sendmail, -sendmailP; -varnish, -varnishP; -csf, -csfCf; -hhvm.
+# Not offered in vStacklet 4.0 (refused before any change): -ftp; -ioncube; -postgre and its options; -redis and its options; -pma; -sendmail, -sendmailP; -varnish, -varnishP; -csf, -csfCf; -hhvm.
+#
+# Let's Encrypt: with -d, the install checks that the name points at this server before its first change (with --dns cloudflare it reads the token and plans the DNS records instead, asking yes before it creates or changes one) and asks for the certificate at the end; when the name does not point here yet it skips the certificate and says so. On a finished install, `vstacklet -tls` gets it later, for the installed site only. acme.sh renews from its own line in root's crontab, through vStacklet's own Cloudflare hook, which keeps the token off every command line; `vstacklet --tls-update` moves acme.sh to the release a later vStacklet pins. The README's Let's Encrypt item has the details, including where the Cloudflare token is kept and how to replace it.
 #
 # Backups: on a finished install, `vstacklet --backup` writes one encrypted backup to /backup/vstacklet (databases dumped through the socket with no password on any command line, /var/www, vStacklet's configuration); `vstacklet --backup-check` proves it restores; `vstacklet --restore <time>` puts it back; `vstacklet --backup-schedule 02:30` runs it every day. The README's backups item has the details.
 #
@@ -167,7 +177,7 @@ vstacklet::gate::system() {
 # <<< vstacklet gate
 # >>> vstacklet modules: the installer's functions live in setup/lib/ (one file per area); the loader trusts only root-owned, non-writable regular files whose SHA-256 matches this list, so a copy and a checkout from different versions never mix. Regenerate the list with developer_resources/pin-modules.sh in the same commit as any module change.
 declare -gar VSTACKLET_MODULES=("core" "ui" "gate" "args" "environment" "apt" "system" "php" "nginx" "varnish" "database" "redis" "phpmyadmin" "wordpress" "tls" "ssh" "ftp" "mail" "rollback" "update" "backup")
-declare -gA VSTACKLET_MODULE_SHA256=([core]="ce5370d399fdba3e9bd4b60ea28f77cbf17c4985323c4e8f430e2ca6f9b04354" [ui]="cd3f9a4b80b826ece54d522e33d11862356746a827265b695c1f64f7b06522e8" [gate]="1c39003acfb7af23f97771d30f602b8046cdbc2f5943467519e15a35410b333c" [args]="47801c51cb16827c469f240436eddcd04ff9551ba4e5a99b39e887df4bc2054b" [environment]="a37cc3fd4152a8594065823713344ff5bc81e6eb24fcb37549f51656f874f4b2" [apt]="f0c469de0bc9fb73d805eef11dab7cd05e131fce2769b8e5d1c43a07e569b5d5" [system]="b20b65c689477b336dea3d94c3ae31ba148d62b93cc4c1cdba1a9c1e9363c9eb" [php]="e13a9c0cd7140f539a431b5c4fff7123a6ea9469d26453efdfce36bc8fd66051" [nginx]="c81848fad09dd126986e52a457d6326ac9274eb97d7b45b630efd8db29606e20" [varnish]="1104d569974ccfb80a54fe1c86d704dfdcb703f1bbaff27d99b42c888e09eea3" [database]="25ce1bd5b5789b233ed8711e61e18dfb70c5069dba1a412828a0b689e3b5883e" [redis]="b8ab1217304731e1edb7de1b51b708f3988b0456ac586c590e70c0b025c7e427" [phpmyadmin]="625a57eb811e5de0da43069349b6c9770242a40b039b41a50d8f50662b0a565f" [wordpress]="1161a2c6947390ce058014a7ed2da4d411e85804605a5e06652e85fbfda55cc9" [tls]="d9d8e4de501654c57a59487190b83eeeb060bb48ea15d8d7003edd59b05ba2af" [ssh]="88383e953b3976fb965039b5b21c6669b5f52b8e8fc7dae5140aa3b67818ae82" [ftp]="a262099a9e080f27a8bd312b1920de38b497710a89f82578151c549270058b86" [mail]="4b0c1c4b22bbe432f6656f143325fa11cdf535e3e98704329fe8115e7b31ea99" [rollback]="59fdcc3fa6e85440d60af99fe25087da2457c4d1889c9f826c71016150162d74" [update]="b2f41fcb57e3fe07c1eeee40c232afac614f2250650e09afef38635190b5f66a" [backup]="27b0c97350a0aa39afea489f35b2a2de7b437af89b8204aa4463e7d73c0a2f38")
+declare -gA VSTACKLET_MODULE_SHA256=([core]="ce5370d399fdba3e9bd4b60ea28f77cbf17c4985323c4e8f430e2ca6f9b04354" [ui]="40f4945ac074e9eca1e82e37382a9ae4c4d28ed78bafdd47bcf7d15173ca2f6e" [gate]="1c39003acfb7af23f97771d30f602b8046cdbc2f5943467519e15a35410b333c" [args]="c2738b44b2efec80663a6a54803c224807f1ea410a1c17da208de8ce10685997" [environment]="a37cc3fd4152a8594065823713344ff5bc81e6eb24fcb37549f51656f874f4b2" [apt]="bbaae0808c754a43c333ae082397c86af1baef7814ff0a4c361a73c7f56a7986" [system]="363d25013ac34c506de819020dfb29a63f3df84ae354ed695f63e45b85cdb8c3" [php]="e13a9c0cd7140f539a431b5c4fff7123a6ea9469d26453efdfce36bc8fd66051" [nginx]="c81848fad09dd126986e52a457d6326ac9274eb97d7b45b630efd8db29606e20" [varnish]="1104d569974ccfb80a54fe1c86d704dfdcb703f1bbaff27d99b42c888e09eea3" [database]="25ce1bd5b5789b233ed8711e61e18dfb70c5069dba1a412828a0b689e3b5883e" [redis]="b8ab1217304731e1edb7de1b51b708f3988b0456ac586c590e70c0b025c7e427" [phpmyadmin]="625a57eb811e5de0da43069349b6c9770242a40b039b41a50d8f50662b0a565f" [wordpress]="1161a2c6947390ce058014a7ed2da4d411e85804605a5e06652e85fbfda55cc9" [tls]="48a27ec2e9b2d37f2139600e975fdfcc6d7da2d1926e18a9f483d12b71b06faf" [ssh]="88383e953b3976fb965039b5b21c6669b5f52b8e8fc7dae5140aa3b67818ae82" [ftp]="a262099a9e080f27a8bd312b1920de38b497710a89f82578151c549270058b86" [mail]="4b0c1c4b22bbe432f6656f143325fa11cdf535e3e98704329fe8115e7b31ea99" [rollback]="65858446843d873b093922dbec301287bfe98ef4722cc1ff17fadcfda2a6a910" [update]="b2f41fcb57e3fe07c1eeee40c232afac614f2250650e09afef38635190b5f66a" [backup]="27b0c97350a0aa39afea489f35b2a2de7b437af89b8204aa4463e7d73c0a2f38")
 vstacklet::lib::load() {
 	local lib="${vstacklet_base_path}/setup/lib" m f p sum
 	[[ -d ${vstacklet_base_path} ]] || { printf 'vStacklet: %s is missing; restore it with: git clone --branch <branch> https://github.com/JMSDOnline/vstacklet.git %s (the branch you installed from, main if unsure), then run vstacklet again. Nothing was changed.\n' "${vstacklet_base_path}" "${vstacklet_base_path}" >&2; exit 1; }
@@ -207,10 +217,12 @@ vstacklet::gate::rollback_first "$@"          # --rollback: root, then the rollb
 vstacklet::backup::first "$@"                 # --backup, --backup-check, --restore, --backup-schedule: on a finished 4.x install only, before the release gates, and only with their own --backup- options
 vstacklet::gate::system                       #(0) root, release, support dates, architecture: before any change
 vstacklet::gate::interim "${codename}"        # until the Ubuntu 26.04 pairs are proven: Debian 12 and 13 and Ubuntu 24.04
+vstacklet::tls::first "$@"                    # -tls, --tls-token and --tls-update: on a finished 4.x install only, for its installed site, and only with their own options
 vstacklet::args::process "$@"                 #(3)
 vstacklet::gate::install                      #(3.i) PHP support dates, fresh server only: before any change
 vstacklet::intro                              #(9) before any change, so taking the offered exit leaves nothing to roll back
 vstacklet::ask::continue                      #(10)
+[[ -n ${domain} ]] && vstacklet::tls::preflight install # -d: the DNS check (or the Cloudflare token and record plan) before any change
 vstacklet::environment::init                  #(1) the first change to the server
 vstacklet::environment::store_flags_args "$@" # @script-note: store the flags and arguments to a file for rollback
 vstacklet::log::check                         #(4)

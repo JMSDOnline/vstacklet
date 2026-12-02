@@ -299,11 +299,13 @@ vstacklet::rollback::plan() {
 	sets="$(find /backup/vstacklet -mindepth 1 -maxdepth 1 -type d -regextype posix-extended -regex '.*/[0-9]{8}T[0-9]{6}Z' 2>/dev/null | wc -l)"
 	if ((sets)); then vstacklet::shell::text::white " - keep the ${sets} backups in /backup/vstacklet ($(du -sh /backup/vstacklet 2>/dev/null | cut -f1)) and their key /root/vstacklet/backup.key: they may be the only copy of the sites and databases below; remove them yourself when you no longer need them"; fi
 	if compgen -G '/root/vstacklet/restore-*' >/dev/null; then vstacklet::shell::text::white " - keep the configuration copies a restore unpacked in /root/vstacklet/restore-*; remove them yourself when you no longer need them"; fi
+	vstacklet::rollback::dns_note
 	for p in "${rb_paths[@]}"; do
 		size="$(du -sh -- "${p}" 2>/dev/null | cut -f1)"
 		case "${p}" in
 		/var/lib/mysql | /var/lib/postgresql) vstacklet::shell::text::warning " - delete ${p} (${size:-?}): every database on this server" ;;
 		/var/www) vstacklet::shell::text::warning " - delete ${p} (${size:-?}): every site and file under it" ;;
+		/root/.acme.sh) vstacklet::shell::text::white " - delete ${p} (${size:-?}): acme.sh, its Let's Encrypt account and any Cloudflare token saved for renewals; its renewal line goes with root's crontab, and the certificate in /etc/nginx/ssl with Nginx (it stays valid until it expires)" ;;
 		*) vstacklet::shell::text::white " - delete ${p} (${size:-?})" ;;
 		esac
 	done
@@ -651,6 +653,16 @@ vstacklet::rollback::boot() {
 	exit "${rc}"
 }
 
+# @script-note: DNS records vStacklet created or changed at Cloudflare for the certificate are outside this server: the rollback names them, with the address a changed record held before, and leaves them; printed in the plan and again into the rollback's log, since the state file goes with /etc/vstacklet
+vstacklet::rollback::dns_note() {
+	local made moved
+	made="$(awk '/^created=/ {sub(/^created=/, ""); print $1 " " $2}' /etc/vstacklet/tls 2>/dev/null | sort -u | paste -sd, - | sed 's/,/, /g')"
+	moved="$(awk '/^changed=/ {sub(/^changed=/, ""); print $1 " " $2 " (it pointed at " $5 " before)"}' /etc/vstacklet/tls 2>/dev/null | sort -u | paste -sd, - | sed 's/,/, /g')"
+	[[ -n ${made} ]] && vstacklet::shell::text::white " - leave the DNS records vStacklet made at Cloudflare (${made}): delete them in Cloudflare's dashboard if you no longer need them, and delete the API token you made for vStacklet there too"
+	[[ -n ${moved} ]] && vstacklet::shell::text::white " - leave the DNS records vStacklet changed at Cloudflare (${moved}): point them back in Cloudflare's dashboard if visitors should go there again"
+	return 0
+}
+
 # @script-note: after the word yes: one rollback at a time, a dropped connection does not stop it, the run is logged in /root/vstacklet, and apt's own timers and unattended-upgrades wait until it ends (vstacklet::rollback::apt_resume)
 vstacklet::rollback::begin() {
 	local u
@@ -697,6 +709,7 @@ vstacklet::rollback() {
 	read -r confirm || confirm=""
 	[[ ${confirm} == "yes" ]] || { vstacklet::shell::text::error "Rollback cancelled; nothing was changed." && exit 1; }
 	vstacklet::rollback::begin
+	vstacklet::rollback::dns_note
 	if vstacklet::rollback::restore; then
 		rm -rf /root/vstacklet/setup_temp >/dev/null 2>&1
 		rm -f /opt/vstacklet/config/system/.install_complete "${VSTACKLET_MARKER}" "${VSTACKLET_STARTED}" >/dev/null 2>&1
