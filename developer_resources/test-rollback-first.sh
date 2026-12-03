@@ -69,8 +69,9 @@ args_run() {
 	) 2>&1
 	printf 'rc=%s\n' "$?"
 }
-check "-e without -d is refused" "ERROR -e, --dns, --dns-proxied and --tls-staging set up the Let's Encrypt certificate; add -d with the site's name, or leave them out. Nothing was changed."$'\n'"rc=1" "$(args_run -e 'owner@example.com' -nginx)"
-check "--email without -d is refused" "ERROR -e, --dns, --dns-proxied and --tls-staging set up the Let's Encrypt certificate; add -d with the site's name, or leave them out. Nothing was changed."$'\n'"rc=1" "$(args_run --email 'owner@example.com')"
+check "-e without -d is refused" "ERROR -e gives Let's Encrypt (with -d) and sendmail (with -sendmail) your address; add -d with the site's name or -sendmail, or leave it out. Nothing was changed."$'\n'"rc=1" "$(args_run -e 'owner@example.com' -nginx)"
+check "--email without -d is refused" "ERROR -e gives Let's Encrypt (with -d) and sendmail (with -sendmail) your address; add -d with the site's name or -sendmail, or leave it out. Nothing was changed."$'\n'"rc=1" "$(args_run --email 'owner@example.com')"
+check "--tls-staging without -d is refused" "ERROR --dns, --dns-proxied and --tls-staging set up the Let's Encrypt certificate; add -d with the site's name, or leave them out. Nothing was changed."$'\n'"rc=1" "$(args_run --tls-staging -nginx)"
 # the installer's gate names a vStacklet 3.x server (its install record or log folder, no /etc/vstacklet, no 4.0 install record) instead of saying "rebuild the server"
 is_v3() {
 	# shellcheck source=/dev/null

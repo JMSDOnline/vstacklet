@@ -276,7 +276,7 @@ vstacklet::help::display() {
 	vstacklet::shell::text::white "    Installs and configures PHP."
 	vstacklet::shell::misc::nl
 	vstacklet::shell::text::white " -sendmail, --sendmail"
-	vstacklet::shell::text::white "    Installs sendmail, listening on this server only (127.0.0.1, ports 25 and 587), so the server can send its own mail; mail for root goes to the -e address. Needs -e and a fully qualified hostname (-hn)."
+	vstacklet::shell::text::white "    Installs sendmail, listening on this server only (127.0.0.1, ports 25 and 587), so the server can send its own mail; mail for root goes to the -e address. Needs -e, and a fully qualified name for the server (its own, or one given with -hn)."
 	vstacklet::shell::misc::nl
 	vstacklet::shell::text::white " -sendmailP, --sendmail_port"
 	vstacklet::shell::text::white "    Sets sendmail's submission port on 127.0.0.1 (default 587); the firewall opens nothing for it."

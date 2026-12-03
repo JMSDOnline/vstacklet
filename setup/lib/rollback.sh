@@ -8,7 +8,7 @@
 # @return_code: 1 - the record could not be written; nothing was changed.
 ################################################################################
 vstacklet::rollback::paths() {
-	printf '%s\n' /etc/vstacklet /etc/nginx /etc/nginx-pre-vstacklet /etc/systemd/system/nginx.service.d /etc/php /etc/mysql /var/lib/mysql /var/lib/mysql-files /var/lib/mysql-keyring /var/log/mysql /etc/varnish /etc/redis /var/lib/redis /etc/postgresql /var/lib/postgresql /etc/phpmyadmin /usr/share/phpmyadmin /opt/phpmyadmin /var/lib/phpmyadmin /etc/iptables /etc/fail2ban /var/lib/fail2ban /etc/vsftpd.conf /etc/vsftpd.chroot_list /etc/vsftpd /etc/systemd/system/vsftpd.service.d /etc/pam.d/vstacklet-ftp /var/log/vsftpd.log /root/vstacklet-ftp.pw /srv/ftp /run/vsftpd /etc/mail /var/spool/mqueue /var/spool/mqueue-client /var/lib/sendmail /etc/aliases /etc/mailname /root/.my.cnf /root/.acme.sh /root/acme.sh /usr/local/bin/wp /var/www /usr/share/keyrings/nginx-archive-keyring.gpg /usr/share/keyrings/redis-archive-keyring.gpg
+	printf '%s\n' /etc/vstacklet /etc/nginx /etc/nginx-pre-vstacklet /etc/systemd/system/nginx.service.d /etc/php /etc/mysql /var/lib/mysql /var/lib/mysql-files /var/lib/mysql-keyring /var/log/mysql /etc/varnish /etc/redis /var/lib/redis /etc/postgresql /var/lib/postgresql /etc/phpmyadmin /usr/share/phpmyadmin /opt/phpmyadmin /var/lib/phpmyadmin /etc/iptables /etc/fail2ban /var/lib/fail2ban /etc/vsftpd.conf /etc/vsftpd.chroot_list /etc/vsftpd /etc/systemd/system/vsftpd.service.d /etc/pam.d/vstacklet-ftp /var/log/vsftpd.log /root/vstacklet-ftp.pw /srv/ftp /run/vsftpd /etc/mail /var/spool/mqueue /var/spool/mqueue-client /var/lib/sendmail /etc/aliases /etc/mailname /var/log/mail.log /var/log/mail.err /var/log/mail.warn /root/.my.cnf /root/.acme.sh /root/acme.sh /usr/local/bin/wp /var/www /usr/share/keyrings/nginx-archive-keyring.gpg /usr/share/keyrings/redis-archive-keyring.gpg
 }
 
 vstacklet::rollback::files() {
@@ -352,7 +352,7 @@ vstacklet::rollback::plan() {
 ################################################################################
 vstacklet::rollback::restore() {
 	local -x LC_ALL=C DEBIAN_FRONTEND=noninteractive
-	local - p u rc=0 left gone port
+	local - p u lg rc=0 left gone port
 	set -o pipefail
 	local b=/root/vstacklet/baseline s=/etc/apt/.vstacklet-restore
 	local -a apt_opts=(-y -o DPkg::Lock::Timeout=300 -o Dpkg::Options::=--force-confdef -o Dpkg::Options::=--force-confold) missing=()
@@ -497,6 +497,15 @@ vstacklet::rollback::restore() {
 			vstacklet::shell::text::white " - ${p}"
 		done
 	fi
+	# @script-note: -sendmail: where rsyslog writes mail logs (Ubuntu), logrotate's copies of a mail log that was the install's (recipients and the -e address) go with it
+	for p in /var/log/mail.log /var/log/mail.err /var/log/mail.warn; do
+		printf '%s\n' "${rb_paths[@]}" | grep -qxF -- "${p}" || continue
+		for lg in "${p}".[0-9]*; do
+			[[ -e ${lg} ]] || continue
+			rm -f -- "${lg}" || rc=1
+			vstacklet::shell::text::white " - ${lg}"
+		done
+	done
 	# @script-note: after the purge has stopped PHP-FPM, so no process of the user is left
 	if [[ -n ${pma_user} && $(getent passwd "${pma_user}" | cut -d: -f3) == "${pma_uid}" ]]; then
 		if userdel "${pma_user}" >/dev/null 2>&1; then vstacklet::shell::text::white " - the system user ${pma_user} removed"; else rc=1 && vstacklet::shell::text::warning "could not remove the system user ${pma_user}; remove it with: userdel ${pma_user}"; fi

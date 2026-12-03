@@ -48,7 +48,12 @@ vstacklet::sendmail::gate() {
 	if [[ ${name} != *.* || ${#name} -gt 253 || ! ${name} =~ ^([A-Za-z0-9]([A-Za-z0-9-]{0,61}[A-Za-z0-9])?\.)+[A-Za-z]{2,63}$ ]]; then
 		vstacklet::gate::refuse "sendmail needs this server's fully qualified name (such as server.example.com), and the name found is '${name:-none}'. Add -hn with one (for example -hn server.example.com). Without it, sendmail waits on every start and local mail is not delivered."
 	fi
-	vstacklet::gate::notice "-sendmail installs sendmail from your release's archive (on Ubuntu 24.04 from universe, which Ubuntu's community maintains), listening on this server only (127.0.0.1, ports 25 and ${VSTACKLET_SM_PORT}): the server can send its own mail, and mail for root goes to ${email}. Nothing outside can send mail through it. Many hosting providers block outgoing port 25, and mail sent straight from a new server is often refused or marked as spam; your mail provider's SMTP service (for WordPress, an SMTP plugin) is the usual route for a site's mail."
+	# @script-note: sendmail keeps mail for its own names on the server, so an -e address at the server's name, or at localhost, would never leave it
+	p="${email##*@}" p="${p,,}" u="${name%%.*}"
+	if [[ ${p} == "${name,,}" || ${p} == "${u,,}" || ${p} == localhost || ${p} == localhost.* ]]; then
+		vstacklet::gate::refuse "-e ${email} is at this server's own name (${name}), and sendmail keeps mail for that name on the server, so it would never reach you. Use an address at another domain, or give the server another name with -hn."
+	fi
+	vstacklet::gate::notice "-sendmail installs sendmail from your release's archive (on Ubuntu 24.04 from universe), listening on this server only (127.0.0.1, ports 25 and ${VSTACKLET_SM_PORT}): the server can send its own mail, and mail for root goes to ${email}. Nothing outside can send mail through it. Many hosting providers block outgoing port 25, and mail sent straight from a server may be refused or marked as spam; your mail provider's SMTP service (for WordPress, an SMTP plugin) is the usual route for a site's mail."
 }
 
 ##################################################################################
@@ -105,10 +110,11 @@ vstacklet::sendmail::set() {
 	# @script-note: mail for root goes to the -e address; a fresh server's /etc/aliases is missing or empty, so the usual system names are pointed at root first
 	if [[ ! -s /etc/aliases ]]; then
 		printf '%s\n' "# vStacklet (-sendmail): mail for these names goes to root, and root's to the address given with -e. Run newaliases after editing." "mailer-daemon: postmaster" "postmaster: root" "nobody: root" "hostmaster: root" "usenet: root" "news: root" "webmaster: root" "www: root" "ftp: root" "abuse: root" "noc: root" "security: root" "root: ${email}" >/etc/aliases || vstacklet::sendmail::fail "could not write /etc/aliases"
-	elif grep -qE '^root[[:space:]]*:' /etc/aliases; then
-		sed -i -E "s/^root[[:space:]]*:.*/root: ${email}/" /etc/aliases || vstacklet::sendmail::fail "could not set root's line in /etc/aliases"
 	else
-		printf 'root: %s\n' "${email}" >>/etc/aliases || vstacklet::sendmail::fail "could not add root's line to /etc/aliases"
+		# @script-note: an existing root entry (any case, with the lines that continue it, which begin with white space) is commented out, and the new one added at the end
+		if ! { awk -v e="${email}" 'in_root && /^[ \t]/ { print "# vStacklet (-sendmail): " $0; next } { in_root = 0 } tolower($0) ~ /^root[ \t]*:/ { print "# vStacklet (-sendmail): " $0; in_root = 1; next } { print } END { print "root: " e }' /etc/aliases >/etc/aliases.vstacklet && cat /etc/aliases.vstacklet >/etc/aliases && rm -f /etc/aliases.vstacklet; }; then
+			vstacklet::sendmail::fail "could not set root's entry in /etc/aliases"
+		fi
 	fi
 	chmod 0644 /etc/aliases || vstacklet::sendmail::fail "could not set /etc/aliases's mode"
 	vstacklet::log make -C /etc/mail || vstacklet::sendmail::fail "could not rebuild sendmail's settings (make -C /etc/mail)"
@@ -124,6 +130,6 @@ vstacklet::sendmail::set() {
 	[[ ${out} == "127.0.0.1:${port} 127.0.0.1:25 " || ${out} == "127.0.0.1:25 127.0.0.1:${port} " ]] || vstacklet::sendmail::fail "sendmail listens on '${out% }', not 127.0.0.1 ports 25 and ${port} only"
 	# @script-note: sendmail's own check of where mail for root goes; it sends nothing
 	out="$(timeout 60 sendmail -bv root 2>&1)"
-	[[ ${out} == *"${email}"* ]] || vstacklet::sendmail::fail "mail for root does not go to ${email} (sendmail -bv root says where)"
+	[[ ${out} == *"deliverable: mailer esmtp, "*", user ${email}"* && $(grep -c 'deliverable' <<<"${out}") == 1 ]] || vstacklet::sendmail::fail "mail for root does not leave the server for ${email} (sendmail -bv root says where it goes)"
 	vstacklet::shell::text::green "sendmail listens on this server only (127.0.0.1, ports 25 and ${port}); mail for root goes to ${email}."
 }

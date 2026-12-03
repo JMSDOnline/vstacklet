@@ -80,7 +80,7 @@ vstacklet::args::process() {
 	# it is stored. Numbers are checked as text before any integer assignment, so a value is never evaluated as
 	# arithmetic (bash evaluates the value of an integer variable, which can run commands).
 	# @script-note: the database accounts and their passwords come from the options only, never from the caller's environment
-	unset -v mariadb_user mariadb_password mariadb_password_file mariadb_port mysql_user mysql_password mysql_password_file mysql_port ftp ftp_user ftp_password ftp_password_file ftp_port sendmail sendmail_port
+	unset -v mariadb_user mariadb_password mariadb_password_file mariadb_port mysql_user mysql_password mysql_password_file mysql_port ftp ftp_user ftp_password ftp_password_file ftp_port sendmail sendmail_port email
 	while [[ $# -gt 0 ]]; do
 		case "${1}" in
 		-V | --version)
@@ -339,6 +339,8 @@ vstacklet::args::process() {
 	fi
 	# @script-note: no two services on one port (the web ports count with their defaults when a web server is installed)
 	declare -A port_owner=()
+	# @script-note: with -mysql, MySQL's X Protocol listens on 33060 (on 127.0.0.1), so no option may take it
+	[[ -n ${mysql} ]] && port_owner[33060]="mysql_x_protocol"
 	declare name port
 	for name in ssh_port ftp_port http_port https_port varnish_port mariadb_port mysql_port postgresql_port redis_port sendmail_port; do
 		port="${!name}"
@@ -413,11 +415,12 @@ vstacklet::args::fqdn() {
 
 ##################################################################################
 # @name: vstacklet::args::email (3.e)
-# @description: Exits unless the value is a plain address (local part of letters, digits and . _ % + -, then a domain name).
+# @description: Exits unless the value is a plain address (local part of letters, digits and _ % + -, with single dots between them, 64 at most, then a domain name).
 ##################################################################################
 vstacklet::args::email() {
-	local re='^[A-Za-z0-9._%+-]{1,64}@([A-Za-z0-9]([A-Za-z0-9-]{0,61}[A-Za-z0-9])?\.)+[A-Za-z]{2,63}$'
-	if [[ ${#2} -gt 254 || ! $2 =~ ${re} ]]; then
+	local re='^[A-Za-z0-9_%+-]+(\.[A-Za-z0-9_%+-]+)*@([A-Za-z0-9]([A-Za-z0-9-]{0,61}[A-Za-z0-9])?\.)+[A-Za-z]{2,63}$'
+	local lp="${2%@*}"
+	if [[ ${#2} -gt 254 || ${#lp} -gt 64 || ! $2 =~ ${re} ]]; then
 		vstacklet::shell::text::error "option '$1': '$2' is not a valid email address." && exit 1
 	fi
 }
