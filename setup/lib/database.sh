@@ -182,7 +182,7 @@ vstacklet::postgre::prepare() {
 	# @script-note: the state file comes first, so the rollback knows what -postgre added even when a later step stops the install
 	{ install -d -m 0700 "${VSTACKLET_PG_DIR}" && printf '%s\n' "major=${VSTACKLET_PG_MAJOR}" "port=${VSTACKLET_PG_PORT}" "postgres_user=absent" "postgres_group=absent" "admin=${postgresql_user:-none}" "password=$([[ -n ${postgresql_user-} ]] && { [[ -n ${postgresql_password-} ]] && echo file || echo generated; } || echo none)" >"${VSTACKLET_PG_STATE}"; } || vstacklet::postgre::fail "could not write ${VSTACKLET_PG_STATE}"
 	# @script-note: pg_createcluster reads every file in createcluster.d (included by the package's createcluster.conf) and puts its settings into the new cluster's postgresql.conf; seen on Debian 12, Debian 13 and Ubuntu 24.04 with PostgreSQL 18
-	{ install -d -m 0755 /etc/postgresql-common "${VSTACKLET_PG_CCD}" && printf '%s\n' "# vStacklet: the first cluster listens on this server only, on the port -postgre set; pg_createcluster copies these lines into its postgresql.conf" "initdb_options = '--encoding=UTF8 --locale=C.UTF-8'" "listen_addresses = '127.0.0.1,::1'" "port = ${VSTACKLET_PG_PORT}" "password_encryption = scram-sha-256" >"${VSTACKLET_PG_CCF}" && chmod 0644 "${VSTACKLET_PG_CCF}"; } || vstacklet::postgre::fail "could not write ${VSTACKLET_PG_CCF}"
+	{ install -d -m 0755 /etc/postgresql-common "${VSTACKLET_PG_CCD}" && printf '%s\n' "# vStacklet: a new cluster is UTF-8, listens on this server only and stores passwords as scram-sha-256; pg_createcluster copies these lines into its postgresql.conf (the port line is taken out once the first cluster exists)" "initdb_options = '--encoding=UTF8 --locale=C.UTF-8'" "listen_addresses = '127.0.0.1,::1'" "port = ${VSTACKLET_PG_PORT}" "password_encryption = scram-sha-256" >"${VSTACKLET_PG_CCF}" && chmod 0644 "${VSTACKLET_PG_CCF}"; } || vstacklet::postgre::fail "could not write ${VSTACKLET_PG_CCF}"
 }
 
 ##################################################################################
@@ -241,8 +241,11 @@ vstacklet::postgre::install() {
 			[[ ${pw} =~ ^[A-Za-z0-9]{32}$ ]] || vstacklet::postgre::fail "could not generate the password"
 		fi
 		# @script-note: the package's pg_hba.conf lets a server account sign in through the socket as the role of the same name (local all all peer), so the admin role gets its own lines above it: it signs in with its password on the socket too, never by an account's name alone
-		awk -v u="${postgresql_user}" '!d && $1 == "local" && $2 == "all" && $3 == "all" {printf "local   all             \"%s\"                              scram-sha-256\nlocal   replication     \"%s\"                              scram-sha-256\n", u, u; d = 1} {print}' "${VSTACKLET_PG_CONF}/pg_hba.conf" >"${VSTACKLET_PG_CONF}/pg_hba.conf.vstacklet" || vstacklet::postgre::fail "could not write pg_hba.conf"
-		{ chown --reference="${VSTACKLET_PG_CONF}/pg_hba.conf" "${VSTACKLET_PG_CONF}/pg_hba.conf.vstacklet" && chmod --reference="${VSTACKLET_PG_CONF}/pg_hba.conf" "${VSTACKLET_PG_CONF}/pg_hba.conf.vstacklet" && mv -f "${VSTACKLET_PG_CONF}/pg_hba.conf.vstacklet" "${VSTACKLET_PG_CONF}/pg_hba.conf"; } || vstacklet::postgre::fail "could not write pg_hba.conf"
+		# @script-note: the new file is made with mktemp (O_EXCL, a random name) in the cluster's folder, which postgres owns, so nothing planted there can be written through
+		local hba
+		hba="$(mktemp "${VSTACKLET_PG_CONF}/.pg_hba.XXXXXX")" || vstacklet::postgre::fail "could not write pg_hba.conf"
+		awk -v u="${postgresql_user}" '!d && $1 == "local" && $2 == "all" && $3 == "all" {printf "local   all             \"%s\"                              scram-sha-256\nlocal   replication     \"%s\"                              scram-sha-256\n", u, u; d = 1} {print}' "${VSTACKLET_PG_CONF}/pg_hba.conf" >"${hba}" || { rm -f "${hba}"; vstacklet::postgre::fail "could not write pg_hba.conf"; }
+		{ chown --reference="${VSTACKLET_PG_CONF}/pg_hba.conf" "${hba}" && chmod --reference="${VSTACKLET_PG_CONF}/pg_hba.conf" "${hba}" && mv -f "${hba}" "${VSTACKLET_PG_CONF}/pg_hba.conf"; } || { rm -f "${hba}"; vstacklet::postgre::fail "could not write pg_hba.conf"; }
 		[[ $(vstacklet::pg::sql "SELECT pg_reload_conf();" 2>&1) == t ]] || vstacklet::postgre::fail "could not reload PostgreSQL's settings"
 		# @script-note: the password's characters (letters, digits and ! # % * + , . : ; = ? @ ^ _ ~ -) hold no quote or backslash, so it is one plain SQL string; the session keeps a failed statement, password and all, out of the server's log
 		vstacklet::pg::sql "SET log_min_error_statement = panic; SET log_statement = 'none'; CREATE ROLE \"${postgresql_user}\" LOGIN SUPERUSER PASSWORD '${pw}';" >>"${vslog}" 2>&1 || vstacklet::postgre::fail "could not create the admin role ${postgresql_user}"
@@ -252,6 +255,9 @@ vstacklet::postgre::install() {
 		unset pw postgresql_password
 		out="$(printf '%s\n' "SELECT current_user;" | (cd / && HOME=/root PGPASSFILE="${VSTACKLET_PG_PASS}" psql -X -q -A -t -w -h 127.0.0.1 -p "${port}" -U "${postgresql_user}" -d postgres) 2>&1)"
 		[[ ${out} == "${postgresql_user}" ]] || vstacklet::postgre::fail "the admin role ${postgresql_user} cannot sign in over 127.0.0.1 with the password in ${VSTACKLET_PG_PASS}"
+		# @script-note: and through the socket, where its own pg_hba.conf line asks for the password (the .pgpass localhost line gives it)
+		out="$(printf '%s\n' "SELECT current_user;" | (cd / && HOME=/root PGPASSFILE="${VSTACKLET_PG_PASS}" psql -X -q -A -t -w -p "${port}" -U "${postgresql_user}" -d postgres) 2>&1)"
+		[[ ${out} == "${postgresql_user}" ]] || vstacklet::postgre::fail "the admin role ${postgresql_user} cannot sign in through the socket with the password in ${VSTACKLET_PG_PASS}"
 		vstacklet::shell::text::green "PostgreSQL admin role ${postgresql_user} created; its password is in ${VSTACKLET_PG_PASS} (readable by root only)."
 	fi
 	# @script-note: the local lines in order: postgres by peer, the admin role by its password (with -postgreU), every other role by peer; read after the reload, from the file PostgreSQL reads
