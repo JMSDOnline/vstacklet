@@ -12,9 +12,10 @@ vStacklet 4.0 installs and configures the following:
 - PHP 8.3, 8.4 (default) or 8.5 (FPM); with OPcache, and the Memcached, igbinary and Imagick PHP extensions where the release offers them
 - MariaDB from the release's own archive (10.11 on Debian 12 and Ubuntu 24.04, 11.8 on Debian 13), or MySQL 8.4 LTS from MySQL's own signed repository, with a database and user staged for WordPress
 - WordPress, staged in your web root
-- A firewall for IPv4 and IPv6 that drops inbound traffic except SSH, HTTP and HTTPS, saved for netfilter-persistent
-- fail2ban for SSH, on the SSH ports vStacklet sets
+- A firewall for IPv4 and IPv6 that drops inbound traffic except SSH, HTTP and HTTPS (and with -ftp the FTPS port and ports 40000 to 40099), saved for netfilter-persistent
+- fail2ban for SSH, on the SSH ports vStacklet sets, and with -ftp for FTPS
 - with -pma, phpMyAdmin 5.2.3 from its upstream release (checked against its pinned SHA-256 and signing key), answering on this server only (127.0.0.1:8306) and reached through an SSH tunnel, with cookie login and no stored password
+- with -ftp, an FTPS server (vsftpd from the release's archive) that requires TLS for every login and transfer, with one login kept to the web root; off by default
 
 ---
 
@@ -51,6 +52,10 @@ Options offered in vStacklet 4.0:
 | | --tls-update | on a finished install: install the acme.sh release this vStacklet pins over the one on the server |
 | -wp | --wordpress | install WordPress (needs -nginx, and -mariadb or -mysql) |
 | -pma | --phpmyadmin | install phpMyAdmin on this server only (127.0.0.1:8306), reached through an SSH tunnel (needs -nginx, and -mariadb or -mysql) |
+| -ftp | --ftp | an FTPS server (vsftpd): FTP with TLS required for every login and transfer, one login kept to the web root, writing as the site's owner; off by default, with a warning (needs -nginx and -ftpU) |
+| -ftpU | --ftp_user | the FTPS login's name (not a server account: no SSH or shell) |
+| -ftpPw | --ftp_password | a file holding the login's password (owned by root, mode 600 or 400, in a folder only root can change); left out, one is generated into /root/vstacklet-ftp.pw |
+| -ftpP | --ftp_port | the FTPS port (default 21); transfers use ports 40000 to 40099 |
 | -r | --reboot | reboot the server after the install |
 | | --rollback | undo an install: restore the state recorded before its first change; run it on its own |
 | | --refresh-keys | re-fetch the vendor repository keys, accepted only if their pinned fingerprints still match |
@@ -75,7 +80,7 @@ vstacklet -hn 'server.example.com' -nginx -php '8.4' -mariadb -mariadbU 'db_user
 
 ---
 
-Not offered in vStacklet 4.0 (refused before any change): -ftp; -ioncube; -postgre and its options; -redis and its options; -sendmail, -sendmailP; -varnish, -varnishP; -csf, -csfCf; -hhvm.
+Not offered in vStacklet 4.0 (refused before any change): -ioncube; -postgre and its options; -redis and its options; -sendmail, -sendmailP; -varnish, -varnishP; -csf, -csfCf; -hhvm.
 
 ---
 
