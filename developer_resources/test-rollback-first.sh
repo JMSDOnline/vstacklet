@@ -64,6 +64,9 @@ args_run() {
 		source "${here}/setup/lib/args.sh"
 		# the installer runs without set -u, and the option reader's checks after its loop read options that were not given
 		set +u
+		# the entry script's PHP range, so checks after the PHP check (ports, password files) are reached
+		# shellcheck disable=SC2034
+		DEFAULT_PHP="8.4" SUPPORTED_PHP=("8.3" "8.4" "8.5")
 		vstacklet::args::process "$@"
 		printf 'RETURNED\n'
 	) 2>&1
@@ -77,6 +80,7 @@ check "-sendmailP without -sendmail is refused" "ERROR -sendmailP sets sendmail'
 check "-redisPw without -redis is refused" "ERROR -redisPw and -redisP set up Redis; add -redis, or leave them out. Nothing was changed."$'\n'"rc=1" "$(args_run -nginx -redisPw /root/redis.pw)"
 check "-redisP without -redis is refused" "ERROR -redisPw and -redisP set up Redis; add -redis, or leave them out. Nothing was changed."$'\n'"rc=1" "$(args_run -nginx -redisP 6380)"
 check "-redisPw with a password, not a file path, is refused" "ERROR option '-redisPw' takes the path of a file holding the password" "$(args_run -nginx -redis -redisPw 'secretvalue1')"
+check "-redisP below 1024 is refused" "ERROR option '-redisP': Redis runs as its own account and cannot listen on a port below 1024" "$(args_run -nginx -redis -redisP 637)"
 check "-redisP on the MariaDB port is refused" "ERROR port 3306 is set for both mariadb_port and redis_port; each service needs its own port." "$(args_run -nginx -mariadb -redis -redisP 3306)"
 check "-e with two dots in a row is refused" "ERROR option '-e': 'a..b@example.com' is not a valid email address."$'\n'"rc=1" "$(args_run -nginx -sendmail -e 'a..b@example.com')"
 # the installer's gate names a vStacklet 3.x server (its install record or log folder, no /etc/vstacklet, no 4.0 install record) instead of saying "rebuild the server"

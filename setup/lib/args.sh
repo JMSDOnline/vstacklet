@@ -55,8 +55,8 @@ vstacklet::args::info() {
 # | -pma | --phpmyadmin                | phpMyAdmin on this server only (127.0.0.1:8306, through an SSH tunnel); needs -nginx and -mariadb or -mysql
 # | -csf | --csf                       | refused: CSF is no longer supported
 # | -csfCf | --csf_cloudflare          | refused: CSF is no longer supported
-# | -redis | --redis                   | Redis on this server only (127.0.0.1 and ::1, port 6379), with a password, and PHP's redis extension
-# | -redisP | --redis_port             | Redis's port on the loopback address (default 6379)
+# | -redis | --redis                   | Redis on this server only (127.0.0.1, and ::1 where the server has IPv6; port 6379), with a password, and PHP's redis extension
+# | -redisP | --redis_port             | Redis's port on the loopback address (1024 to 65535; default 6379)
 # | -redisPw | --redis_password        | a file holding Redis's password (owned by root, mode 600 or 400); left out, one is generated
 # | -sendmail | --sendmail              | sendmail on this server only (127.0.0.1, ports 25 and 587); needs -e and a fully qualified hostname
 # | -sendmailP | --sendmail_port        | sendmail's submission port on 127.0.0.1 (default 587)
@@ -253,6 +253,8 @@ vstacklet::args::process() {
 		-redisP | --redis_port)
 			vstacklet::args::need_value "$1" $# "${2-}"
 			vstacklet::args::port "$1" "$2"
+			# @script-note: Redis runs as its own account, without the right to open a port below 1024
+			if ((10#$2 < 1024)); then vstacklet::shell::text::error "option '$1': Redis runs as its own account and cannot listen on a port below 1024; choose a port from 1024 to 65535 (default 6379). Nothing was changed." && exit 1; fi
 			declare -gi redis_port=$((10#$2))
 			shift 2
 			;;
