@@ -545,8 +545,8 @@ vstacklet::args::password_file() {
 ##################################################################################
 vstacklet::args::pguser() {
 	vstacklet::args::dbuser "$1" "$2"
-	if [[ $2 == "postgres" || $2 == pg_* ]]; then
-		vstacklet::shell::text::error "option '$1': the admin role cannot be '$2' (postgres is PostgreSQL's own superuser, which signs in through the socket only, and names starting with pg_ are PostgreSQL's); choose another name. Nothing was changed." && exit 1
+	if [[ $2 == "postgres" || $2 == pg_* || $2 == "public" || $2 == "none" || $2 == "current_user" || $2 == "session_user" || $2 == "current_role" ]]; then
+		vstacklet::shell::text::error "option '$1': the admin role cannot be '$2' (postgres is PostgreSQL's own superuser, which signs in through the socket only; names starting with pg_, and public, none, current_user, session_user and current_role, are PostgreSQL's); choose another name. Nothing was changed." && exit 1
 	fi
 }
 

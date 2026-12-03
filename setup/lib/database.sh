@@ -156,7 +156,7 @@ vstacklet::postgre::gate() {
 	fi
 	command -v ss >/dev/null 2>&1 || vstacklet::gate::refuse "the ss command (iproute2) is missing, so the PostgreSQL port cannot be checked."
 	[[ -n $(ss -Hltn "sport = :${VSTACKLET_PG_PORT}" 2>/dev/null) ]] && vstacklet::gate::refuse "port ${VSTACKLET_PG_PORT}, where -postgre's PostgreSQL listens (on this server only), is already in use."
-	vstacklet::gate::notice "-postgre installs PostgreSQL ${VSTACKLET_PG_MAJOR} from PostgreSQL's own repository (apt.postgresql.org; upstream support until 2030-11-14) and PHP's pgsql extension. It listens on this server only (127.0.0.1 and ::1, port ${VSTACKLET_PG_PORT}); postgres, its superuser, signs in through the socket only${postgresql_user:+, and the admin role ${postgresql_user} with a password over the loopback address}. WordPress does not use PostgreSQL."
+	vstacklet::gate::notice "-postgre installs PostgreSQL ${VSTACKLET_PG_MAJOR} from PostgreSQL's own repository (apt.postgresql.org; upstream support until 2030-11-14) and PHP's pgsql extension. It listens on this server only (127.0.0.1 and ::1, port ${VSTACKLET_PG_PORT}); postgres, its superuser, signs in through the socket only${postgresql_user:+, and the admin role ${postgresql_user} with its password, over the loopback address or the socket}. WordPress does not use PostgreSQL."
 }
 
 ##################################################################################
@@ -241,9 +241,9 @@ vstacklet::postgre::install() {
 			[[ ${pw} =~ ^[A-Za-z0-9]{32}$ ]] || vstacklet::postgre::fail "could not generate the password"
 		fi
 		# @script-note: the package's pg_hba.conf lets a server account sign in through the socket as the role of the same name (local all all peer), so the admin role gets its own lines above it: it signs in with its password on the socket too, never by an account's name alone
-		# @script-note: the new file is made with mktemp (O_EXCL, a random name) in the cluster's folder, which postgres owns, so nothing planted there can be written through
+		# @script-note: the new file is written in vStacklet's own root-only folder and renamed into the cluster's folder (one file system, /etc), so nothing an account acting as postgres plants in its own folder is written or followed
 		local hba
-		hba="$(mktemp "${VSTACKLET_PG_CONF}/.pg_hba.XXXXXX")" || vstacklet::postgre::fail "could not write pg_hba.conf"
+		hba="$(mktemp "${VSTACKLET_PG_DIR}/.pg_hba.XXXXXX")" || vstacklet::postgre::fail "could not write pg_hba.conf"
 		awk -v u="${postgresql_user}" '!d && $1 == "local" && $2 == "all" && $3 == "all" {printf "local   all             \"%s\"                              scram-sha-256\nlocal   replication     \"%s\"                              scram-sha-256\n", u, u; d = 1} {print}' "${VSTACKLET_PG_CONF}/pg_hba.conf" >"${hba}" || { rm -f "${hba}"; vstacklet::postgre::fail "could not write pg_hba.conf"; }
 		{ chown --reference="${VSTACKLET_PG_CONF}/pg_hba.conf" "${hba}" && chmod --reference="${VSTACKLET_PG_CONF}/pg_hba.conf" "${hba}" && mv -f "${hba}" "${VSTACKLET_PG_CONF}/pg_hba.conf"; } || { rm -f "${hba}"; vstacklet::postgre::fail "could not write pg_hba.conf"; }
 		[[ $(vstacklet::pg::sql "SELECT pg_reload_conf();" 2>&1) == t ]] || vstacklet::postgre::fail "could not reload PostgreSQL's settings"
