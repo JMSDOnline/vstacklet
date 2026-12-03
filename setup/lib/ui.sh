@@ -69,7 +69,6 @@ vstacklet::clean::complete() {
 		vstacklet::log systemctl restart "${service}.service"
 	done
 	[[ -n ${nginx} ]] && rm -rf /etc/apache2 && rm -rf /usr/sbin/apache2
-	iptables-save >/etc/iptables/rules.v4 2>>"${log_file}" || vstacklet::error::display 12
 	unset service services
 }
 
@@ -242,7 +241,7 @@ vstacklet::help::display() {
 	vstacklet::shell::text::white "    Sets the HTTP port for the server."
 	vstacklet::shell::misc::nl
 	vstacklet::shell::text::white " -ioncube, --ioncube"
-	vstacklet::shell::text::white "    Not offered in vStacklet 4.0."
+	vstacklet::shell::text::white "    Not offered in vStacklet 4 yet; see What changed in 4.0 in the README."
 	vstacklet::shell::misc::nl
 	vstacklet::shell::text::white " -mariadb, --mariadb"
 	vstacklet::shell::text::white "    Installs and configures MariaDB."

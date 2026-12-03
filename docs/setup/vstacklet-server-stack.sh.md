@@ -1,13 +1,13 @@
-# vstacklet-server-stack.sh - v4.0.0
+# vstacklet-server-stack.sh - v4.1.0
 
 
 ---
 
-vStacklet 4.0 installs and configures a LEMP stack and WordPress on a fresh Debian 12 (bookworm), Debian 13 (trixie) or Ubuntu 24.04 (noble) server, run as root. Ubuntu 26.04 is not supported yet; the installer refuses it, and every option it does not offer, before making any change. The bootstrap (setup/vstacklet.sh) installs this script as the `vstacklet` command; its functions live in setup/lib/, one file per area, and the loader accepts only the files whose SHA-256 it pins.
+vStacklet 4.1 installs and configures a LEMP stack and WordPress on a fresh Debian 12 (bookworm), Debian 13 (trixie) or Ubuntu 24.04 (noble) server, run as root. Ubuntu 26.04 is not supported yet; the installer refuses it, and every option it does not offer, before making any change. The bootstrap (setup/vstacklet.sh) installs this script as the `vstacklet` command; its functions live in setup/lib/, one file per area, and the loader accepts only the files whose SHA-256 it pins.
 
 ---
 
-vStacklet 4.0 installs and configures the following:
+vStacklet 4.1 installs and configures the following:
 - Nginx from nginx.org, with HTTP/2 and IPv6, and a self-signed certificate on 443 to start with; with -d, a Let's Encrypt certificate from acme.sh (pinned release), by HTTP validation or by DNS validation through Cloudflare
 - PHP 8.3, 8.4 (default) or 8.5 (FPM); with OPcache, and the Memcached, igbinary and Imagick PHP extensions where the release offers them
 - MariaDB from the release's own archive (10.11 on Debian 12 and Ubuntu 24.04, 11.8 on Debian 13), or MySQL 8.4 LTS from MySQL's own signed repository, with a database and user staged for WordPress
@@ -22,7 +22,7 @@ vStacklet 4.0 installs and configures the following:
 
 ---
 
-Options offered in vStacklet 4.0:
+Options offered in vStacklet 4.1:
 
 ---
 
@@ -90,7 +90,7 @@ vstacklet -hn 'server.example.com' -nginx -php '8.4' -mariadb -mariadbU 'db_user
 
 ---
 
-Not offered in vStacklet 4.0 (refused before any change): -ioncube; -postgre and its options; -csf, -csfCf; -hhvm.
+Not offered in vStacklet 4.1 (refused before any change): -ioncube and -postgre with its options, returning in a later 4.x release; -csf, -csfCf and -hhvm, removed.
 
 ---
 
@@ -106,7 +106,7 @@ Rollback: `vstacklet --rollback` lists what it will do and asks before changing 
 
 ---
 
-vStacklet 4.0 is tested on Debian 12, Debian 13 and Ubuntu 24.04 amd64 lab servers; arm64 installs but has not had the same test run yet.
+vStacklet 4.1 is tested on Debian 12, Debian 13 and Ubuntu 24.04 amd64 lab servers; arm64 installs but has not had the same test run yet.
 
 ---
 

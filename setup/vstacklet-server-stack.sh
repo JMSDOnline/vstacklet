@@ -2,16 +2,16 @@
 ##################################################################################
 # <START METADATA>
 # @file_name: vstacklet-server-stack.sh
-# @version: 4.0.0
+# @version: 4.1.0
 # @description: Installs and configures a LEMP stack and WordPress on a fresh Debian 12, Debian 13 or Ubuntu 24.04 server, in one run.
 #
 # @project_name: vstacklet
 #
 # @path: setup/vstacklet-server-stack.sh
 #
-# @brief: vStacklet 4.0 installs and configures a LEMP stack and WordPress on a fresh Debian 12 (bookworm), Debian 13 (trixie) or Ubuntu 24.04 (noble) server, run as root. Ubuntu 26.04 is not supported yet; the installer refuses it, and every option it does not offer, before making any change. The bootstrap (setup/vstacklet.sh) installs this script as the `vstacklet` command; its functions live in setup/lib/, one file per area, and the loader accepts only the files whose SHA-256 it pins.
+# @brief: vStacklet 4.1 installs and configures a LEMP stack and WordPress on a fresh Debian 12 (bookworm), Debian 13 (trixie) or Ubuntu 24.04 (noble) server, run as root. Ubuntu 26.04 is not supported yet; the installer refuses it, and every option it does not offer, before making any change. The bootstrap (setup/vstacklet.sh) installs this script as the `vstacklet` command; its functions live in setup/lib/, one file per area, and the loader accepts only the files whose SHA-256 it pins.
 #
-# vStacklet 4.0 installs and configures the following:
+# vStacklet 4.1 installs and configures the following:
 # - Nginx from nginx.org, with HTTP/2 and IPv6, and a self-signed certificate on 443 to start with; with -d, a Let's Encrypt certificate from acme.sh (pinned release), by HTTP validation or by DNS validation through Cloudflare
 # - PHP 8.3, 8.4 (default) or 8.5 (FPM); with OPcache, and the Memcached, igbinary and Imagick PHP extensions where the release offers them
 # - MariaDB from the release's own archive (10.11 on Debian 12 and Ubuntu 24.04, 11.8 on Debian 13), or MySQL 8.4 LTS from MySQL's own signed repository, with a database and user staged for WordPress
@@ -24,7 +24,7 @@
 # - with -varnish, Varnish 9.1 LTS from the vendor's repository (its key pinned by fingerprint, the 9.1 line pinned) between nginx and the site, on this server only: nginx keeps the public ports and passes every request to Varnish on the loopback address; off by default
 # - with -redis, Redis from the release's archive, listening on this server only (127.0.0.1, and ::1 where the server has IPv6) with a password kept in a root-only file, and PHP's redis extension; off by default
 #
-# Options offered in vStacklet 4.0:
+# Options offered in vStacklet 4.1:
 #
 # | Short | Long | Description |
 # | ----- | ---- | ----------- |
@@ -84,7 +84,7 @@
 # vstacklet -hn 'server.example.com' -nginx -php '8.4' -mariadb -mariadbU 'db_username' -mariadbPw '/root/mariadb-admin.pw' -wr '/var/www/html/vsapp' -wp
 # ```
 #
-# Not offered in vStacklet 4.0 (refused before any change): -ioncube; -postgre and its options; -csf, -csfCf; -hhvm.
+# Not offered in vStacklet 4.1 (refused before any change): -ioncube and -postgre with its options, returning in a later 4.x release; -csf, -csfCf and -hhvm, removed.
 #
 # Let's Encrypt: with -d, the install checks that the name points at this server before its first change (with --dns cloudflare it reads the token and plans the DNS records instead, asking yes before it creates or changes one) and asks for the certificate at the end; when the name does not point here yet it skips the certificate and says so. On a finished install, `vstacklet -tls` gets it later, for the installed site only. acme.sh renews from its own line in root's crontab, through vStacklet's own Cloudflare hook, which keeps the token off every command line; `vstacklet --tls-update` moves acme.sh to the release a later vStacklet pins. The README's Let's Encrypt item has the details, including where the Cloudflare token is kept and how to replace it.
 #
@@ -92,7 +92,7 @@
 #
 # Rollback: `vstacklet --rollback` lists what it will do and asks before changing anything; the README's rollback item says what it removes and what stays. It also works after a release leaves regular support, while its packages are still on the Debian mirrors; once a release has moved to archive.debian.org, it cannot restore the release's package sources, and the server must be rebuilt from a fresh image. A server upgraded to a new release since its install cannot be rolled back.
 #
-# vStacklet 4.0 is tested on Debian 12, Debian 13 and Ubuntu 24.04 amd64 lab servers; arm64 installs but has not had the same test run yet.
+# vStacklet 4.1 is tested on Debian 12, Debian 13 and Ubuntu 24.04 amd64 lab servers; arm64 installs but has not had the same test run yet.
 #
 # Important Links:
 # - :pencil: GITHUB REPO:   https://github.com/JMSDOnline/vstacklet
@@ -194,7 +194,7 @@ vstacklet::gate::system() {
 # <<< vstacklet gate
 # >>> vstacklet modules: the installer's functions live in setup/lib/ (one file per area); the loader trusts only root-owned, non-writable regular files whose SHA-256 matches this list, so a copy and a checkout from different versions never mix. Regenerate the list with developer_resources/pin-modules.sh in the same commit as any module change.
 declare -gar VSTACKLET_MODULES=("core" "ui" "gate" "args" "environment" "apt" "system" "php" "nginx" "varnish" "database" "redis" "phpmyadmin" "wordpress" "tls" "ssh" "ftp" "mail" "rollback" "update" "backup")
-declare -gA VSTACKLET_MODULE_SHA256=([core]="f56afbedc37de14c235cf890926439b6aa526fce3304d346c3de3b3de329ca69" [ui]="b5c4b7fa2e70a58094b64b94f93151d632758119452ed3c7244efc94790588bf" [gate]="58b8d6ce9ae3da5f9cee22f961015de1537408f10b2318188264ccd6776e1c84" [args]="802d1c004ea121f90b6afbeb2f0b6f87b5c462ad7c9a44efb5a1657f20f95b27" [environment]="5944771304a8467ade8ca562f6dc527c40bd28b11f95de375e5f27371e0eb6b4" [apt]="ca17850beddc682606f370e206bececb0b6d02c3d0cd72fdf21c6bc588952d16" [system]="6028b4fca60b573f505876a73e712072ccdd1c690c17cbefcd55ce939f615fec" [php]="e13a9c0cd7140f539a431b5c4fff7123a6ea9469d26453efdfce36bc8fd66051" [nginx]="31f9222b95c4e7010c447d1688804de338fc7f8fc44dfc33dfa0d732fbd5490a" [varnish]="3b0a028f5e35e874ae3cbb3f877a8be54a02df5e2a023f82bc91ea6898f7f6fc" [database]="0e8ad90117467de5a381dc098fb0677303c0d6415062aad8308a82abcd875931" [redis]="69ea36d057b4ba631ca4512f23d3cf42345449c9d6931af0c4a65992e7bc1a33" [phpmyadmin]="5163f4e41e86a240c312a8e4f41f34a1bb107ebc0d16913242a9378f004ec263" [wordpress]="2de9ab20f172de918440f27a8300dbfa9d75c5d83a31373297afdb4f617c6ba9" [tls]="20268c99cbd9c1132ec4115199981d349768a39bf21427d017df0dda110de217" [ssh]="88383e953b3976fb965039b5b21c6669b5f52b8e8fc7dae5140aa3b67818ae82" [ftp]="859e985bc3024321b88d3fb242873f0455289783a6da3bde2112626383d9dd61" [mail]="8dacdf40f992bf80bedf3dbec2ab689484ebd416a9e7df4aa6009a661bb6194a" [rollback]="0c4bdf67cb2fc2fe8c8386d784805b0412087bc850a02733aed68cc295bbb2b5" [update]="b2f41fcb57e3fe07c1eeee40c232afac614f2250650e09afef38635190b5f66a" [backup]="27b0c97350a0aa39afea489f35b2a2de7b437af89b8204aa4463e7d73c0a2f38")
+declare -gA VSTACKLET_MODULE_SHA256=([core]="f56afbedc37de14c235cf890926439b6aa526fce3304d346c3de3b3de329ca69" [ui]="ad6e00b0e309b8035d55b9d49cb5757746ed45ba2f2073f1d59d164424b51f0d" [gate]="58b8d6ce9ae3da5f9cee22f961015de1537408f10b2318188264ccd6776e1c84" [args]="bf0da80414f7dd3a33931b7322d8fbb8b723fc98c6d2b5e06177a24ae47fb672" [environment]="5944771304a8467ade8ca562f6dc527c40bd28b11f95de375e5f27371e0eb6b4" [apt]="ca17850beddc682606f370e206bececb0b6d02c3d0cd72fdf21c6bc588952d16" [system]="6028b4fca60b573f505876a73e712072ccdd1c690c17cbefcd55ce939f615fec" [php]="9fa87106f139af06e60ab1e7dec097c600f023cec017be30164d457755087aa7" [nginx]="0dda342137d6f3adcc733988383530bd30059f1c7f030cbb4ca8c2421c646942" [varnish]="3b0a028f5e35e874ae3cbb3f877a8be54a02df5e2a023f82bc91ea6898f7f6fc" [database]="0e8ad90117467de5a381dc098fb0677303c0d6415062aad8308a82abcd875931" [redis]="69ea36d057b4ba631ca4512f23d3cf42345449c9d6931af0c4a65992e7bc1a33" [phpmyadmin]="5163f4e41e86a240c312a8e4f41f34a1bb107ebc0d16913242a9378f004ec263" [wordpress]="cd01ccc7195c697e3984837b6176b339f54d3e0d322de83d2e6d8bdaf8e37c73" [tls]="20268c99cbd9c1132ec4115199981d349768a39bf21427d017df0dda110de217" [ssh]="88383e953b3976fb965039b5b21c6669b5f52b8e8fc7dae5140aa3b67818ae82" [ftp]="859e985bc3024321b88d3fb242873f0455289783a6da3bde2112626383d9dd61" [mail]="8dacdf40f992bf80bedf3dbec2ab689484ebd416a9e7df4aa6009a661bb6194a" [rollback]="0c4bdf67cb2fc2fe8c8386d784805b0412087bc850a02733aed68cc295bbb2b5" [update]="b2f41fcb57e3fe07c1eeee40c232afac614f2250650e09afef38635190b5f66a" [backup]="eef2c9021234a76d4e3a38c6e366db3520b6fe4055450a0366dde13a91b4ee7e")
 vstacklet::lib::load() {
 	local lib="${vstacklet_base_path}/setup/lib" m f p sum
 	[[ -d ${vstacklet_base_path} ]] || { printf 'vStacklet: %s is missing; restore it with: git clone --branch <branch> https://github.com/JMSDOnline/vstacklet.git %s (the branch you installed from, main if unsure), then run vstacklet again. Nothing was changed.\n' "${vstacklet_base_path}" "${vstacklet_base_path}" >&2; exit 1; }
