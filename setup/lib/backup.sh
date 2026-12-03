@@ -305,7 +305,9 @@ vstacklet::backup::databases() {
 		for n in "${vsb_dbs[@]}"; do
 			found=0
 			if [[ -n ${vsb_engine} ]] && printf '%s\n' "${all}" | grep -qxF -- "${n}"; then vsb_take_dbs+=("${n}") && found=1; fi
-			if [[ -n ${vsb_pg-} ]] && printf '%s\n' "${pgall}" | grep -qxF -- "${n}"; then vsb_take_pgdbs+=("${n}") && found=1; fi
+			if [[ -n ${vsb_pg-} ]] && printf '%s\n' "${pgall}" | grep -qxF -- "${n}"; then
+				case "${n}" in postgres | template0 | template1) ((found)) || vstacklet::backup::die "${n} is PostgreSQL's own database and is never backed up (a restore would have to drop it); move your tables to a database of their own. Nothing was changed." ;; *) vsb_take_pgdbs+=("${n}") && found=1 ;; esac
+			fi
 			((found)) || vstacklet::backup::die "there is no database named ${n}. Nothing was changed."
 		done
 		return 0
@@ -314,7 +316,11 @@ vstacklet::backup::databases() {
 		case "${n}" in information_schema | performance_schema | mysql | sys | vstacklet_check_* | "") continue ;; esac
 		if [[ ${n} =~ ^[A-Za-z0-9_]{1,63}$ ]]; then vsb_take_dbs+=("${n}"); else vstacklet::backup::say "warning: the database '${n}' is left out: its name has characters other than letters, digits and _ (or more than 63); back it up with ${vsb_dump} yourself."; fi
 	done <<<"${all}"
-	# @script-note: PostgreSQL's own databases (postgres, template0, template1) are left out, as MariaDB's and MySQL's are
+	# @script-note: PostgreSQL's own databases (postgres, template0, template1) are left out, as MariaDB's and MySQL's are; tables kept in postgres are named, since they are not in the backup
+	if [[ -n ${vsb_pg-} ]]; then
+		n="$(vstacklet::backup::pgsql "SELECT COUNT(*) FROM pg_class c JOIN pg_namespace s ON s.oid = c.relnamespace WHERE c.relkind IN ('r', 'p') AND c.relpersistence <> 't' AND s.nspname NOT IN ('pg_catalog', 'information_schema') AND s.nspname NOT LIKE 'pg\_toast%';" postgres)"
+		[[ ${n} =~ ^[0-9]+$ ]] && ((n > 0)) && vstacklet::backup::say "warning: PostgreSQL's own database postgres holds ${n} tables, and it is never backed up; move them to a database of their own (runuser -u postgres -- createdb --owner <role> <name>, then pg_dump and load them there)."
+	fi
 	while IFS= read -r n; do
 		case "${n}" in postgres | template0 | template1 | vstacklet_check_* | "") continue ;; esac
 		if [[ ${n} =~ ^[A-Za-z0-9_]{1,63}$ ]]; then vsb_take_pgdbs+=("${n}"); else vstacklet::backup::say "warning: the PostgreSQL database '${n}' is left out: its name has characters other than letters, digits and _; back it up with pg_dump yourself."; fi
@@ -387,7 +393,7 @@ vstacklet::backup::accounts() {
 
 # @script-note: PostgreSQL's roles, other than postgres and its own pg_ roles, as statements that create a role only where it is missing (so a restore never changes an existing role's password), with its password hash and attributes, then the memberships between them; a superuser, replication or BYPASSRLS role is left out and named, as MariaDB's and MySQL's accounts with privileges on every database are
 vstacklet::backup::pgroles() {
-	local list n su rep byp inh cr cd lg cl pw vu a m r
+	local list n su rep byp inh cr cd lg cl pw vu a m r rset
 	local -a kept=()
 	list="$(vstacklet::backup::pgsql "SELECT rolname, rolsuper, rolreplication, rolbypassrls, rolinherit, rolcreaterole, rolcreatedb, rolcanlogin, rolconnlimit, coalesce(rolpassword, '-'), coalesce(to_char(rolvaliduntil AT TIME ZONE 'UTC', 'YYYY-MM-DD HH24:MI:SS'), '-') FROM pg_authid WHERE rolname <> 'postgres' AND rolname !~ '^pg_' ORDER BY 1;")" || return 1
 	while IFS=$'\t' read -r n su rep byp inh cr cd lg cl pw vu; do
@@ -401,14 +407,59 @@ vstacklet::backup::pgroles() {
 		a="$([[ ${lg} == t ]] && echo LOGIN || echo NOLOGIN) $([[ ${inh} == t ]] && echo INHERIT || echo NOINHERIT) $([[ ${cr} == t ]] && echo CREATEROLE || echo NOCREATEROLE) $([[ ${cd} == t ]] && echo CREATEDB || echo NOCREATEDB) CONNECTION LIMIT ${cl}"
 		[[ ${pw} != - ]] && a+=" PASSWORD '${pw}'"
 		[[ ${vu} != - ]] && a+=" VALID UNTIL '${vu}+00'"
+		# @script-note: the role's own settings (ALTER ROLE ... SET), written by PostgreSQL's own quoting and run only when the role is created, so an existing role keeps its own; one that would end the block's quoting is left out and named
+		rset="$(vstacklet::backup::pgsql "SELECT $(vstacklet::backup::pgset_sql "format('ALTER ROLE %I SET %s TO ', r.rolname, kv.k)") FROM pg_db_role_setting t JOIN pg_roles r ON r.oid = t.setrole, LATERAL unnest(t.setconfig) c, LATERAL (SELECT split_part(c, '=', 1) AS k, substr(c, strpos(c, '=') + 1) AS v) kv WHERE t.setdatabase = 0 AND r.rolname = '${n}';")" || return 1
+		# shellcheck disable=SC2016 # PostgreSQL's dollar quote, not a shell expansion
+		if [[ ${rset} == *'$vstacklet$'* ]]; then printf 'pgskipped %s: its settings hold text vStacklet cannot carry; set them again by hand\n' "${n}" >>"${vsb_work}/skipped"; rset=""; fi
 		# shellcheck disable=SC2016 # PostgreSQL's dollar quotes, not shell expansions
-		printf 'DO $vstacklet$ BEGIN IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = %s) THEN CREATE ROLE "%s" WITH %s; END IF; END $vstacklet$;\n' "'${n}'" "${n}" "${a}"
+		printf 'DO $vstacklet$ BEGIN IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = %s) THEN CREATE ROLE "%s" WITH %s; %s END IF; END $vstacklet$;\n' "'${n}'" "${n}" "${a}" "${rset//$'\n'/ }"
 		kept+=("${n}")
 	done <<<"${list}"
-	list="$(vstacklet::backup::pgsql "SELECT r.rolname, m.rolname FROM pg_auth_members am JOIN pg_roles r ON r.oid = am.roleid JOIN pg_roles m ON m.oid = am.member ORDER BY 1, 2;")" || return 1
-	while IFS=$'\t' read -r r m; do
-		[[ " ${kept[*]} " == *" ${r} "* && " ${kept[*]} " == *" ${m} "* ]] && printf 'GRANT "%s" TO "%s";\n' "${r}" "${m}"
+	# @script-note: memberships of a kept role, in another kept role or in one of PostgreSQL's own pg_ roles, with their ADMIN, INHERIT and SET options; a GRANT on an existing membership leaves it as it is
+	list="$(vstacklet::backup::pgsql "SELECT r.rolname, m.rolname, format('GRANT %I TO %I WITH ADMIN %s, INHERIT %s, SET %s;', r.rolname, m.rolname, am.admin_option, am.inherit_option, am.set_option) FROM pg_auth_members am JOIN pg_roles r ON r.oid = am.roleid JOIN pg_roles m ON m.oid = am.member ORDER BY 1, 2;")" || return 1
+	local g
+	while IFS=$'\t' read -r r m g; do
+		[[ " ${kept[*]} " == *" ${m} "* ]] || continue
+		[[ " ${kept[*]} " == *" ${r} "* || ${r} =~ ^pg_[a-z_]{1,60}$ ]] && printf '%s\n' "${g}"
 	done <<<"${list}"
+	return 0
+}
+
+# @script-note: the SQL expression that renders one setting row (kv.k and kv.v) as the end of an ALTER statement whose start is $1: a list setting (search_path, temp_tablespaces) as PostgreSQL stored its list when that is a plain list of names, anything else as one quoted value
+vstacklet::backup::pgset_sql() {
+	printf '%s' "$1 || CASE WHEN kv.k IN ('search_path', 'temp_tablespaces') AND kv.v ~ '^(\"([^\"]|\"\")*\"|[A-Za-z0-9_\$]+)(, *(\"([^\"]|\"\")*\"|[A-Za-z0-9_\$]+))*\$' THEN kv.v ELSE quote_literal(kv.v) END || ';'"
+}
+
+# @script-note: a PostgreSQL database's own settings, comment and grants, which a dump without --create leaves out: ALTER DATABASE ... SET, ALTER ROLE ... IN DATABASE ... SET, COMMENT ON DATABASE and, when its grants are not the default, REVOKE ALL FROM PUBLIC and each grant; run on the restored database after its load
+vstacklet::backup::pgdbprops() {
+	local n="$1"
+	vstacklet::backup::pgsql "SELECT $(vstacklet::backup::pgset_sql "CASE WHEN t.setrole = 0 THEN format('ALTER DATABASE %I SET %s TO ', d.datname, kv.k) ELSE format('ALTER ROLE %I IN DATABASE %I SET %s TO ', r.rolname, d.datname, kv.k) END") FROM pg_db_role_setting t JOIN pg_database d ON d.oid = t.setdatabase LEFT JOIN pg_roles r ON r.oid = t.setrole, LATERAL unnest(t.setconfig) c, LATERAL (SELECT split_part(c, '=', 1) AS k, substr(c, strpos(c, '=') + 1) AS v) kv WHERE d.datname = '${n}';" || return 1
+	vstacklet::backup::pgsql "SELECT format('COMMENT ON DATABASE %I IS %L;', datname, shobj_description(oid, 'pg_database')) FROM pg_database WHERE datname = '${n}' AND shobj_description(oid, 'pg_database') IS NOT NULL;" || return 1
+	vstacklet::backup::pgsql "SELECT format('REVOKE ALL ON DATABASE %I FROM PUBLIC;', datname) FROM pg_database WHERE datname = '${n}' AND datacl IS NOT NULL;" || return 1
+	vstacklet::backup::pgsql "SELECT format('GRANT %s ON DATABASE %I TO %s%s;', a.privilege_type, d.datname, CASE WHEN a.grantee = 0 THEN 'PUBLIC' ELSE quote_ident(pg_get_userbyid(a.grantee)) END, CASE WHEN a.is_grantable THEN ' WITH GRANT OPTION' ELSE '' END) FROM pg_database d, LATERAL aclexplode(d.datacl) a WHERE d.datname = '${n}' AND a.grantee <> d.datdba ORDER BY a.grantee, a.privilege_type;" || return 1
+}
+
+# @script-note: the roles a PostgreSQL database needs (owners of its objects, roles granted on them or on the database, roles with settings in it), other than postgres and PostgreSQL's own pg_ roles, from PostgreSQL's own record of them (pg_shdepend); printed as a comma list, - for none, or ! when one has a name vStacklet does not carry
+vstacklet::backup::pgneeds() {
+	local n="$1" l
+	l="$(vstacklet::backup::pgsql "SELECT DISTINCT r.rolname FROM pg_shdepend d JOIN pg_roles r ON r.oid = d.refobjid WHERE d.refclassid = 'pg_authid'::regclass AND (d.dbid = (SELECT oid FROM pg_database WHERE datname = current_database()) OR (d.dbid = 0 AND d.classid = 'pg_database'::regclass AND d.objid = (SELECT oid FROM pg_database WHERE datname = current_database()))) UNION SELECT r.rolname FROM pg_db_role_setting t JOIN pg_roles r ON r.oid = t.setrole WHERE t.setdatabase = (SELECT oid FROM pg_database WHERE datname = current_database()) ORDER BY 1;" "${n}")" || return 1
+	l="$(grep -vxE 'postgres|pg_[a-z_]+' <<<"${l}" | grep -v '^$')"
+	if [[ -z ${l} ]]; then printf -- '-\n'; elif grep -qvxE '[A-Za-z0-9_]{1,63}' <<<"${l}"; then printf '!\n'; else tr '\n' ',' <<<"${l}" | sed 's/,$//'; printf '\n'; fi
+}
+
+# @script-note: checks that every role PostgreSQL database number $1 needs is on this server or in the backup's roles ($2, the roles file's text); vsb_why says which is missing
+vstacklet::backup::pgneeds_ok() {
+	local needs x
+	vsb_why=""
+	needs="$(sed -n "s/^pgneeds $1 //p" "${vsb_man}")"
+	[[ -z ${needs} || ${needs} == - ]] && return 0
+	[[ ${needs} == '!' ]] && { vsb_why="it needs a role whose name holds characters other than letters, digits and _, which vStacklet's backups do not carry; restore it with pg_restore yourself"; return 1; }
+	for x in ${needs//,/ }; do
+		grep -qF -- "WHERE rolname = '${x}')" <<<"$2" && continue
+		[[ $(vstacklet::backup::pgsql "SELECT count(*) FROM pg_roles WHERE rolname = '${x}';") == 1 ]] && continue
+		vsb_why="it needs the role ${x}, which is not on this server and not in the backup (a superuser or replication role is never in a backup); create it first (runuser -u postgres -- createuser ${x}), then run this again"
+		return 1
+	done
 	return 0
 }
 
@@ -463,12 +514,16 @@ vstacklet::backup::take() {
 		info="$(vstacklet::backup::pgsql "SELECT pg_get_userbyid(datdba), pg_encoding_to_char(encoding), datlocprovider, datcollate, datctype, coalesce(datlocale, '-') FROM pg_database WHERE datname = '${n}';")" || vstacklet::backup::die "cannot read the PostgreSQL database ${n}."
 		IFS=$'\t' read -r owner enc prov coll ctype loc <<<"${info}"
 		[[ ${owner} =~ ^[A-Za-z0-9_]{1,63}$ && ${enc} =~ ^[A-Z0-9_]{1,20}$ && ${prov} =~ ^[cib]$ && ${coll} =~ ^[A-Za-z0-9_.@-]{1,64}$ && ${ctype} =~ ^[A-Za-z0-9_.@-]{1,64}$ && ${loc} =~ ^[A-Za-z0-9_.@-]{1,64}$ ]] || vstacklet::backup::die "the PostgreSQL database ${n} has an owner, encoding or locale this vStacklet does not take (${info//$'\t'/ }); back it up with pg_dump yourself, or leave it out with --backup-db."
-		tables="$(vstacklet::backup::pgsql "SELECT COUNT(*) FROM pg_class c JOIN pg_namespace s ON s.oid = c.relnamespace WHERE c.relkind IN ('r', 'p') AND s.nspname NOT IN ('pg_catalog', 'information_schema') AND s.nspname NOT LIKE 'pg\_toast%';" "${n}")" || vstacklet::backup::die "cannot read the PostgreSQL database ${n}."
+		tables="$(vstacklet::backup::pgsql "SELECT COUNT(*) FROM pg_class c JOIN pg_namespace s ON s.oid = c.relnamespace WHERE c.relkind IN ('r', 'p') AND c.relpersistence <> 't' AND s.nspname NOT IN ('pg_catalog', 'information_schema') AND s.nspname NOT LIKE 'pg\_toast%';" "${n}")" || vstacklet::backup::die "cannot read the PostgreSQL database ${n}."
 		# @script-note: pg_dump's custom format (compressed by pg_dump) in one snapshot, run as postgres with its output on a pipe to gpg, so no plain copy is written
 		(cd / && runuser -u postgres -- "${vsb_pg_bin}/pg_dump" -p "${vsb_pg_port}" -Fc -d "${n}") 2>"${vsb_work}/pgdump.err" | vstacklet::backup::seal >"${part}/pg-${i}.dump.gpg"
 		st=("${PIPESTATUS[@]}")
 		[[ ${st[*]} == "0 0" ]] || vstacklet::backup::die "the dump of the PostgreSQL database ${n} failed (pg_dump and gpg ended with ${st[*]}: $(head -n 2 "${vsb_work}/pgdump.err" | tr '\n' ' ' | cut -c1-200)); nothing was kept from this run."
-		printf 'pgdb %s %s %s %s %s %s %s %s %s\n' "${i}" "${n}" "${tables}" "${owner}" "${enc}" "${prov}" "${coll}" "${ctype}" "${loc}" >>"${part}/manifest" || vstacklet::backup::die "cannot write the manifest."
+		vstacklet::backup::pgdbprops "${n}" | gzip -6 | vstacklet::backup::seal >"${part}/pgdb-${i}.sql.gz.gpg"
+		st=("${PIPESTATUS[@]}")
+		[[ ${st[*]} == "0 0 0" ]] || vstacklet::backup::die "the settings and grants of the PostgreSQL database ${n} could not be read (${st[*]}); nothing was kept from this run."
+		info="$(vstacklet::backup::pgneeds "${n}")" || vstacklet::backup::die "cannot read the roles the PostgreSQL database ${n} needs; nothing was kept from this run."
+		printf 'pgdb %s %s %s %s %s %s %s %s %s\npgneeds %s %s\n' "${i}" "${n}" "${tables}" "${owner}" "${enc}" "${prov}" "${coll}" "${ctype}" "${loc}" "${i}" "${info}" >>"${part}/manifest" || vstacklet::backup::die "cannot write the manifest."
 	done
 	if ((${#vsb_take_pgdbs[@]})); then
 		vstacklet::backup::say "PostgreSQL roles ..."
@@ -623,6 +678,8 @@ vstacklet::backup::load() {
 	while read -r _ x y z; do [[ ${x} =~ ^[0-9]{1,4}$ && ${y} =~ ^[A-Za-z0-9_]{1,64}$ && ${z} =~ ^[0-9]{1,6}\ [a-z0-9_]{1,64}\ [a-z0-9_]{1,64}$ ]] || vstacklet::backup::die "the manifest of ${vsb_set} has a database line this vStacklet does not accept. Nothing was changed."; done < <(grep '^db ' "${vsb_man}")
 	while read -r _ x y z; do [[ ${x} =~ ^[0-9]{1,4}$ && ${z} =~ ^[0-9]+$ ]] || vstacklet::backup::die "the manifest of ${vsb_set} has a folder line this vStacklet does not accept. Nothing was changed."; vstacklet::backup::dirok "${y}" >/dev/null; done < <(grep '^dir ' "${vsb_man}")
 	while read -r _ x y z; do [[ ${x} =~ ^[0-9]{1,4}$ && ${y} =~ ^[A-Za-z0-9_]{1,63}$ && ${z} =~ ^[0-9]{1,6}\ [A-Za-z0-9_]{1,63}\ [A-Z0-9_]{1,20}\ [cib]\ [A-Za-z0-9_.@-]{1,64}\ [A-Za-z0-9_.@-]{1,64}\ [A-Za-z0-9_.@-]{1,64}$ ]] || vstacklet::backup::die "the manifest of ${vsb_set} has a PostgreSQL database line this vStacklet does not accept. Nothing was changed."; done < <(grep '^pgdb ' "${vsb_man}")
+	while read -r _ x y; do [[ ${x} =~ ^[0-9]{1,4}$ && ${y} =~ ^(-|!|[A-Za-z0-9_]{1,63}(,[A-Za-z0-9_]{1,63})*)$ ]] || vstacklet::backup::die "the manifest of ${vsb_set} has a PostgreSQL roles line this vStacklet does not accept. Nothing was changed."; done < <(grep '^pgneeds ' "${vsb_man}")
+	grep -qE '^pgdb [0-9]+ (postgres|template0|template1) ' "${vsb_man}" && vstacklet::backup::die "the manifest of ${vsb_set} names PostgreSQL's own database, which this vStacklet never restores. Nothing was changed."
 	declare -g vsb_set_pg
 	vsb_set_pg="$(sed -n 's/^pg=\([0-9][0-9.]*\).*/\1/p' "${vsb_man}")"
 	vsb_rhost="$(sed -n 's/^rhost //p' "${vsb_man}")"
@@ -653,11 +710,11 @@ vstacklet::backup::pgtrial() {
 	if ! vstacklet::backup::pgsql "CREATE DATABASE \"${vsb_pg_scratch}\" $(vstacklet::backup::pgcreate_opts "$3" "$4" "$5" "$6" "$7");" >/dev/null 2>"${vsb_work}/load.err"; then
 		vsb_why="this server cannot make a database with its encoding $3 and locale $5 ($(head -n 1 "${vsb_work}/load.err" | cut -c1-160))"
 		rc=1
-	elif ! vstacklet::backup::raw "pg-$1.dump.gpg" | "${vsb_pg_bin}/pg_restore" --no-owner --no-acl --single-transaction -f - 2>"${vsb_work}/restore.err" | vstacklet::backup::pgload "${vsb_pg_scratch}" >/dev/null 2>"${vsb_work}/load.err"; then
+	elif ! vstacklet::backup::raw "pg-$1.dump.gpg" | "${vsb_pg_bin}/pg_restore" --no-owner --no-acl --no-subscriptions --single-transaction -f - 2>"${vsb_work}/restore.err" | vstacklet::backup::pgload "${vsb_pg_scratch}" >/dev/null 2>"${vsb_work}/load.err"; then
 		vsb_why="it does not load: $(cat "${vsb_work}/restore.err" "${vsb_work}/load.err" | grep -E 'ERROR|error' | head -n 2 | sed 's/: .*LINE .*//' | tr '\n' ' ' | cut -c1-200)"
 		rc=1
 	else
-		got="$(vstacklet::backup::pgsql "SELECT COUNT(*) FROM pg_class c JOIN pg_namespace s ON s.oid = c.relnamespace WHERE c.relkind IN ('r', 'p') AND s.nspname NOT IN ('pg_catalog', 'information_schema') AND s.nspname NOT LIKE 'pg\_toast%';" "${vsb_pg_scratch}")"
+		got="$(vstacklet::backup::pgsql "SELECT COUNT(*) FROM pg_class c JOIN pg_namespace s ON s.oid = c.relnamespace WHERE c.relkind IN ('r', 'p') AND c.relpersistence <> 't' AND s.nspname NOT IN ('pg_catalog', 'information_schema') AND s.nspname NOT LIKE 'pg\_toast%';" "${vsb_pg_scratch}")"
 		[[ ${got} == "$2" ]] || { vsb_why="it loaded with ${got} tables, the backup took $2"; rc=1; }
 	fi
 	vstacklet::backup::pgsql "DROP DATABASE IF EXISTS \"${vsb_pg_scratch}\" WITH (FORCE);" >/dev/null || rc=1
@@ -767,9 +824,12 @@ vstacklet::backup::check() {
 		else
 			vstacklet::backup::pgscratch_sweep
 			vstacklet::backup::pgnewer "${vsb_set_pg}" "${vsb_pg_version}" && vstacklet::backup::say "note: the backup was taken on PostgreSQL ${vsb_set_pg}, a newer major than this server's ${vsb_pg_version}; a restore here is refused."
-			local owner enc prov coll ctype loc
+			local owner enc prov coll ctype loc pgr=""
+			pgr="$(vstacklet::backup::cat pgroles.sql.gz.gpg 2>/dev/null)"
 			while read -r _ i n t owner enc prov coll ctype loc; do
-				if vstacklet::backup::pgtrial "${i}" "${t}" "${enc}" "${prov}" "${coll}" "${ctype}" "${loc}"; then vstacklet::backup::say "ok: PostgreSQL database ${n} loads into a scratch database with all ${t} tables."; else vstacklet::backup::say "fail: PostgreSQL database ${n}: ${vsb_why}."; fails=$((fails + 1)); fi
+				if ! vstacklet::backup::pgneeds_ok "${i}" "${pgr}"; then vstacklet::backup::say "fail: PostgreSQL database ${n}: ${vsb_why}."; fails=$((fails + 1)); continue; fi
+				if ! vstacklet::backup::cat "pgdb-${i}.sql.gz.gpg" >/dev/null 2>&1; then vstacklet::backup::say "fail: PostgreSQL database ${n}: its settings and grants do not decrypt."; fails=$((fails + 1)); continue; fi
+				if vstacklet::backup::pgtrial "${i}" "${t}" "${enc}" "${prov}" "${coll}" "${ctype}" "${loc}"; then vstacklet::backup::say "ok: PostgreSQL database ${n} loads into a scratch database with all ${t} tables, and every role it needs is here or in the backup."; else vstacklet::backup::say "fail: PostgreSQL database ${n}: ${vsb_why}."; fails=$((fails + 1)); fi
 			done < <(grep '^pgdb ' "${vsb_man}")
 		fi
 		if acc="$(vstacklet::backup::cat pgroles.sql.gz.gpg)"; then
@@ -836,12 +896,12 @@ vstacklet::backup::restore() {
 		if vstacklet::backup::pgnewer "${vsb_set_pg}" "${vsb_pg_version}"; then vstacklet::backup::die "${vsb_set} was taken on PostgreSQL ${vsb_set_pg}, a newer major than this server's ${vsb_pg_version}; its dumps may not load into it. Restore it on a server with the same or a newer major. Nothing was changed."; fi
 		pghave="$(vstacklet::backup::pgsql 'SELECT datname FROM pg_database ORDER BY 1;')" || vstacklet::backup::die "cannot list the PostgreSQL databases. Nothing was changed."
 		pgroles="$(vstacklet::backup::cat pgroles.sql.gz.gpg)" || vstacklet::backup::die "the PostgreSQL roles of ${vsb_set} do not decrypt. Nothing was changed."
-		# @script-note: each database is created with its owner, so the owner must be a role here or one the backup brings (a superuser is never in a backup)
+		# @script-note: each database is created with its owner and loaded with its objects' owners and grants, so every role it needs must be here or come with the backup (a superuser is never in a backup); checked before any change
 		for n in "${pgdbs[@]}"; do
-			read -r _ n _ owner _ <<<"${n}"
-			[[ ${owner} == postgres ]] && continue
-			[[ $(vstacklet::backup::pgsql "SELECT count(*) FROM pg_roles WHERE rolname = '${owner}';") == 1 ]] && continue
-			grep -qF -- "WHERE rolname = '${owner}')" <<<"${pgroles}" || vstacklet::backup::die "the PostgreSQL database ${n} belongs to the role ${owner}, which is not on this server and not in the backup (a superuser or replication role is never in a backup); create it first (runuser -u postgres -- createuser ${owner}), then restore again. Nothing was changed."
+			read -r i n _ owner _ <<<"${n}"
+			if [[ ${owner} != postgres && $(vstacklet::backup::pgsql "SELECT count(*) FROM pg_roles WHERE rolname = '${owner}';") != 1 ]] && ! grep -qF -- "WHERE rolname = '${owner}')" <<<"${pgroles}"; then vstacklet::backup::die "the PostgreSQL database ${n} belongs to the role ${owner}, which is not on this server and not in the backup (a superuser or replication role is never in a backup); create it first (runuser -u postgres -- createuser ${owner}), then restore again. Nothing was changed."; fi
+			vstacklet::backup::pgneeds_ok "${i}" "${pgroles}" || vstacklet::backup::die "the PostgreSQL database ${n}: ${vsb_why}. Nothing was changed."
+			vstacklet::backup::cat "pgdb-${i}.sql.gz.gpg" >/dev/null 2>&1 || vstacklet::backup::die "the settings and grants of the PostgreSQL database ${n} in ${vsb_set} do not decrypt. Nothing was changed."
 		done
 		vstacklet::backup::pgscratch_sweep
 	fi
@@ -927,7 +987,7 @@ vstacklet::backup::restore() {
 	if ((${#pgdbs[@]})); then
 		before="$(vstacklet::backup::pgsql "SELECT count(*) FROM pg_roles;")"
 		# @script-note: an error here may quote a password hash, so only its first words are shown
-		vstacklet::backup::cat pgroles.sql.gz.gpg | vstacklet::backup::pgload postgres >/dev/null 2>"${vsb_work}/load.err" || vstacklet::backup::die "the PostgreSQL roles did not load ($(grep -oE 'ERROR: +[a-z ]{1,40}' "${vsb_work}/load.err" | head -n 1)); the databases above are restored."
+		{ printf 'SET log_min_error_statement = panic;\n'; vstacklet::backup::cat pgroles.sql.gz.gpg; } | vstacklet::backup::pgload postgres >/dev/null 2>"${vsb_work}/load.err" || vstacklet::backup::die "the PostgreSQL roles did not load ($(grep -oE 'ERROR: +[a-z ]{1,40}' "${vsb_work}/load.err" | head -n 1)); the databases above are restored."
 		after="$(vstacklet::backup::pgsql "SELECT count(*) FROM pg_roles;")"
 		vstacklet::backup::say "PostgreSQL roles: $((after - before)) created; existing roles kept their passwords."
 		grep '^pgskipped ' "${vsb_man}" | while IFS= read -r m; do m="${m#pgskipped }" && vstacklet::backup::say "note: PostgreSQL role ${m%%: *} was not in the backup: ${m#*: }."; done
@@ -938,6 +998,7 @@ vstacklet::backup::restore() {
 		vstacklet::backup::pgsql "DROP DATABASE IF EXISTS \"${n}\" WITH (FORCE);" >/dev/null || vstacklet::backup::die "cannot drop the PostgreSQL database ${n}."
 		vstacklet::backup::pgsql "CREATE DATABASE \"${n}\" OWNER \"${owner}\" $(vstacklet::backup::pgcreate_opts "${enc}" "${prov}" "${coll}" "${ctype}" "${loc}");" >/dev/null 2>"${vsb_work}/load.err" || vstacklet::backup::die "cannot create the PostgreSQL database ${n}: $(head -n 1 "${vsb_work}/load.err" | cut -c1-200)."
 		vstacklet::backup::raw "pg-${i}.dump.gpg" | "${vsb_pg_bin}/pg_restore" --single-transaction -f - 2>"${vsb_work}/restore.err" | vstacklet::backup::pgload "${n}" >/dev/null 2>"${vsb_work}/load.err" || vstacklet::backup::die "the PostgreSQL database ${n} did not load: $(cat "${vsb_work}/restore.err" "${vsb_work}/load.err" | grep -E 'ERROR|error' | head -n 2 | sed 's/: .*LINE .*//' | tr '\n' ' ' | cut -c1-200)."
+		vstacklet::backup::cat "pgdb-${i}.sql.gz.gpg" | vstacklet::backup::pgload postgres >/dev/null 2>"${vsb_work}/load.err" || vstacklet::backup::die "the settings and grants of the PostgreSQL database ${n} did not load: $(grep -E 'ERROR' "${vsb_work}/load.err" | head -n 1 | cut -c1-200); its tables are restored."
 	done
 	for d in "${dirs[@]}"; do
 		i="${d%% *}" d="${d#* }"

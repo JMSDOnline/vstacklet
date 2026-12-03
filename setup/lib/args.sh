@@ -532,6 +532,10 @@ vstacklet::args::password_file() {
 	if [[ ! ${pw} =~ ${re} ]]; then
 		vstacklet::shell::text::error "option '$1': the password in ${f} must be 8 to 128 characters from letters, digits and ! # % * + , . : ; = ? @ ^ _ ~ - on its first line. Nothing was changed." && exit 1
 	fi
+	# @script-note: PostgreSQL stores a password written as md5 and 32 hex digits as a hash as it stands, which no sign-in could then match
+	if [[ $3 == postgresql_password && ${pw} =~ ^md5[0-9a-f]{32}$ ]]; then
+		vstacklet::shell::text::error "option '$1': the password in ${f} has the form of an md5 hash, which PostgreSQL would store as a hash, not as a password; choose another password. Nothing was changed." && exit 1
+	fi
 	declare -g "$3=${pw}"
 }
 
