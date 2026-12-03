@@ -17,7 +17,7 @@ vStacklet 4.0 installs and configures the following:
 - with -pma, phpMyAdmin 5.2.3 from its upstream release (checked against its pinned SHA-256 and signing key), answering on this server only (127.0.0.1:8306) and reached through an SSH tunnel, with cookie login and no stored password
 - with -ftp, an FTPS server (vsftpd from the release's archive) that requires TLS for every login and transfer, with one login kept to the web root; off by default
 - with -sendmail, sendmail from the release's archive, listening on this server only (127.0.0.1), so the server can send its own mail; mail for root goes to the -e address
-- with -redis, Redis from the release's archive, listening on this server only (127.0.0.1 and ::1) with a password kept in a root-only file, and PHP's redis extension; off by default
+- with -redis, Redis from the release's archive, listening on this server only (127.0.0.1, and ::1 where the server has IPv6) with a password kept in a root-only file, and PHP's redis extension; off by default
 
 ---
 
@@ -58,8 +58,8 @@ Options offered in vStacklet 4.0:
 | -ftpU | --ftp_user | the FTPS login's name (not a server account: no SSH or shell) |
 | -ftpPw | --ftp_password | a file holding the login's password (owned by root, mode 600 or 400, in a folder only root can change); left out, one is generated into /root/vstacklet-ftp.pw |
 | -ftpP | --ftp_port | the FTPS port (default 21); transfers use ports 40000 to 40099 |
-| -redis | --redis | Redis on this server only (127.0.0.1 and ::1, port 6379) with a password every client gives, and PHP's redis extension; off by default; sets vm.overcommit_memory to 1, as Redis advises |
-| -redisP | --redis_port | Redis's port on the loopback address (default 6379) |
+| -redis | --redis | Redis on this server only (127.0.0.1, and ::1 where the server has IPv6; port 6379) with a password every client gives, and PHP's redis extension; off by default; sets vm.overcommit_memory to 1, as Redis advises |
+| -redisP | --redis_port | Redis's port on the loopback address (1024 to 65535; default 6379) |
 | -redisPw | --redis_password | a file holding Redis's password (owned by root, mode 600 or 400); left out, one is generated into /etc/vstacklet/redis/redis.conf (root only) |
 | -sendmail | --sendmail | sendmail on this server only (127.0.0.1, ports 25 and 587), so the server can send its own mail; mail for root goes to the -e address; off by default (needs -e, and a fully qualified hostname, from -hn or the server's own) |
 | -sendmailP | --sendmail_port | sendmail's submission port on 127.0.0.1 (default 587); the firewall opens nothing for it |
