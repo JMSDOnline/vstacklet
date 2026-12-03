@@ -28,7 +28,7 @@ vstacklet::args::info() {
 # | ----- | -------------------------- | ------------------------------------------
 # | -h    | --help                     | show help
 # | -V    | --version                  | show version
-# | -e    | --email                    | optional with -d or -tls: the Let's Encrypt account's contact address
+# | -e    | --email                    | with -d or -tls: the Let's Encrypt account's contact address (optional); with -sendmail: where mail for root goes (needed)
 # | -ftp  | --ftp                      | an FTPS server (FTP with TLS required), one login kept to the web root; needs -nginx and -ftpU
 # | -ftpP | --ftp_port                 | the FTPS port (default 21)
 # | -ftpU | --ftp_user                 | the FTPS login's name (not a server account)
@@ -55,8 +55,8 @@ vstacklet::args::info() {
 # | -pma | --phpmyadmin                | phpMyAdmin on this server only (127.0.0.1:8306, through an SSH tunnel); needs -nginx and -mariadb or -mysql
 # | -csf | --csf                       | refused: CSF is no longer supported
 # | -csfCf | --csf_cloudflare          | refused: CSF is no longer supported
-# | -sendmail | --sendmail              | not offered in 4.0
-# | -sendmailP | --sendmail_port        | not offered in 4.0
+# | -sendmail | --sendmail              | sendmail on this server only (127.0.0.1, ports 25 and 587); needs -e and a fully qualified hostname
+# | -sendmailP | --sendmail_port        | sendmail's submission port on 127.0.0.1 (default 587)
 # | --dns | --dns_provider             | cloudflare: validate through Cloudflare's DNS (API token read without echo)
 # | --dns-proxied |                    | with --dns cloudflare: records vStacklet creates are proxied
 # | --tls-staging |                    | a test certificate from Let's Encrypt's staging CA
@@ -80,7 +80,7 @@ vstacklet::args::process() {
 	# it is stored. Numbers are checked as text before any integer assignment, so a value is never evaluated as
 	# arithmetic (bash evaluates the value of an integer variable, which can run commands).
 	# @script-note: the database accounts and their passwords come from the options only, never from the caller's environment
-	unset -v mariadb_user mariadb_password mariadb_password_file mariadb_port mysql_user mysql_password mysql_password_file mysql_port ftp ftp_user ftp_password ftp_password_file ftp_port
+	unset -v mariadb_user mariadb_password mariadb_password_file mariadb_port mysql_user mysql_password mysql_password_file mysql_port ftp ftp_user ftp_password ftp_password_file ftp_port sendmail sendmail_port
 	while [[ $# -gt 0 ]]; do
 		case "${1}" in
 		-V | --version)
@@ -248,10 +248,14 @@ vstacklet::args::process() {
 			vstacklet::args::not_yet "$1"
 			;;
 		-sendmail | --sendmail)
-			vstacklet::args::not_yet "$1"
+			declare -gi sendmail="1"
+			shift
 			;;
 		-sendmailP | --sendmail_port)
-			vstacklet::args::not_yet "$1"
+			vstacklet::args::need_value "$1" $# "${2-}"
+			vstacklet::args::port "$1" "$2"
+			declare -gi sendmail_port=$((10#$2))
+			shift 2
 			;;
 		--dns | --dns_provider)
 			vstacklet::args::need_value "$1" $# "${2-}"
@@ -307,7 +311,9 @@ vstacklet::args::process() {
 	[[ -n ${mariadb_password_file-} && -z ${mariadb_user-} ]] && vstacklet::shell::text::error "-mariadbPw names the file holding the admin account's password; name the account with -mariadbU. Nothing was changed." && exit 1
 	[[ -z ${mysql} && -n ${mysql_user-}${mysql_password_file-}${mysql_port-} ]] && vstacklet::shell::text::error "-mysqlU, -mysqlPw and -mysqlP set up MySQL; add -mysql, or leave them out. Nothing was changed." && exit 1
 	[[ -n ${mysql_password_file-} && -z ${mysql_user-} ]] && vstacklet::shell::text::error "-mysqlPw names the file holding the admin account's password; name the account with -mysqlU. Nothing was changed." && exit 1
-	[[ -n ${sendmail} && -z ${email} ]] && vstacklet::shell::text::error "an email is needed to register the server aliases. please set an email with \`-e your@email.com\`." && exit 1
+	# @script-note: sendmail (4.x): -sendmail sends mail for root to the -e address; -sendmailP only with it
+	[[ -z ${sendmail-} && -n ${sendmail_port-} ]] && vstacklet::shell::text::error "-sendmailP sets sendmail's submission port; add -sendmail, or leave it out. Nothing was changed." && exit 1
+	[[ -n ${sendmail-} && -z ${email} ]] && vstacklet::shell::text::error "-sendmail sends mail for root to the address -e names; add -e with your address (for example -e you@example.com). Nothing was changed." && exit 1
 	if [[ -n ${wordpress} ]]; then
 		[[ (-z ${mariadb}) && (-z ${mysql}) && (-z ${postgresql}) ]] && vstacklet::shell::text::error "WordPress requires a database to be installed." && exit 1
 		[[ (-z ${nginx}) && (-z ${varnish}) ]] && vstacklet::shell::text::error "WordPress requires a webserver to be installed." && exit 1
@@ -321,7 +327,8 @@ vstacklet::args::process() {
 	[[ -n ${ftp-} && -z ${nginx} ]] && vstacklet::shell::text::error "-ftp's login works in the site's web root, served by Nginx; add -nginx. Nothing was changed." && exit 1
 	# @script-note: Let's Encrypt (4.x): -d names the site and asks for its certificate; the other TLS options only with it
 	[[ -n ${domain} && -z ${nginx} ]] && vstacklet::shell::text::error "-d sets up the site and its certificate in Nginx; add -nginx. Nothing was changed." && exit 1
-	[[ -z ${domain} && -n ${email}${tls_dns}${tls_proxied}${tls_staging} ]] && vstacklet::shell::text::error "-e, --dns, --dns-proxied and --tls-staging set up the Let's Encrypt certificate; add -d with the site's name, or leave them out. Nothing was changed." && exit 1
+	[[ -z ${domain} && -z ${sendmail-} && -n ${email} ]] && vstacklet::shell::text::error "-e gives Let's Encrypt (with -d) and sendmail (with -sendmail) your address; add -d with the site's name or -sendmail, or leave it out. Nothing was changed." && exit 1
+	[[ -z ${domain} && -n ${tls_dns}${tls_proxied}${tls_staging} ]] && vstacklet::shell::text::error "--dns, --dns-proxied and --tls-staging set up the Let's Encrypt certificate; add -d with the site's name, or leave them out. Nothing was changed." && exit 1
 	[[ -n ${tls_proxied} && ${tls_dns} != "cloudflare" ]] && vstacklet::shell::text::error "--dns-proxied sets up the records vStacklet makes at Cloudflare; use it with --dns cloudflare. Nothing was changed." && exit 1
 	# @script-note: PHP is the default version unless -php names one; only an exact version in the tested range is accepted
 	[[ -z ${php} ]] && declare -g php="${DEFAULT_PHP}"
@@ -343,6 +350,7 @@ vstacklet::args::process() {
 		[[ -z ${port} && ${name} == "ftp_port" && -n ${ftp-} ]] && port=21
 		[[ -z ${port} && ${name} == "mariadb_port" && -n ${mariadb} ]] && port=3306
 		[[ -z ${port} && ${name} == "mysql_port" && -n ${mysql} ]] && port=3306
+		[[ -z ${port} && ${name} == "sendmail_port" && -n ${sendmail-} ]] && port=587
 		[[ -z ${port} ]] && continue
 		if [[ -n ${port_owner[${port}]} ]]; then
 			vstacklet::shell::text::error "port ${port} is set for both ${port_owner[${port}]} and ${name}; each service needs its own port." && exit 1
@@ -352,6 +360,10 @@ vstacklet::args::process() {
 	# @script-note: -pma serves phpMyAdmin on 127.0.0.1:8306, so no other option may take that port
 	if [[ -n ${phpmyadmin} && -n ${port_owner[8306]} ]]; then
 		vstacklet::shell::text::error "port 8306 is set for ${port_owner[8306]}, but -pma serves phpMyAdmin there (on this server only); choose another port. Nothing was changed." && exit 1
+	fi
+	# @script-note: -sendmail's sendmail also listens on port 25 (on 127.0.0.1), so no other option may take it
+	if [[ -n ${sendmail-} && -n ${port_owner[25]} ]]; then
+		vstacklet::shell::text::error "port 25 is set for ${port_owner[25]}, but -sendmail's sendmail listens there (on this server only); choose another port. Nothing was changed." && exit 1
 	fi
 	# @script-note: -ftp takes ports 40000 to 40099 for transfers, so no other option may set one of them
 	if [[ -n ${ftp-} ]]; then

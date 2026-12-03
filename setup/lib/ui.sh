@@ -61,7 +61,7 @@ vstacklet::clean::complete() {
 	[[ -n ${mysql} ]] && services+=("mysql")
 	[[ -n ${mariadb} ]] && services+=("mariadb")
 	[[ -n ${postgresql} ]] && services+=("postgresql")
-	[[ -n ${sendmail} ]] && services+=("sendmail")
+	[[ -n ${sendmail-} ]] && services+=("sendmail")
 	#services+=("sshd")
 	rm -rf "${vstacklet_base_path}/setup_temp"
 	for service in "${services[@]}"; do
@@ -99,6 +99,7 @@ vstacklet::message::complete() {
 	vstacklet::shell::text::white " - SSH port: ${ssh_port:-22}"
 	[[ -n ${phpmyadmin-} ]] && vstacklet::shell::text::white " - phpMyAdmin: on this server only; from your computer: ssh -L 8306:127.0.0.1:8306${ssh_port:+ -p ${ssh_port}} you@your-server, then open http://localhost:8306/"
 	[[ -n ${ftp-} ]] && vstacklet::shell::text::white " - FTPS: login ${ftp_user} on port ${ftp_port:-21}, explicit FTP over TLS; certificate SHA-256 fingerprint ${vs_ftp_fingerprint:-unknown}"
+	[[ -n ${sendmail-} ]] && vstacklet::shell::text::white " - sendmail: on this server only (127.0.0.1, ports 25 and ${sendmail_port:-587}); mail for root goes to ${email}"
 	# @script-note: a vendor key that expires within 90 days, repeated from the package check so it is seen
 	if [[ ${vs_key_expiry[0]+x} ]]; then
 		local k
@@ -203,7 +204,7 @@ vstacklet::help::display() {
 	vstacklet::shell::text::white "    With --dns cloudflare: the records vStacklet creates are proxied through Cloudflare (orange cloud) instead of DNS only."
 	vstacklet::shell::misc::nl
 	vstacklet::shell::text::white " -e, --email ADDRESS"
-	vstacklet::shell::text::white "    Optional, with -d or -tls: the contact address of the Let's Encrypt account, sent to Let's Encrypt only."
+	vstacklet::shell::text::white "    With -d or -tls (optional): the contact address of the Let's Encrypt account. With -sendmail (needed): the address mail for root goes to."
 	vstacklet::shell::misc::nl
 	vstacklet::shell::text::white " --tls-staging"
 	vstacklet::shell::text::white "    With -d or -tls: a test certificate from Let's Encrypt's staging CA (not trusted by browsers), to try the setup without production limits."
@@ -275,10 +276,10 @@ vstacklet::help::display() {
 	vstacklet::shell::text::white "    Installs and configures PHP."
 	vstacklet::shell::misc::nl
 	vstacklet::shell::text::white " -sendmail, --sendmail"
-	vstacklet::shell::text::white "    Not offered in vStacklet 4.0."
+	vstacklet::shell::text::white "    Installs sendmail, listening on this server only (127.0.0.1, ports 25 and 587), so the server can send its own mail; mail for root goes to the -e address. Needs -e and a fully qualified hostname (-hn)."
 	vstacklet::shell::misc::nl
 	vstacklet::shell::text::white " -sendmailP, --sendmail_port"
-	vstacklet::shell::text::white "    Not offered in vStacklet 4.0."
+	vstacklet::shell::text::white "    Sets sendmail's submission port on 127.0.0.1 (default 587); the firewall opens nothing for it."
 	vstacklet::shell::misc::nl
 	vstacklet::shell::text::white " -ssh, --ssh_port"
 	vstacklet::shell::text::white "    Sets the SSH port."

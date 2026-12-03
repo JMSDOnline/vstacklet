@@ -125,6 +125,8 @@ vstacklet::gate::install() {
 	fi
 	# @script-note: -ftp: an FTP server, its ports or its paths already on the server stop the install here; then the warning, read before the owner's go
 	[[ -n ${ftp-} ]] && vstacklet::ftp::gate
+	# @script-note: -sendmail: another mail server, sendmail's accounts, folders or ports, or a hostname that is not fully qualified stop the install here; then the notice, read before the owner's go
+	[[ -n ${sendmail-} ]] && vstacklet::sendmail::gate
 	local t why
 	for t in gpg curl; do
 		command -v "${t}" >/dev/null 2>&1 || vstacklet::gate::refuse "${t} is not installed on this server; install it with apt-get install ${t}, then run vstacklet again."

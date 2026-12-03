@@ -177,15 +177,6 @@ vstacklet::error::display() {
 		61) error="failed to modify the Redis configuration file." ;;
 		62) error="failed to restart Redis service." ;;
 		63) error="failed to set the Redis password." ;;
-		# vstacklet::sendmail::install (35)
-		88) error="failed to install sendmail dependencies." ;;
-		89) error="failed to edit aliases file." ;;
-		90) error="failed to edit sendmail.cf file." ;;
-		91) error="failed to edit main.cf file." ;;
-		92) error="failed to edit master.cf file." ;;
-		93) error="failed to create sasl_passwd file." ;;
-		94) error="postmap failed." ;;
-		95) error="failed to source new aliases." ;;
 		# vstacklet::wordpress::install (36)
 		96) error="failed to download WordPress." ;;
 		97) error="failed to extract WordPress." ;;

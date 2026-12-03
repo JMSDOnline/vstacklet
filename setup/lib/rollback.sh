@@ -8,11 +8,11 @@
 # @return_code: 1 - the record could not be written; nothing was changed.
 ################################################################################
 vstacklet::rollback::paths() {
-	printf '%s\n' /etc/vstacklet /etc/nginx /etc/nginx-pre-vstacklet /etc/systemd/system/nginx.service.d /etc/php /etc/mysql /var/lib/mysql /var/lib/mysql-files /var/lib/mysql-keyring /var/log/mysql /etc/varnish /etc/redis /var/lib/redis /etc/postgresql /var/lib/postgresql /etc/phpmyadmin /usr/share/phpmyadmin /opt/phpmyadmin /var/lib/phpmyadmin /etc/iptables /etc/fail2ban /var/lib/fail2ban /etc/vsftpd.conf /etc/vsftpd.chroot_list /etc/vsftpd /etc/systemd/system/vsftpd.service.d /etc/pam.d/vstacklet-ftp /var/log/vsftpd.log /root/vstacklet-ftp.pw /srv/ftp /run/vsftpd /etc/mail /root/.my.cnf /root/.acme.sh /root/acme.sh /usr/local/bin/wp /var/www /usr/share/keyrings/nginx-archive-keyring.gpg /usr/share/keyrings/redis-archive-keyring.gpg
+	printf '%s\n' /etc/vstacklet /etc/nginx /etc/nginx-pre-vstacklet /etc/systemd/system/nginx.service.d /etc/php /etc/mysql /var/lib/mysql /var/lib/mysql-files /var/lib/mysql-keyring /var/log/mysql /etc/varnish /etc/redis /var/lib/redis /etc/postgresql /var/lib/postgresql /etc/phpmyadmin /usr/share/phpmyadmin /opt/phpmyadmin /var/lib/phpmyadmin /etc/iptables /etc/fail2ban /var/lib/fail2ban /etc/vsftpd.conf /etc/vsftpd.chroot_list /etc/vsftpd /etc/systemd/system/vsftpd.service.d /etc/pam.d/vstacklet-ftp /var/log/vsftpd.log /root/vstacklet-ftp.pw /srv/ftp /run/vsftpd /etc/mail /var/spool/mqueue /var/spool/mqueue-client /var/lib/sendmail /etc/aliases /etc/mailname /root/.my.cnf /root/.acme.sh /root/acme.sh /usr/local/bin/wp /var/www /usr/share/keyrings/nginx-archive-keyring.gpg /usr/share/keyrings/redis-archive-keyring.gpg
 }
 
 vstacklet::rollback::files() {
-	printf '%s\n' /etc/hosts /etc/hostname /etc/ssh/sshd_config /root/.bashrc /root/.profile
+	printf '%s\n' /etc/hosts /etc/hostname /etc/ssh/sshd_config /root/.bashrc /root/.profile /etc/aliases
 }
 
 # @script-note: the apt sources the record keeps and the rollback restores; one list, so the record, the plan and the restore cannot drift
@@ -223,7 +223,7 @@ vstacklet::rollback::needed() {
 }
 vstacklet::rollback::plan() {
 	local -x LC_ALL=C
-	local - p out size
+	local - p u out size
 	set -o pipefail
 	local b=/root/vstacklet/baseline
 	local -a added=() lost=()
@@ -247,6 +247,15 @@ vstacklet::rollback::plan() {
 		p="$(getent passwd ftp | cut -d: -f3,6)"
 		[[ ${p%%:*} =~ ^[0-9]+$ && ${p#*:} == /srv/ftp ]] && ((${p%%:*} < 1000)) && rb_ftp_uid="${p%%:*}"
 		grep -qx 'ftp_system_group=absent' /etc/vstacklet/ftp/state && rb_ftp_group="1"
+	fi
+	# @script-note: -sendmail: the sendmail package adds the system users smmta and smmsp, and its purge removes them on the tested releases; they count as the package's only when -sendmail's state file says they were absent before (the gate refuses them) and each is still a system account with sendmail's home
+	declare -ga rb_sm_users=()
+	if [[ -f /etc/vstacklet/sendmail/state && ! -L /etc/vstacklet/sendmail/state ]]; then
+		for p in smmta smmsp; do
+			grep -qx "${p}=absent" /etc/vstacklet/sendmail/state || continue
+			u="$(getent passwd "${p}" | cut -d: -f3,6)"
+			[[ ${u%%:*} =~ ^[0-9]+$ && ${u#*:} == /var/lib/sendmail ]] && ((${u%%:*} < 1000)) && rb_sm_users+=("${p}:${u%%:*}")
+		done
 	fi
 	local -a cand=() need=()
 	mapfile -t added < <(comm -13 <(sort -u "${b}/packages") <(vstacklet::rollback::installed))
@@ -323,6 +332,7 @@ vstacklet::rollback::plan() {
 	[[ -n ${rb_pma_pool} ]] && vstacklet::shell::text::white " - remove phpMyAdmin's PHP pool ${rb_pma_pool}"
 	[[ -n ${rb_pma_user} ]] && vstacklet::shell::text::white " - remove the system user ${rb_pma_user} (and its group) that -pma created for phpMyAdmin's PHP pool"
 	[[ -n ${rb_ftp_uid} ]] && vstacklet::shell::text::white " - remove the system user ftp (and its group), which the vsftpd package added for -ftp, if removing the package leaves it"
+	((${#rb_sm_users[@]})) && vstacklet::shell::text::white " - remove the system users smmta and smmsp (and their groups), which the sendmail package added for -sendmail, if removing the package leaves them"
 	for p in "${rb_paths[@]}"; do
 		size="$(du -sh -- "${p}" 2>/dev/null | cut -f1)"
 		case "${p}" in
@@ -349,6 +359,7 @@ vstacklet::rollback::restore() {
 	vstacklet::rollback::check || { vstacklet::shell::text::error "the install record changed after it was checked; nothing was changed." && return 1; }
 	# @script-note: -pma's user and pool, taken once from the plan: the state file goes with /etc/vstacklet below, and later plans are recomputed
 	local pma_user="${rb_pma_user-}" pma_uid="${rb_pma_uid-}" pma_pool="${rb_pma_pool-}" ftp_uid="${rb_ftp_uid-}" ftp_group="${rb_ftp_group-}"
+	local -a sm_users=("${rb_sm_users[@]}")
 	vstacklet::shell::text::white "finishing any interrupted package operation ..."
 	local dpkg_err re_out dpkg_rc=0 lock_msg="another package operation is running (apt or dpkg holds its lock); wait for it to finish, then run vstacklet --rollback again. Nothing was changed."
 	local -a reinst=() reinst_added=()
@@ -496,6 +507,13 @@ vstacklet::rollback::restore() {
 		if userdel ftp >/dev/null 2>&1; then vstacklet::shell::text::white " - the system user ftp removed"; else rc=1 && vstacklet::shell::text::warning "could not remove the system user ftp; remove it with: userdel ftp"; fi
 	fi
 	if [[ -n ${ftp_uid} && -n ${ftp_group} ]] && getent group ftp >/dev/null 2>&1 && [[ -z $(getent group ftp | cut -d: -f4) ]]; then groupdel ftp >/dev/null 2>&1 || { rc=1 && vstacklet::shell::text::warning "could not remove the group ftp; remove it with: groupdel ftp"; }; fi
+	# @script-note: after the purge, which removes smmta and smmsp on the tested releases; a user is removed only while its uid is the one the plan read
+	for p in "${sm_users[@]}"; do
+		if [[ $(getent passwd "${p%%:*}" | cut -d: -f3) == "${p#*:}" ]]; then
+			if userdel "${p%%:*}" >/dev/null 2>&1; then vstacklet::shell::text::white " - the system user ${p%%:*} removed"; else rc=1 && vstacklet::shell::text::warning "could not remove the system user ${p%%:*}; remove it with: userdel ${p%%:*}"; fi
+		fi
+		if getent group "${p%%:*}" >/dev/null 2>&1 && [[ -z $(getent group "${p%%:*}" | cut -d: -f4) ]]; then groupdel "${p%%:*}" >/dev/null 2>&1 || { rc=1 && vstacklet::shell::text::warning "could not remove the group ${p%%:*}; remove it with: groupdel ${p%%:*}"; }; fi
+	done
 	for p in "${rb_files[@]}"; do
 		if [[ ${p} == /etc/ssh/sshd_config ]] && ! sshd -t -f "${b}/files${p//\//_}" >/dev/null 2>&1; then
 			vstacklet::shell::text::warning "the recorded ${p} does not pass sshd -t here; the current one is kept."
