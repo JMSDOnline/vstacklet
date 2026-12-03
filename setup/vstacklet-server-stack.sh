@@ -21,6 +21,7 @@
 # - with -pma, phpMyAdmin 5.2.3 from its upstream release (checked against its pinned SHA-256 and signing key), answering on this server only (127.0.0.1:8306) and reached through an SSH tunnel, with cookie login and no stored password
 # - with -ftp, an FTPS server (vsftpd from the release's archive) that requires TLS for every login and transfer, with one login kept to the web root; off by default
 # - with -sendmail, sendmail from the release's archive, listening on this server only (127.0.0.1), so the server can send its own mail; mail for root goes to the -e address
+# - with -redis, Redis from the release's archive, listening on this server only (127.0.0.1 and ::1) with a password kept in a root-only file, and PHP's redis extension; off by default
 #
 # Options offered in vStacklet 4.0:
 #
@@ -57,6 +58,9 @@
 # | -ftpU | --ftp_user | the FTPS login's name (not a server account: no SSH or shell) |
 # | -ftpPw | --ftp_password | a file holding the login's password (owned by root, mode 600 or 400, in a folder only root can change); left out, one is generated into /root/vstacklet-ftp.pw |
 # | -ftpP | --ftp_port | the FTPS port (default 21); transfers use ports 40000 to 40099 |
+# | -redis | --redis | Redis on this server only (127.0.0.1 and ::1, port 6379) with a password every client gives, and PHP's redis extension; off by default; sets vm.overcommit_memory to 1, as Redis advises |
+# | -redisP | --redis_port | Redis's port on the loopback address (default 6379) |
+# | -redisPw | --redis_password | a file holding Redis's password (owned by root, mode 600 or 400); left out, one is generated into /etc/vstacklet/redis/redis.conf (root only) |
 # | -sendmail | --sendmail | sendmail on this server only (127.0.0.1, ports 25 and 587), so the server can send its own mail; mail for root goes to the -e address; off by default (needs -e, and a fully qualified hostname, from -hn or the server's own) |
 # | -sendmailP | --sendmail_port | sendmail's submission port on 127.0.0.1 (default 587); the firewall opens nothing for it |
 # | -r | --reboot | reboot the server after the install |
@@ -77,7 +81,7 @@
 # vstacklet -hn 'server.example.com' -nginx -php '8.4' -mariadb -mariadbU 'db_username' -mariadbPw '/root/mariadb-admin.pw' -wr '/var/www/html/vsapp' -wp
 # ```
 #
-# Not offered in vStacklet 4.0 (refused before any change): -ioncube; -postgre and its options; -redis and its options; -varnish, -varnishP; -csf, -csfCf; -hhvm.
+# Not offered in vStacklet 4.0 (refused before any change): -ioncube; -postgre and its options; -varnish, -varnishP; -csf, -csfCf; -hhvm.
 #
 # Let's Encrypt: with -d, the install checks that the name points at this server before its first change (with --dns cloudflare it reads the token and plans the DNS records instead, asking yes before it creates or changes one) and asks for the certificate at the end; when the name does not point here yet it skips the certificate and says so. On a finished install, `vstacklet -tls` gets it later, for the installed site only. acme.sh renews from its own line in root's crontab, through vStacklet's own Cloudflare hook, which keeps the token off every command line; `vstacklet --tls-update` moves acme.sh to the release a later vStacklet pins. The README's Let's Encrypt item has the details, including where the Cloudflare token is kept and how to replace it.
 #
@@ -187,7 +191,7 @@ vstacklet::gate::system() {
 # <<< vstacklet gate
 # >>> vstacklet modules: the installer's functions live in setup/lib/ (one file per area); the loader trusts only root-owned, non-writable regular files whose SHA-256 matches this list, so a copy and a checkout from different versions never mix. Regenerate the list with developer_resources/pin-modules.sh in the same commit as any module change.
 declare -gar VSTACKLET_MODULES=("core" "ui" "gate" "args" "environment" "apt" "system" "php" "nginx" "varnish" "database" "redis" "phpmyadmin" "wordpress" "tls" "ssh" "ftp" "mail" "rollback" "update" "backup")
-declare -gA VSTACKLET_MODULE_SHA256=([core]="d4798ccdbb38ba57a9be8a72a27247c0fb4119d16c3a0345dd3a0894667a25bd" [ui]="755c6e5e8a594ef9b2b4c58b363d4e92a6686b378009ad6ac08b68cbbbdce44b" [gate]="6bdb69d843d70fc19a31882c8d238b38065835b36902de17e67d269be6eb8fe3" [args]="a64e03b3408c8e2f9ad12104dadf3746b446fa456e8f088c2302920c088ea8ae" [environment]="5944771304a8467ade8ca562f6dc527c40bd28b11f95de375e5f27371e0eb6b4" [apt]="54054b17bc17694c7d187448883d0e2a6acd5051df0a52e9a631534181621832" [system]="6028b4fca60b573f505876a73e712072ccdd1c690c17cbefcd55ce939f615fec" [php]="e13a9c0cd7140f539a431b5c4fff7123a6ea9469d26453efdfce36bc8fd66051" [nginx]="c81848fad09dd126986e52a457d6326ac9274eb97d7b45b630efd8db29606e20" [varnish]="1104d569974ccfb80a54fe1c86d704dfdcb703f1bbaff27d99b42c888e09eea3" [database]="0e8ad90117467de5a381dc098fb0677303c0d6415062aad8308a82abcd875931" [redis]="b8ab1217304731e1edb7de1b51b708f3988b0456ac586c590e70c0b025c7e427" [phpmyadmin]="5163f4e41e86a240c312a8e4f41f34a1bb107ebc0d16913242a9378f004ec263" [wordpress]="7c617b16037044995f9af43ab29f5d3ae28d2117ceaba655736fd835d5c55fc2" [tls]="20268c99cbd9c1132ec4115199981d349768a39bf21427d017df0dda110de217" [ssh]="88383e953b3976fb965039b5b21c6669b5f52b8e8fc7dae5140aa3b67818ae82" [ftp]="859e985bc3024321b88d3fb242873f0455289783a6da3bde2112626383d9dd61" [mail]="8dacdf40f992bf80bedf3dbec2ab689484ebd416a9e7df4aa6009a661bb6194a" [rollback]="361037bda66ad4e174c951be9493b32671b0e66e7472f96ad5460c36066e6342" [update]="b2f41fcb57e3fe07c1eeee40c232afac614f2250650e09afef38635190b5f66a" [backup]="27b0c97350a0aa39afea489f35b2a2de7b437af89b8204aa4463e7d73c0a2f38")
+declare -gA VSTACKLET_MODULE_SHA256=([core]="805da92bc901df83202e5df4f098e1f3b2648440c4b9e591b82d09ece8c055f5" [ui]="e5e956dd3e5194162e827d5010ef3cae54940444023c657665224902e6756d02" [gate]="56ebf26c0b19fe47b725307f36bd7732bc41a92d102f1c078382961f158225d6" [args]="18196f73e1afd121ccaeef561d9ff591bc6ee2b38882652e6835ee9bd63d4c73" [environment]="5944771304a8467ade8ca562f6dc527c40bd28b11f95de375e5f27371e0eb6b4" [apt]="394f5d2b0c693b098fd4d583f1f2f0d199a9559ace9419ba12abfe5b76580117" [system]="6028b4fca60b573f505876a73e712072ccdd1c690c17cbefcd55ce939f615fec" [php]="e13a9c0cd7140f539a431b5c4fff7123a6ea9469d26453efdfce36bc8fd66051" [nginx]="c81848fad09dd126986e52a457d6326ac9274eb97d7b45b630efd8db29606e20" [varnish]="1104d569974ccfb80a54fe1c86d704dfdcb703f1bbaff27d99b42c888e09eea3" [database]="0e8ad90117467de5a381dc098fb0677303c0d6415062aad8308a82abcd875931" [redis]="7f950a768e0d03266092b3d873f0a00c8c762f9ba1cafdccd55a31fac558d77e" [phpmyadmin]="5163f4e41e86a240c312a8e4f41f34a1bb107ebc0d16913242a9378f004ec263" [wordpress]="7c617b16037044995f9af43ab29f5d3ae28d2117ceaba655736fd835d5c55fc2" [tls]="20268c99cbd9c1132ec4115199981d349768a39bf21427d017df0dda110de217" [ssh]="88383e953b3976fb965039b5b21c6669b5f52b8e8fc7dae5140aa3b67818ae82" [ftp]="859e985bc3024321b88d3fb242873f0455289783a6da3bde2112626383d9dd61" [mail]="8dacdf40f992bf80bedf3dbec2ab689484ebd416a9e7df4aa6009a661bb6194a" [rollback]="947b7c7d7719cc5046c47b24368b0786e5cc47ec69f9353d924b9aa216144fe3" [update]="b2f41fcb57e3fe07c1eeee40c232afac614f2250650e09afef38635190b5f66a" [backup]="27b0c97350a0aa39afea489f35b2a2de7b437af89b8204aa4463e7d73c0a2f38")
 vstacklet::lib::load() {
 	local lib="${vstacklet_base_path}/setup/lib" m f p sum
 	[[ -d ${vstacklet_base_path} ]] || { printf 'vStacklet: %s is missing; restore it with: git clone --branch <branch> https://github.com/JMSDOnline/vstacklet.git %s (the branch you installed from, main if unsure), then run vstacklet again. Nothing was changed.\n' "${vstacklet_base_path}" "${vstacklet_base_path}" >&2; exit 1; }
@@ -238,6 +242,7 @@ vstacklet::environment::store_flags_args "$@" # @script-note: store the flags an
 vstacklet::log::check                         #(4)
 vstacklet::ftp::prepare                       #(5.a) -ftp: vsftpd's settings, certificate and drop-in before its package starts it
 vstacklet::sendmail::prepare                  #(5.b) -sendmail: the state file the rollback reads, before the package adds sendmail's accounts
+vstacklet::redis::prepare                     #(5.c) -redis: Redis's root-only settings and its drop-in, before the package starts it
 vstacklet::packages::install                  #(5) one apt call for the whole list the gate checked
 if [[ ${vstacklet_installed} -eq 0 ]]; then
 	vstacklet::bashrc::set   #(14)

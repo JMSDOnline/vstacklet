@@ -49,7 +49,7 @@ vstacklet::php::origin() {
 #
 # notes:
 # - PHP extensions are split into required (a missing one stops the install) and optional (a missing one is skipped with a message)
-# - no 3.x build tools, no NFS client, no PPA tooling; the FTP server (vsftpd, with pam_pwdfile for its one login) only with -ftp; sendmail (with libsasl2-modules, for a relay that asks for a login) only with -sendmail
+# - no 3.x build tools, no NFS client, no PPA tooling; the FTP server (vsftpd, with pam_pwdfile for its one login) only with -ftp; sendmail (with libsasl2-modules, for a relay that asks for a login) only with -sendmail; Redis (redis-server, from the release's archive) and PHP's redis extension only with -redis
 # @break
 ##################################################################################
 vstacklet::dependencies::array() {
@@ -59,6 +59,7 @@ vstacklet::dependencies::array() {
 	if [[ -n ${php} ]]; then
 		vs_php_required=("fpm" "cli" "common" "xml" "mbstring" "curl" "zip" "gd" "intl")
 		[[ -n ${mariadb} || -n ${mysql} ]] && vs_php_required+=("mysql")
+		[[ -n ${redis-} ]] && vs_php_required+=("redis")
 		vs_php_optional=("bcmath" "gmp" "readline" "soap" "igbinary" "msgpack" "imagick" "memcached")
 		# @script-note: PHP 8.5 builds OPcache into PHP itself, so there is no package to install; its php.ini settings apply either way (seen on a lab install)
 		[[ ${php} == "8.3" || ${php} == "8.4" ]] && vs_php_optional=("opcache" "${vs_php_optional[@]}")
@@ -70,6 +71,7 @@ vstacklet::dependencies::array() {
 	[[ -n ${mysql} ]] && vs_packages+=("mysql-server" "mysql-client")
 	[[ -n ${ftp-} ]] && vs_packages+=("vsftpd" "libpam-pwdfile")
 	[[ -n ${sendmail-} ]] && vs_packages+=("sendmail" "libsasl2-modules")
+	[[ -n ${redis-} ]] && vs_packages+=("redis-server")
 	return 0
 }
 

@@ -99,6 +99,7 @@ vstacklet::message::complete() {
 	vstacklet::shell::text::white " - SSH port: ${ssh_port:-22}"
 	[[ -n ${phpmyadmin-} ]] && vstacklet::shell::text::white " - phpMyAdmin: on this server only; from your computer: ssh -L 8306:127.0.0.1:8306${ssh_port:+ -p ${ssh_port}} you@your-server, then open http://localhost:8306/"
 	[[ -n ${ftp-} ]] && vstacklet::shell::text::white " - FTPS: login ${ftp_user} on port ${ftp_port:-21}, explicit FTP over TLS; certificate SHA-256 fingerprint ${vs_ftp_fingerprint:-unknown}"
+	[[ -n ${redis-} ]] && vstacklet::shell::text::white " - Redis: on this server only (127.0.0.1 and ::1, port ${redis_port:-6379}); its password is in /etc/vstacklet/redis/redis.conf (root only)"
 	[[ -n ${sendmail-} ]] && vstacklet::shell::text::white " - sendmail: on this server only (127.0.0.1, ports 25 and ${sendmail_port:-587}); mail for root goes to ${email}"
 	# @script-note: a vendor key that expires within 90 days, repeated from the package check so it is seen
 	if [[ ${vs_key_expiry[0]+x} ]]; then
@@ -274,6 +275,15 @@ vstacklet::help::display() {
 	vstacklet::shell::misc::nl
 	vstacklet::shell::text::white " -php, --php"
 	vstacklet::shell::text::white "    Installs and configures PHP."
+	vstacklet::shell::misc::nl
+	vstacklet::shell::text::white " -redis, --redis"
+	vstacklet::shell::text::white "    Installs Redis from the release's archive, listening on this server only (127.0.0.1 and ::1, port 6379) with a password every client gives, and PHP's redis extension. Sets vm.overcommit_memory to 1 for the whole server, as Redis advises."
+	vstacklet::shell::misc::nl
+	vstacklet::shell::text::white " -redisP, --redis_port"
+	vstacklet::shell::text::white "    Sets Redis's port on the loopback address (default 6379); the firewall opens nothing for it."
+	vstacklet::shell::misc::nl
+	vstacklet::shell::text::white " -redisPw, --redis_password"
+	vstacklet::shell::text::white "    A file holding Redis's password (owned by root, mode 600 or 400, in a folder only root can change, such as /root); left out, one is generated into /etc/vstacklet/redis/redis.conf (root only)."
 	vstacklet::shell::misc::nl
 	vstacklet::shell::text::white " -sendmail, --sendmail"
 	vstacklet::shell::text::white "    Installs sendmail, listening on this server only (127.0.0.1, ports 25 and 587), so the server can send its own mail; mail for root goes to the -e address. Needs -e, and a fully qualified name for the server (its own, or one given with -hn)."

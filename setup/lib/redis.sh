@@ -3,82 +3,140 @@
 # shellcheck shell=bash disable=1091,2034,2068,2119,2154,2249,2312,2317
 
 ##################################################################################
+# @name: vstacklet::redis::pins
+# @description: What -redis sets up. Redis comes from the release's own archive and listens on the loopback address only. Its password and port live in vStacklet's own settings file, readable by root only, which systemd hands to Redis at each start (LoadCredential) through a drop-in, so the package's /etc/redis/redis.conf is never changed and the password is never on a command line.
+##################################################################################
+vstacklet::redis::pins() {
+	declare -g VSTACKLET_REDIS_DIR="/etc/vstacklet/redis"
+	declare -g VSTACKLET_REDIS_CONF="/etc/vstacklet/redis/redis.conf"
+	declare -g VSTACKLET_REDIS_STATE="/etc/vstacklet/redis/state"
+	declare -g VSTACKLET_REDIS_DROPIN="/etc/systemd/system/redis-server.service.d"
+	declare -g VSTACKLET_REDIS_SYSCTL="/etc/sysctl.d/60-vstacklet-redis.conf"
+	declare -g VSTACKLET_REDIS_PORT="${redis_port:-6379}"
+}
+
+##################################################################################
+# @name: vstacklet::redis::gate
+# @description: Called by the gate, before any change, with -redis: refuses a server that has or had Redis or Valkey, Redis's account or folders, vStacklet's Redis files, or a listener on the Redis port. Then shows the notice the owner reads before the install begins.
+##################################################################################
+vstacklet::redis::gate() {
+	vstacklet::redis::pins
+	local pkg st p
+	# @script-note: any state but not-installed counts, so a Redis removed with its settings left (config-files) is refused too: the rollback's purge would remove those settings
+	for pkg in redis-server redis-tools redis valkey-server valkey-tools; do
+		st="$(dpkg-query -W -f='${db:Status-Status}' "${pkg}" 2>/dev/null)"
+		[[ -n ${st} && ${st} != "not-installed" ]] && vstacklet::gate::refuse "${pkg} is or was installed on this server (dpkg: ${st}; apt-get purge ${pkg} removes what is left). -redis installs Redis on servers without it."
+	done
+	# @script-note: the redis-tools package creates the system user and group redis, and its purge deletes the user and the folders below, so ones already on the server would be lost at a rollback
+	getent passwd redis >/dev/null 2>&1 && vstacklet::gate::refuse "a user named redis already exists; the Redis package creates it, and -redis installs on fresh servers only."
+	getent group redis >/dev/null 2>&1 && vstacklet::gate::refuse "a group named redis already exists; the Redis package creates it, and -redis installs on fresh servers only."
+	for p in /etc/redis /var/lib/redis /var/log/redis "${VSTACKLET_REDIS_DIR}" "${VSTACKLET_REDIS_DROPIN}" "${VSTACKLET_REDIS_SYSCTL}"; do
+		[[ -e ${p} || -L ${p} ]] && vstacklet::gate::refuse "${p} already exists; -redis installs Redis on servers without it."
+	done
+	command -v ss >/dev/null 2>&1 || vstacklet::gate::refuse "the ss command (iproute2) is missing, so the Redis port cannot be checked."
+	[[ -n $(ss -Hltn "sport = :${VSTACKLET_REDIS_PORT}" 2>/dev/null) ]] && vstacklet::gate::refuse "port ${VSTACKLET_REDIS_PORT}, where -redis's Redis listens (on this server only), is already in use."
+	vstacklet::gate::notice "-redis installs Redis from your release's archive, listening on this server only (127.0.0.1 and ::1, port ${VSTACKLET_REDIS_PORT}), with a password every client must give, and PHP's redis extension. It also sets the kernel's vm.overcommit_memory to 1 for the whole server, as Redis advises, so its background saves do not fail when memory is low."
+}
+
+##################################################################################
+# @name: vstacklet::redis::fail
+# @description: Stops the install with the reason.
+# @arg: $1 - the reason
+##################################################################################
+vstacklet::redis::fail() {
+	vstacklet::apt::fail "Redis: $1"
+}
+
+##################################################################################
+# @name: vstacklet::redis::prepare (5.c)
+# @description: With -redis, after the record and before the package install: writes vStacklet's state file, Redis's settings file (the loopback address, the port and the password; root only) and the systemd drop-in that hands that file to Redis, so the package's first start already listens on the loopback address only and asks for the password.
+#
+# notes:
+# - the password: from the root-only file named with -redisPw, or 32 generated letters and digits; it is written only to /etc/vstacklet/redis/redis.conf (root, 600), and Redis reads it there through systemd's LoadCredential, never from a command line
+# - every character a -redisPw file may hold (letters, digits and ! # % * + , . : ; = ? @ ^ _ ~ -) is read by Redis as part of one plain value, so the value is written without quotes
+# @break
+##################################################################################
+vstacklet::redis::prepare() {
+	[[ -n ${redis-} ]] || return 0
+	vstacklet::redis::pins
+	local pw tmp oc
+	vstacklet::shell::misc::nl
+	vstacklet::shell::text::white "preparing Redis's settings before its package is installed ... "
+	oc="$(sysctl -n vm.overcommit_memory 2>/dev/null)"
+	[[ ${oc} =~ ^[0-2]$ ]] || vstacklet::redis::fail "could not read vm.overcommit_memory"
+	# @script-note: the state file comes first, so the rollback knows what -redis added even when a later step stops the install
+	{ install -d -m 0700 "${VSTACKLET_REDIS_DIR}" && printf '%s\n' "port=${VSTACKLET_REDIS_PORT}" "redis_user=absent" "redis_group=absent" "overcommit=${oc}" "password=$([[ -n ${redis_password-} ]] && echo file || echo generated)" >"${VSTACKLET_REDIS_STATE}"; } || vstacklet::redis::fail "could not write ${VSTACKLET_REDIS_STATE}"
+	if [[ -n ${redis_password-} ]]; then
+		pw="${redis_password}"
+	else
+		pw="$(openssl rand -base64 64 | tr -dc 'A-Za-z0-9' | head -c 32)"
+		[[ ${pw} =~ ^[A-Za-z0-9]{32}$ ]] || vstacklet::redis::fail "could not generate the password"
+	fi
+	tmp="$(umask 077 && mktemp "${VSTACKLET_REDIS_DIR}/.redis.conf.XXXXXX")" || vstacklet::redis::fail "could not write ${VSTACKLET_REDIS_CONF}"
+	{ (umask 077 && printf '%s\n' "# vStacklet: Redis reads this file after /etc/redis/redis.conf (systemd hands it over at each start, see ${VSTACKLET_REDIS_DROPIN}/vstacklet.conf), so these lines win over the package's." \
+		"# The password every client gives (AUTH, or WP_REDIS_PASSWORD in wp-config.php); change it here, then: systemctl restart redis-server" \
+		"bind 127.0.0.1 -::1" \
+		"port ${VSTACKLET_REDIS_PORT}" \
+		"protected-mode yes" \
+		"requirepass ${pw}" >"${tmp}") && mv -f "${tmp}" "${VSTACKLET_REDIS_CONF}"; } || vstacklet::redis::fail "could not write ${VSTACKLET_REDIS_CONF}"
+	unset pw redis_password
+	# @script-note: the unit's own ExecStart (the same on Debian 12, Debian 13 and Ubuntu 24.04, read on each) with the credential's include added last, so its lines are the last Redis reads
+	{ install -d -m 0755 "${VSTACKLET_REDIS_DROPIN}" && printf '%s\n' "# vStacklet: Redis reads vStacklet's settings (loopback address, port, password) from a root-only file systemd hands it at each start" "[Service]" "LoadCredential=vstacklet-redis.conf:${VSTACKLET_REDIS_CONF}" "ExecStart=" "ExecStart=/usr/bin/redis-server /etc/redis/redis.conf --supervised systemd --daemonize no --include \${CREDENTIALS_DIRECTORY}/vstacklet-redis.conf" >"${VSTACKLET_REDIS_DROPIN}/vstacklet.conf" && chmod 0644 "${VSTACKLET_REDIS_DROPIN}/vstacklet.conf"; } || vstacklet::redis::fail "could not write the systemd drop-in"
+	vstacklet::log systemctl daemon-reload
+}
+
+##################################################################################
+# @name: vstacklet::redis::ask
+# @description: Sends commands to Redis on the loopback address through redis-cli's standard input (never its arguments) and prints the replies; with the password when $1 is "auth".
+##################################################################################
+vstacklet::redis::ask() {
+	local how="$1" pw=""
+	shift
+	if [[ ${how} == "auth" ]]; then
+		pw="$(sed -n 's/^requirepass //p' "${VSTACKLET_REDIS_CONF}" | tail -n 1)"
+		{ printf 'AUTH %s\n' "${pw}"; printf '%s\n' "$@"; } | timeout 20 redis-cli -h 127.0.0.1 -p "${VSTACKLET_REDIS_PORT}" 2>&1
+	else
+		printf '%s\n' "$@" | timeout 20 redis-cli -h 127.0.0.1 -p "${VSTACKLET_REDIS_PORT}" 2>&1
+	fi
+}
+
+##################################################################################
 # @name: vstacklet::redis::install (32)
-# @description: Install and configure Redis. [see function](https://github.com/JMSDOnline/vstacklet/blob/main/setup/vstacklet-server-stack.sh#L2349-L2403)
-#
-# note: redis is not installed by default and is currently untested.
-# this function is a work in progress. it is intended as a future feature.
-#
-# @option: $1 - `-redis | --redis` (optional)
-# @option: $2 - `-redisP | --redis_port` (optional)
-# @option: $3 - `-redisPw | --redis_password` (optional)
-# @arg: $2 - `[redis_port]` (optional) (default: 6379)
-# @arg: $3 - `[redis_password]` (optional) (default: password auto-generated)
-# @example: vstacklet -redis -redisP 6379 -redisPw password
-# @example: vstacklet --redis --redis_port 6379 --redis_password password
-# @example: vstacklet -redis
-# @example: vstacklet --redis
+# @description: With -redis: sets vm.overcommit_memory to 1 (its own file in /etc/sysctl.d), restarts Redis, and checks that it runs with vStacklet's settings, listens on the loopback address only, refuses a client without the password and answers one with it, and that PHP has the redis extension. Without -redis nothing is installed and nothing listens.
+# @option: $1 - `-redis | --redis` (optional) (takes no arguments): Redis on this server only, off by default
+# @option: $2 - `-redisP | --redis_port` (optional) (takes one argument): Redis's port on the loopback address (default 6379)
+# @option: $3 - `-redisPw | --redis_password` (optional) (takes one argument): a file holding Redis's password (owned by root, mode 600 or 400); left out, one is generated into /etc/vstacklet/redis/redis.conf
+# @example: vstacklet -nginx -redis
+# @example: vstacklet -nginx -redis -redisPw /root/redis.pw -redisP 6380
 # @null
-# @return_code: 58 - failed to install Redis dependencies.
-# @return_code: 59 - failed to backup the Redis configuration file.
-# @return_code: 60 - failed to import the Redis configuration file.
-# @return_code: 61 - failed to modify the Redis configuration file.
-# @return_code: 62 - failed to restart the Redis service.
-# @return_code: 63 - failed to set the Redis password.
 # @break
 ##################################################################################
 vstacklet::redis::install() {
-	if [[ -n ${redis} ]]; then
-		declare redis_autoPw
-		redis_autoPw="$(perl -e 'print map { (a..z,A..Z,0..9)[rand 62] } 0..15')"
-		vstacklet::shell::misc::nl
-		vstacklet::shell::text::white "installing and configuring Redis ... "
-		# @script-note: install redis dependencies
-		declare -a depend_list install_list
-		for depend in "${redis_dependencies[@]}"; do
-			if [[ $(dpkg-query -W -f='${Status}' "${depend}" 2>/dev/null | grep -c "ok installed") -eq 0 ]]; then
-				depend_list+=("${depend}")
-			fi
-		done
-		[[ -n ${depend_list[*]} ]] && vstacklet::shell::text::white::sl "installing Redis dependencies: "
-		for install in "${depend_list[@]}"; do
-			if [[ ${install} == "${depend_list[0]}" ]]; then
-				vstacklet::shell::text::white::sl "${install} "
-			else
-				vstacklet::shell::text::white::sl "| ${install} "
-			fi
-			# shellcheck disable=SC2015
-			DEBIAN_FRONTEND=noninteractive apt-get -y -o Dpkg::Options::="--force-confdef" -o Dpkg::Options::="--force-confold" install "${install}" "${install}" >>"${vslog}" 2>&1 && sleep 2 || vstacklet::error::display 58
-			install_list+=("${install}")
-		done
-		[[ -n ${depend_list[*]} ]] && vstacklet::shell::misc::nl
-		for depend in "${redis_dependencies[@]}"; do
-			echo "${depend}" >>"${vstacklet_base_path}/config/system/dependencies"
-		done
-		unset depend_list install_list
-		# @script-note: configure redis
-		vstacklet::shell::text::yellow::sl "configuring Redis ... " &
-		vs::stat::progress::start # start progress status
-		# @script-note: set redis client and server configuration
-		cp -f /etc/redis/redis.conf /etc/redis/redis.conf.bak || vstacklet::error::display 59
-		cp -f "${local_setup_dir}/templates/redis/redis.conf" /etc/redis/redis.conf || vstacklet::error::display 60
-		sed -i.bak "s/{{redis_port}}/${redis_port:-6379}/g" /etc/redis/redis.conf || vstacklet::error::display 61
-		# @script-note: restart redis
-		vstacklet::log systemctl restart redis-server || vstacklet::error::display 62
-		# @script-note: set redis password
-		redis-cli -a "" -h localhost -p "${redis_port:-6379}" config set requirepass "${redis_password:-${redis_autoPw}}" >>"${vslog}" 2>&1 || vstacklet::error::display 63
-		vs::stat::progress::stop # stop progress status
-		# @script-note: redis installation complete
-		vstacklet::shell::text::green "Redis installed and configured. see details below:"
-		vstacklet::shell::text::white::sl "Redis password: "
-		vstacklet::shell::text::green "${redis_password:-${redis_autoPw}}"
-		#vstacklet::shell::text::white::sl "Redis user: "
-		#vstacklet::shell::text::green "${redis_user:-admin}"
-		vstacklet::shell::text::white::sl "Redis port: "
-		vstacklet::shell::text::green "${redis_port:-6379}"
-		vstacklet::shell::text::white::sl "Redis socket: "
-		vstacklet::shell::text::green "/var/run/redis/redis-server.sock"
-		vstacklet::shell::text::white::sl "Redis configuration file: "
-		vstacklet::shell::text::green "/etc/redis/redis.conf"
-	fi
+	[[ -n ${redis-} ]] || return 0
+	vstacklet::redis::pins
+	local port="${VSTACKLET_REDIS_PORT}" i got want out
+	vstacklet::shell::misc::nl
+	vstacklet::shell::text::white "checking Redis on this server only (port ${port}) ... "
+	# @script-note: Redis's own advice: without overcommit a background save can fail when memory is low, and Redis then refuses writes
+	{ printf '%s\n' "# vStacklet: for Redis (-redis); Redis's background saves fork, and without overcommit the fork can fail when memory is low" "vm.overcommit_memory = 1" >"${VSTACKLET_REDIS_SYSCTL}" && chmod 0644 "${VSTACKLET_REDIS_SYSCTL}"; } || vstacklet::redis::fail "could not write ${VSTACKLET_REDIS_SYSCTL}"
+	vstacklet::log sysctl -q -p "${VSTACKLET_REDIS_SYSCTL}" || vstacklet::redis::fail "could not set vm.overcommit_memory"
+	[[ $(systemctl show -P ExecStart redis-server 2>/dev/null) == *"--include \${CREDENTIALS_DIRECTORY}/vstacklet-redis.conf"* ]] || vstacklet::redis::fail "redis-server is not set to start with ${VSTACKLET_REDIS_CONF}"
+	# @script-note: a restart here makes sure the running Redis is the one started with vStacklet's settings, and shows that a restart keeps the password
+	vstacklet::log systemctl restart redis-server || vstacklet::redis::fail "Redis did not start (journalctl -u redis-server says why)"
+	for i in {1..20}; do
+		[[ -n $(ss -Hltn "sport = :${port}" 2>/dev/null) ]] && break
+		sleep 0.5
+	done
+	vstacklet::log systemctl enable redis-server
+	# @script-note: 127.0.0.1 always; ::1 too where the loopback interface has IPv6 (the "-" before ::1 lets Redis skip it otherwise); any other address stops the install
+	got="$(ss -Hltn "sport = :${port}" 2>/dev/null | awk '{print $4}' | sort -u | tr '\n' ' ')"
+	[[ " ${got}" == *" 127.0.0.1:${port} "* ]] || vstacklet::redis::fail "Redis does not listen on 127.0.0.1 port ${port} (listeners: '${got% }')"
+	tr ' ' '\n' <<<"${got}" | grep -v '^$' | grep -qvxF -e "127.0.0.1:${port}" -e "[::1]:${port}" && vstacklet::redis::fail "Redis listens on '${got% }', not on the loopback address only"
+	out="$(vstacklet::redis::ask none PING)"
+	[[ ${out} == *NOAUTH* ]] || vstacklet::redis::fail "Redis answered a client without the password"
+	out="$(vstacklet::redis::ask auth PING)"
+	[[ ${out} == *PONG* ]] || vstacklet::redis::fail "Redis did not accept its password"
+	php -m 2>/dev/null | grep -qx redis || vstacklet::redis::fail "PHP ${php} has no redis extension"
+	vstacklet::shell::text::green "Redis runs on this server only (127.0.0.1 and ::1, port ${port}) and asks every client for its password, which is in ${VSTACKLET_REDIS_CONF} (root only)."
+	vstacklet::shell::text::white " - for WordPress, with an object cache plugin such as Redis Object Cache, add to wp-config.php: define('WP_REDIS_HOST', '127.0.0.1'); define('WP_REDIS_PORT', ${port}); define('WP_REDIS_PASSWORD', 'the password');"
 }

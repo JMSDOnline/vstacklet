@@ -127,6 +127,8 @@ vstacklet::gate::install() {
 	[[ -n ${ftp-} ]] && vstacklet::ftp::gate
 	# @script-note: -sendmail: another mail server, sendmail's accounts, folders or ports, or a hostname that is not fully qualified stop the install here; then the notice, read before the owner's go
 	[[ -n ${sendmail-} ]] && vstacklet::sendmail::gate
+	# @script-note: -redis: Redis or Valkey, Redis's account, folders or port, or vStacklet's Redis files already on the server stop the install here; then the notice, read before the owner's go
+	[[ -n ${redis-} ]] && vstacklet::redis::gate
 	local t why
 	for t in gpg curl; do
 		command -v "${t}" >/dev/null 2>&1 || vstacklet::gate::refuse "${t} is not installed on this server; install it with apt-get install ${t}, then run vstacklet again."

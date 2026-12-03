@@ -170,13 +170,6 @@ vstacklet::error::display() {
 		55) error="failed to grant PostgreSQL user privileges." ;;
 		56) error="failed to edit /etc/postgresql/${postgre_version}/main/postgresql.conf file." ;;
 		57) error="failed to edit /etc/postgresql/${postgre_version}/main/pg_hba.conf file." ;;
-		# vstacklet::redis::install (32)
-		58) error="failed to install Redis dependencies." ;;
-		59) error="failed to backup the Redis configuration file." ;;
-		60) error="failed to import the Redis configuration file." ;;
-		61) error="failed to modify the Redis configuration file." ;;
-		62) error="failed to restart Redis service." ;;
-		63) error="failed to set the Redis password." ;;
 		# vstacklet::wordpress::install (36)
 		96) error="failed to download WordPress." ;;
 		97) error="failed to extract WordPress." ;;

@@ -55,6 +55,9 @@ vstacklet::args::info() {
 # | -pma | --phpmyadmin                | phpMyAdmin on this server only (127.0.0.1:8306, through an SSH tunnel); needs -nginx and -mariadb or -mysql
 # | -csf | --csf                       | refused: CSF is no longer supported
 # | -csfCf | --csf_cloudflare          | refused: CSF is no longer supported
+# | -redis | --redis                   | Redis on this server only (127.0.0.1 and ::1, port 6379), with a password, and PHP's redis extension
+# | -redisP | --redis_port             | Redis's port on the loopback address (default 6379)
+# | -redisPw | --redis_password        | a file holding Redis's password (owned by root, mode 600 or 400); left out, one is generated
 # | -sendmail | --sendmail              | sendmail on this server only (127.0.0.1, ports 25 and 587); needs -e and a fully qualified hostname
 # | -sendmailP | --sendmail_port        | sendmail's submission port on 127.0.0.1 (default 587)
 # | --dns | --dns_provider             | cloudflare: validate through Cloudflare's DNS (API token read without echo)
@@ -80,7 +83,7 @@ vstacklet::args::process() {
 	# it is stored. Numbers are checked as text before any integer assignment, so a value is never evaluated as
 	# arithmetic (bash evaluates the value of an integer variable, which can run commands).
 	# @script-note: the database accounts and their passwords come from the options only, never from the caller's environment
-	unset -v mariadb_user mariadb_password mariadb_password_file mariadb_port mysql_user mysql_password mysql_password_file mysql_port ftp ftp_user ftp_password ftp_password_file ftp_port sendmail sendmail_port email domain hostname
+	unset -v mariadb_user mariadb_password mariadb_password_file mariadb_port mysql_user mysql_password mysql_password_file mysql_port ftp ftp_user ftp_password ftp_password_file ftp_port redis redis_password redis_password_file redis_port sendmail sendmail_port email domain hostname
 	while [[ $# -gt 0 ]]; do
 		case "${1}" in
 		-V | --version)
@@ -239,13 +242,19 @@ vstacklet::args::process() {
 			shift 2
 			;;
 		-redis | --redis)
-			vstacklet::args::not_yet "$1"
+			declare -gi redis="1"
+			shift
 			;;
 		-redisPw | --redis_password)
-			vstacklet::args::not_yet "$1"
+			vstacklet::args::need_value "$1" $# "${2-}"
+			declare -g redis_password_file="${2}"
+			shift 2
 			;;
 		-redisP | --redis_port)
-			vstacklet::args::not_yet "$1"
+			vstacklet::args::need_value "$1" $# "${2-}"
+			vstacklet::args::port "$1" "$2"
+			declare -gi redis_port=$((10#$2))
+			shift 2
 			;;
 		-sendmail | --sendmail)
 			declare -gi sendmail="1"
@@ -325,6 +334,8 @@ vstacklet::args::process() {
 	[[ -z ${ftp-} && -n ${ftp_user-}${ftp_password_file-}${ftp_port-} ]] && vstacklet::shell::text::error "-ftpU, -ftpPw and -ftpP set up the FTPS server; add -ftp, or leave them out. Nothing was changed." && exit 1
 	[[ -n ${ftp-} && -z ${ftp_user-} ]] && vstacklet::shell::text::error "-ftp makes one FTPS login for the site; name it with -ftpU (for example -ftpU siteftp). Nothing was changed." && exit 1
 	[[ -n ${ftp-} && -z ${nginx} ]] && vstacklet::shell::text::error "-ftp's login works in the site's web root, served by Nginx; add -nginx. Nothing was changed." && exit 1
+	# @script-note: Redis (4.x): -redisPw and -redisP only with -redis
+	[[ -z ${redis-} && -n ${redis_password_file-}${redis_port-} ]] && vstacklet::shell::text::error "-redisPw and -redisP set up Redis; add -redis, or leave them out. Nothing was changed." && exit 1
 	# @script-note: Let's Encrypt (4.x): -d names the site and asks for its certificate; the other TLS options only with it
 	[[ -n ${domain} && -z ${nginx} ]] && vstacklet::shell::text::error "-d sets up the site and its certificate in Nginx; add -nginx. Nothing was changed." && exit 1
 	[[ -z ${domain} && -z ${sendmail-} && -n ${email} ]] && vstacklet::shell::text::error "-e gives Let's Encrypt (with -d) and sendmail (with -sendmail) your address; add -d with the site's name or -sendmail, or leave it out. Nothing was changed." && exit 1
@@ -353,6 +364,7 @@ vstacklet::args::process() {
 		[[ -z ${port} && ${name} == "mariadb_port" && -n ${mariadb} ]] && port=3306
 		[[ -z ${port} && ${name} == "mysql_port" && -n ${mysql} ]] && port=3306
 		[[ -z ${port} && ${name} == "sendmail_port" && -n ${sendmail-} ]] && port=587
+		[[ -z ${port} && ${name} == "redis_port" && -n ${redis-} ]] && port=6379
 		[[ -z ${port} ]] && continue
 		if [[ -n ${port_owner[${port}]} ]]; then
 			vstacklet::shell::text::error "port ${port} is set for both ${port_owner[${port}]} and ${name}; each service needs its own port." && exit 1
@@ -379,6 +391,7 @@ vstacklet::args::process() {
 	if [[ -n ${mariadb_password_file-} ]]; then vstacklet::args::password_file -mariadbPw "${mariadb_password_file}" mariadb_password; fi
 	if [[ -n ${mysql_password_file-} ]]; then vstacklet::args::password_file -mysqlPw "${mysql_password_file}" mysql_password; fi
 	if [[ -n ${ftp_password_file-} ]]; then vstacklet::args::password_file -ftpPw "${ftp_password_file}" ftp_password; fi
+	if [[ -n ${redis_password_file-} ]]; then vstacklet::args::password_file -redisPw "${redis_password_file}" redis_password; fi
 }
 
 ##################################################################################
@@ -441,13 +454,14 @@ vstacklet::args::dbuser() {
 
 ##################################################################################
 # @name: vstacklet::args::password_file (3.g)
-# @description: For an option that takes its password from a file, so the password never goes on the command line (every user on the server can read a command's arguments): exits unless the value is the absolute path of a regular file, not a symbolic link, owned by root and readable by root only (mode 600 or 400), in folders that are real folders owned by root and writable by root only (so no other account can swap the file between the checks and the read), whose first line is a password of 8 to 128 characters from letters, digits and ! # % * + , . : ; = ? @ ^ _ ~ - (quotes, backslashes, dollar signs, spaces and other shell or SQL characters are refused). Stores the password in the variable named by $3 (mariadb_password, mysql_password or ftp_password); the file itself is left as it is.
+# @description: For an option that takes its password from a file, so the password never goes on the command line (every user on the server can read a command's arguments): exits unless the value is the absolute path of a regular file, not a symbolic link, owned by root and readable by root only (mode 600 or 400), in folders that are real folders owned by root and writable by root only (so no other account can swap the file between the checks and the read), whose first line is a password of 8 to 128 characters from letters, digits and ! # % * + , . : ; = ? @ ^ _ ~ - (quotes, backslashes, dollar signs, spaces and other shell or SQL characters are refused). Stores the password in the variable named by $3 (mariadb_password, mysql_password, ftp_password or redis_password); the file itself is left as it is.
 ##################################################################################
 vstacklet::args::password_file() {
 	local f="$2" pw="" mode re='^[A-Za-z0-9!#%*+,.:;=?@^_~-]{8,128}$' ex how d
 	case "$3" in
 	mariadb_password | mysql_password) ex="/root/${3%_password}-admin.pw" ;;
 	ftp_password) ex="/root/ftp-login.pw" ;;
+	redis_password) ex="/root/redis.pw" ;;
 	*) printf 'vStacklet: internal error: password_file has no variable for %s. Nothing was changed.\n' "$1" >&2 && exit 1 ;;
 	esac
 	# @script-note: the recipe keeps the password off the command line and out of the shell's history: read -s does not echo it, printf is a shell builtin

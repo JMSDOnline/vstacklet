@@ -60,6 +60,7 @@ Nginx and PHP-FPM serve everything, set up to work together with MariaDB or MySQ
 - **fail2ban for SSH**: an address with repeated failed logins is refused for 10 minutes.
 - **No FTP unless you ask**: SFTP comes with SSH; `-ftp` adds an FTPS server that requires TLS for every login and transfer, with one login kept to your web root ([how](#working-with-your-server-back-to-top)).
 - **No mail server unless you ask**: `-sendmail` adds sendmail on the server itself only, so the server can send its own mail and nothing outside can send through it ([how](#working-with-your-server-back-to-top)).
+- **Redis when you ask for it**: `-redis` adds Redis on the server itself only, with a password every client gives, and PHP's redis extension, for a site's object cache ([how](#working-with-your-server-back-to-top)).
 - **Pinned vendor keys**: Nginx, PHP and MySQL packages install only when signed by the vendor keys vStacklet pins by fingerprint.
 - **SSH on another port** with `-ssh`: checked before and after, with your previous settings put back if a check fails.
 - **Let's Encrypt certificates** with `-d`: from a pinned, checked acme.sh release, with the full chain, after a check that your domain points at the server; by HTTP, or through Cloudflare's DNS with `--dns cloudflare` ([how](#working-with-your-server-back-to-top)).
@@ -168,9 +169,9 @@ vStacklet 4.0 is a rewrite for current Debian and Ubuntu. Some 3.x options were 
 - Use instead: Nginx serves your pages directly; for WordPress, a caching plugin covers page caching.
 - Why: the Varnish versions in Debian and Ubuntu are end-of-life upstream, and 3.x left Varnish's admin port open on every address. It returns from the vendor's 9.1 LTS, with its admin port on the server itself only.
 
-**Redis** (`-redis`, `-redisPw`, `-redisP`) · *returning*
-- Use instead: nothing yet in 4.0; sites run without an object cache.
-- Why: 3.x set Redis's password only while Redis was running, so a restart left it with none. It returns with the password in its configuration and listening on the server itself only.
+**Redis** (`-redis`, `-redisPw`, `-redisP`) · *back, on the server itself only*
+- Now: off by default. `-redis` installs Redis from your release's archive (7.0 on Debian 12 and Ubuntu 24.04, from Ubuntu's universe component; 8.0 on Debian 13) and PHP's redis extension for the PHP you choose. Redis listens on the server itself only (127.0.0.1 and ::1, port 6379, or the `-redisP` port), and every client must give its password, from its first start on. The password is generated into `/etc/vstacklet/redis/redis.conf`, readable by root only, or read from a root-only file you name with `-redisPw`, made as for `-mariadbPw` above; it is never on a command line. `-redis` also sets the kernel's `vm.overcommit_memory` to 1 for the whole server, as Redis advises. See Redis under [Working with your server](#working-with-your-server-back-to-top).
+- Why: 3.x set Redis's password only while Redis was running, so a restart left it with none; it put the password on the command line and showed it on screen, and it added Redis's own repository without checking its key.
 
 **ionCube Loader** (`-ioncube`) · *returning*
 - Use instead: nothing yet in 4.0.
@@ -203,7 +204,7 @@ vStacklet 4.0 is a rewrite for current Debian and Ubuntu. Some 3.x options were 
 <details>
 <summary><b>Firewall: opening another port</b></summary>
 
-The firewall covers IPv4 and IPv6 and drops inbound traffic except SSH (the ports sshd is set to and listens on, including a port moved with `-ssh`), HTTP and HTTPS (80 and 443, or the `-http` and `-https` ports), and with `-ftp` the FTPS port and ports 40000 to 40099; with `-sendmail`, sendmail listens on the server itself only, so nothing is opened for it. Ping and other ICMP, DHCP replies and replies to the server's own connections pass, and outbound traffic is not limited. The rules are in their own chain, `vstacklet-input`, saved to `/etc/iptables/rules.v4` and `rules.v6`, which netfilter-persistent loads at boot.
+The firewall covers IPv4 and IPv6 and drops inbound traffic except SSH (the ports sshd is set to and listens on, including a port moved with `-ssh`), HTTP and HTTPS (80 and 443, or the `-http` and `-https` ports), and with `-ftp` the FTPS port and ports 40000 to 40099; with `-sendmail` and `-redis`, sendmail and Redis listen on the server itself only, so nothing is opened for them. Ping and other ICMP, DHCP replies and replies to the server's own connections pass, and outbound traffic is not limited. The rules are in their own chain, `vstacklet-input`, saved to `/etc/iptables/rules.v4` and `rules.v6`, which netfilter-persistent loads at boot.
 
 To open another port, for example 8080: `iptables -I vstacklet-input 1 -p tcp --dport 8080 -j ACCEPT`, the same with `ip6tables`, then save the rules with fail2ban stopped, so its bans are not saved with them: `systemctl stop fail2ban && netfilter-persistent save; systemctl start fail2ban`. A ban saved with the rules comes back at every boot beside the one fail2ban restores, and lifting the ban then leaves the saved copy in place.
 
@@ -281,6 +282,17 @@ Mail for root goes to the `-e` address, through `/etc/aliases`, where the usual 
 Mail sent straight from a server may be refused or marked as spam: many hosting providers block outgoing port 25, and mail providers such as Gmail and Yahoo ask senders for SPF or DKIM records and a reverse DNS name for the sending address. For a site's own mail (WordPress's password resets, contact forms), your mail provider's SMTP service is the usual route (for WordPress, an SMTP plugin). To send the server's mail through it too, set it as sendmail's smart host in `sendmail.mc` (SMART_HOST in sendmail's cf/README, with its authinfo feature for a relay that asks for a login); vStacklet installs libsasl2-modules with sendmail for that login. The server's mail is sent from root at the server's name, so give that name a DNS record pointing at the server.
 
 Mail for other accounts on the server (www-data, or your own SSH user) is kept on the server in `/var/mail`; to have it sent on, add a line for each to `/etc/aliases` (for example `www-data: root`) and run `newaliases`. To turn sendmail off and keep the site: `systemctl disable --now sendmail`. `vstacklet --rollback` undoes the whole install, sites and databases included; sendmail, its settings, queues and aliases and the accounts its package added (smmta and smmsp) go with it.
+
+</details>
+
+<details>
+<summary><b>Redis: the password and a site's object cache</b></summary>
+
+With `-redis`, Redis (from your release's archive) listens on the server itself only: 127.0.0.1 and ::1, port 6379 or the `-redisP` port. Nothing outside can reach it, and the firewall opens nothing for it. Every client must give the password first; it is the `requirepass` line in `/etc/vstacklet/redis/redis.conf`, readable by root only. systemd hands that file to Redis at each start (a drop-in in `/etc/systemd/system/redis-server.service.d`), and Redis reads it after its own `/etc/redis/redis.conf`, so its lines win; the package's own file is left as it is. To change the password or the port, edit vStacklet's file and run `systemctl restart redis-server`. To try it from the server: `redis-cli -p 6379`, then `AUTH` followed by the password, then `PING`. Redis's `CONFIG REWRITE` command writes the running settings, the password included, into `/etc/redis/redis.conf`, which the redis account can read; vStacklet never runs it.
+
+For WordPress, an object cache plugin such as Redis Object Cache reads its settings from `wp-config.php`: `define('WP_REDIS_HOST', '127.0.0.1');`, `define('WP_REDIS_PORT', 6379);` and `define('WP_REDIS_PASSWORD', 'the password');`. vStacklet installs PHP's redis extension for the PHP you chose; it does not install a plugin or change `wp-config.php`. Redis keeps the package's other settings, so it saves its data to `/var/lib/redis` from time to time and has no memory limit of its own; for a cache only, you can add `maxmemory` and `maxmemory-policy allkeys-lru` lines to vStacklet's file.
+
+Redis's background saves need the kernel's memory overcommit, so `-redis` sets `vm.overcommit_memory = 1` in `/etc/sysctl.d/60-vstacklet-redis.conf`; that applies to every program on the server. To turn Redis off and keep the site: `systemctl disable --now redis-server`. `vstacklet --rollback` undoes the whole install, sites and databases included; Redis, its data, settings and log, the redis account and group, and vStacklet's drop-in and sysctl file go with it, and `vm.overcommit_memory` goes back to its value from before.
 
 </details>
 
@@ -443,7 +455,6 @@ Coming in a later 4.x release:
 
 - Ubuntu 26.04
 - Varnish, from the vendor's 9.1 LTS
-- Redis, with its password in its configuration
 - ionCube Loader for PHP 8.3, 8.4 and 8.5
 - PostgreSQL, from its signed repository
 
