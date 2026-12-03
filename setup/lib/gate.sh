@@ -123,6 +123,8 @@ vstacklet::gate::install() {
 		[[ -e /etc/php/${php}/fpm/pool.d/phpmyadmin.conf ]] && vstacklet::gate::refuse "/etc/php/${php}/fpm/pool.d/phpmyadmin.conf already exists; -pma writes phpMyAdmin's own PHP pool there, on fresh servers only."
 		[[ -z ${mariadb_user-}${mysql_user-}${wordpress-} ]] && vstacklet::gate::notice "-pma without -mariadbU, -mysqlU or -wp: no database account can sign in to phpMyAdmin until you make one (root signs in through the socket only); the phpMyAdmin step's output and the README's phpMyAdmin item say how."
 	fi
+	# @script-note: -ftp: an FTP server, its ports or its paths already on the server stop the install here; then the warning, read before the owner's go
+	[[ -n ${ftp-} ]] && vstacklet::ftp::gate
 	local t why
 	for t in gpg curl; do
 		command -v "${t}" >/dev/null 2>&1 || vstacklet::gate::refuse "${t} is not installed on this server; install it with apt-get install ${t}, then run vstacklet again."

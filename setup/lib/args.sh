@@ -29,7 +29,10 @@ vstacklet::args::info() {
 # | -h    | --help                     | show help
 # | -V    | --version                  | show version
 # | -e    | --email                    | optional with -d or -tls: the Let's Encrypt account's contact address
-# | -ftp  | --ftp_port                 | not offered in 4.0
+# | -ftp  | --ftp                      | an FTPS server (FTP with TLS required), one login kept to the web root; needs -nginx and -ftpU
+# | -ftpP | --ftp_port                 | the FTPS port (default 21)
+# | -ftpU | --ftp_user                 | the FTPS login's name (not a server account)
+# | -ftpPw | --ftp_password            | a file holding the login's password (owned by root, mode 600 or 400)
 # | -ssh  | --ssh_port                 | port to use for the SSH server
 # | -http | --http_port                | port to use for the HTTP server
 # | -https| --https_port               | port to use for the HTTPS server
@@ -77,7 +80,7 @@ vstacklet::args::process() {
 	# it is stored. Numbers are checked as text before any integer assignment, so a value is never evaluated as
 	# arithmetic (bash evaluates the value of an integer variable, which can run commands).
 	# @script-note: the database accounts and their passwords come from the options only, never from the caller's environment
-	unset -v mariadb_user mariadb_password mariadb_password_file mariadb_port mysql_user mysql_password mysql_password_file mysql_port
+	unset -v mariadb_user mariadb_password mariadb_password_file mariadb_port mysql_user mysql_password mysql_password_file mysql_port ftp ftp_user ftp_password ftp_password_file ftp_port
 	while [[ $# -gt 0 ]]; do
 		case "${1}" in
 		-V | --version)
@@ -118,8 +121,30 @@ vstacklet::args::process() {
 			printf 'vStacklet: internal error: %s reached the option reader. Nothing was changed.\n' "$1" >&2
 			exit 1
 			;;
-		-ftp | --ftp_port)
-			vstacklet::args::not_yet "$1"
+		-ftp | --ftp)
+			# @script-note: 3.x's -ftp took a port; in 4.x -ftp turns on FTPS and -ftpP sets the port
+			if [[ ${2-} =~ ^[0-9]+$ ]]; then
+				vstacklet::shell::text::error "-ftp takes no value in vStacklet 4: it turns on the FTPS server. Set its port with -ftpP ${2}. Nothing was changed." && exit 1
+			fi
+			declare -gi ftp="1"
+			shift
+			;;
+		-ftpP | --ftp_port)
+			vstacklet::args::need_value "$1" $# "${2-}"
+			vstacklet::args::port "$1" "$2"
+			declare -gi ftp_port=$((10#$2))
+			shift 2
+			;;
+		-ftpU | --ftp_user)
+			vstacklet::args::need_value "$1" $# "${2-}"
+			vstacklet::args::ftpuser "$1" "$2"
+			declare -g ftp_user="${2}"
+			shift 2
+			;;
+		-ftpPw | --ftp_password)
+			vstacklet::args::need_value "$1" $# "${2-}"
+			declare -g ftp_password_file="${2}"
+			shift 2
 			;;
 		-hhvm | --hhvm)
 			vstacklet::shell::text::error "HHVM is no longer supported. Use -php (${SUPPORTED_PHP[*]}; default ${DEFAULT_PHP})." && exit 1
@@ -290,6 +315,10 @@ vstacklet::args::process() {
 	# @script-note: phpMyAdmin (4.x): served by Nginx on the loopback address, for a database on this server
 	[[ -n ${phpmyadmin} && -z ${mariadb}${mysql} ]] && vstacklet::shell::text::error "-pma manages a database server on this server; add -mariadb or -mysql. Nothing was changed." && exit 1
 	[[ -n ${phpmyadmin} && -z ${nginx} ]] && vstacklet::shell::text::error "-pma is served by Nginx on this server only; add -nginx. Nothing was changed." && exit 1
+	# @script-note: FTPS (4.x): -ftp makes one login for the site, kept to its web root; its options only with it
+	[[ -z ${ftp-} && -n ${ftp_user-}${ftp_password_file-}${ftp_port-} ]] && vstacklet::shell::text::error "-ftpU, -ftpPw and -ftpP set up the FTPS server; add -ftp, or leave them out. Nothing was changed." && exit 1
+	[[ -n ${ftp-} && -z ${ftp_user-} ]] && vstacklet::shell::text::error "-ftp makes one FTPS login for the site; name it with -ftpU (for example -ftpU siteftp). Nothing was changed." && exit 1
+	[[ -n ${ftp-} && -z ${nginx} ]] && vstacklet::shell::text::error "-ftp's login works in the site's web root, served by Nginx; add -nginx. Nothing was changed." && exit 1
 	# @script-note: Let's Encrypt (4.x): -d names the site and asks for its certificate; the other TLS options only with it
 	[[ -n ${domain} && -z ${nginx} ]] && vstacklet::shell::text::error "-d sets up the site and its certificate in Nginx; add -nginx. Nothing was changed." && exit 1
 	[[ -z ${domain} && -n ${email}${tls_dns}${tls_proxied}${tls_staging} ]] && vstacklet::shell::text::error "-e, --dns, --dns-proxied and --tls-staging set up the Let's Encrypt certificate; add -d with the site's name, or leave them out. Nothing was changed." && exit 1
@@ -311,6 +340,7 @@ vstacklet::args::process() {
 			[[ ${name} == "https_port" ]] && port=443
 			[[ ${name} == "varnish_port" && -n ${varnish} ]] && port=6081
 		fi
+		[[ -z ${port} && ${name} == "ftp_port" && -n ${ftp-} ]] && port=21
 		[[ -z ${port} ]] && continue
 		if [[ -n ${port_owner[${port}]} ]]; then
 			vstacklet::shell::text::error "port ${port} is set for both ${port_owner[${port}]} and ${name}; each service needs its own port." && exit 1
@@ -321,9 +351,18 @@ vstacklet::args::process() {
 	if [[ -n ${phpmyadmin} && -n ${port_owner[8306]} ]]; then
 		vstacklet::shell::text::error "port 8306 is set for ${port_owner[8306]}, but -pma serves phpMyAdmin there (on this server only); choose another port. Nothing was changed." && exit 1
 	fi
+	# @script-note: -ftp takes ports 40000 to 40099 for transfers, so no other option may set one of them
+	if [[ -n ${ftp-} ]]; then
+		for port in "${!port_owner[@]}"; do
+			if ((port >= 40000 && port <= 40099)); then
+				vstacklet::shell::text::error "port ${port} is set for ${port_owner[${port}]}, but -ftp uses ports 40000 to 40099 for transfers; choose another port. Nothing was changed." && exit 1
+			fi
+		done
+	fi
 	# @script-note: the password files are read last, after every option check, so a refused combination is named before any file is
 	if [[ -n ${mariadb_password_file-} ]]; then vstacklet::args::password_file -mariadbPw "${mariadb_password_file}" mariadb_password; fi
 	if [[ -n ${mysql_password_file-} ]]; then vstacklet::args::password_file -mysqlPw "${mysql_password_file}" mysql_password; fi
+	if [[ -n ${ftp_password_file-} ]]; then vstacklet::args::password_file -ftpPw "${ftp_password_file}" ftp_password; fi
 }
 
 ##################################################################################
@@ -385,12 +424,13 @@ vstacklet::args::dbuser() {
 
 ##################################################################################
 # @name: vstacklet::args::password_file (3.g)
-# @description: For an option that takes its password from a file, so the password never goes on the command line (every user on the server can read a command's arguments): exits unless the value is the absolute path of a regular file, not a symbolic link, owned by root and readable by root only (mode 600 or 400), in folders that are real folders owned by root and writable by root only (so no other account can swap the file between the checks and the read), whose first line is a password of 8 to 128 characters from letters, digits and ! # % * + , . : ; = ? @ ^ _ ~ - (quotes, backslashes, dollar signs, spaces and other shell or SQL characters are refused). Stores the password in the variable named by $3 (mariadb_password or mysql_password); the file itself is left as it is.
+# @description: For an option that takes its password from a file, so the password never goes on the command line (every user on the server can read a command's arguments): exits unless the value is the absolute path of a regular file, not a symbolic link, owned by root and readable by root only (mode 600 or 400), in folders that are real folders owned by root and writable by root only (so no other account can swap the file between the checks and the read), whose first line is a password of 8 to 128 characters from letters, digits and ! # % * + , . : ; = ? @ ^ _ ~ - (quotes, backslashes, dollar signs, spaces and other shell or SQL characters are refused). Stores the password in the variable named by $3 (mariadb_password, mysql_password or ftp_password); the file itself is left as it is.
 ##################################################################################
 vstacklet::args::password_file() {
 	local f="$2" pw="" mode re='^[A-Za-z0-9!#%*+,.:;=?@^_~-]{8,128}$' ex how d
 	case "$3" in
 	mariadb_password | mysql_password) ex="/root/${3%_password}-admin.pw" ;;
+	ftp_password) ex="/root/ftp-login.pw" ;;
 	*) printf 'vStacklet: internal error: password_file has no variable for %s. Nothing was changed.\n' "$1" >&2 && exit 1 ;;
 	esac
 	# @script-note: the recipe keeps the password off the command line and out of the shell's history: read -s does not echo it, printf is a shell builtin
@@ -420,6 +460,20 @@ vstacklet::args::password_file() {
 		vstacklet::shell::text::error "option '$1': the password in ${f} must be 8 to 128 characters from letters, digits and ! # % * + , . : ; = ? @ ^ _ ~ - on its first line. Nothing was changed." && exit 1
 	fi
 	declare -g "$3=${pw}"
+}
+
+##################################################################################
+# @name: vstacklet::args::ftpuser (3.j)
+# @description: Exits unless the value is an FTPS login name (a lowercase letter or underscore, then up to 31 lowercase letters, digits, underscores or hyphens) other than root, ftp and anonymous, which FTP servers treat as special.
+##################################################################################
+vstacklet::args::ftpuser() {
+	local re='^[a-z_][a-z0-9_-]{0,31}$'
+	if [[ ! $2 =~ ${re} ]]; then
+		vstacklet::shell::text::error "option '$1': '$2' is not a valid login name (lowercase letters, digits, underscores and hyphens, 32 at most). Nothing was changed." && exit 1
+	fi
+	case "$2" in
+	root | ftp | anonymous) vstacklet::shell::text::error "option '$1': the FTPS login cannot be '$2'; choose another name (for example siteftp). Nothing was changed." && exit 1 ;;
+	esac
 }
 
 ##################################################################################

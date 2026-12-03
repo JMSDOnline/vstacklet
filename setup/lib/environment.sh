@@ -56,7 +56,7 @@ vstacklet::environment::store_flags_args() {
 		command_string+=" ${arg}"
 	done
 	# @script-note: mask the mariadb and mysql passwords
-	command_string=$(echo "${command_string}" | sed -E -e 's/(-mariadbPw|--mariadb_password|--mariadb-password|-mysqlPw|--mysql_password|-postgrePw|--postgresql_password|-redisPw|--redis_password)[[:space:]]+[^[:space:]]+/\1 ********/g')
+	command_string=$(echo "${command_string}" | sed -E -e 's/(-mariadbPw|--mariadb_password|--mariadb-password|-mysqlPw|--mysql_password|-ftpPw|--ftp_password|-postgrePw|--postgresql_password|-redisPw|--redis_password)[[:space:]]+[^[:space:]]+/\1 ********/g')
 	# @script-note: store the command string
 	echo "Command:${command_string}" >"${flags_args_file}"
 	vstacklet::shell::misc::nl

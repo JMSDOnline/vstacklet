@@ -98,6 +98,7 @@ vstacklet::message::complete() {
 	vstacklet::shell::text::green " - Installation Completed in: ${vstacklet_total_time_minutes}/min"
 	vstacklet::shell::text::white " - SSH port: ${ssh_port:-22}"
 	[[ -n ${phpmyadmin-} ]] && vstacklet::shell::text::white " - phpMyAdmin: on this server only; from your computer: ssh -L 8306:127.0.0.1:8306${ssh_port:+ -p ${ssh_port}} you@your-server, then open http://localhost:8306/"
+	[[ -n ${ftp-} ]] && vstacklet::shell::text::white " - FTPS: login ${ftp_user} on port ${ftp_port:-21}, explicit FTP over TLS; certificate SHA-256 fingerprint ${vs_ftp_fingerprint:-unknown}"
 	# @script-note: a vendor key that expires within 90 days, repeated from the package check so it is seen
 	if [[ ${vs_key_expiry[0]+x} ]]; then
 		local k
@@ -217,7 +218,16 @@ vstacklet::help::display() {
 	vstacklet::shell::text::white "    On a finished install with a certificate from vStacklet: installs the acme.sh release this vStacklet pins over the one on the server, checked the same way; the account, certificates and renewals stay."
 	vstacklet::shell::misc::nl
 	vstacklet::shell::text::white " -ftp, --ftp"
-	vstacklet::shell::text::white "    Not offered in vStacklet 4.0."
+	vstacklet::shell::text::white "    Installs an FTPS server (vsftpd): FTP with TLS required for every login and transfer, off by default. Needs -nginx and -ftpU. One login, kept to the web root, writing as the site's owner; transfers use ports 40000 to 40099, opened in the firewall. SFTP over your SSH server is simpler: use it unless a tool needs FTP."
+	vstacklet::shell::misc::nl
+	vstacklet::shell::text::white " -ftpU, --ftp_user"
+	vstacklet::shell::text::white "    The FTPS login's name. It is not a server account: it cannot open SSH or a shell."
+	vstacklet::shell::misc::nl
+	vstacklet::shell::text::white " -ftpPw, --ftp_password"
+	vstacklet::shell::text::white "    A file holding the login's password (owned by root, mode 600 or 400, in a folder only root can change, such as /root); left out, one is generated into /root/vstacklet-ftp.pw."
+	vstacklet::shell::misc::nl
+	vstacklet::shell::text::white " -ftpP, --ftp_port"
+	vstacklet::shell::text::white "    Sets the FTPS port (default 21)."
 	vstacklet::shell::misc::nl
 	vstacklet::shell::text::white " -hn, --hostname"
 	vstacklet::shell::text::white "    Sets the hostname for the server."

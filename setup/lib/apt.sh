@@ -49,7 +49,7 @@ vstacklet::php::origin() {
 #
 # notes:
 # - PHP extensions are split into required (a missing one stops the install) and optional (a missing one is skipped with a message)
-# - no 3.x build tools, no FTP server, no NFS client, no PPA tooling
+# - no 3.x build tools, no NFS client, no PPA tooling; the FTP server (vsftpd, with pam_pwdfile for its one login) only with -ftp
 # @break
 ##################################################################################
 vstacklet::dependencies::array() {
@@ -68,6 +68,7 @@ vstacklet::dependencies::array() {
 	[[ -n ${domain} ]] && vs_packages+=("cron")
 	[[ -n ${mariadb} ]] && vs_packages+=("mariadb-server" "mariadb-client")
 	[[ -n ${mysql} ]] && vs_packages+=("mysql-server" "mysql-client")
+	[[ -n ${ftp-} ]] && vs_packages+=("vsftpd" "libpam-pwdfile")
 	return 0
 }
 

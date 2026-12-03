@@ -8,7 +8,7 @@
 # @return_code: 1 - the record could not be written; nothing was changed.
 ################################################################################
 vstacklet::rollback::paths() {
-	printf '%s\n' /etc/vstacklet /etc/nginx /etc/nginx-pre-vstacklet /etc/systemd/system/nginx.service.d /etc/php /etc/mysql /var/lib/mysql /var/lib/mysql-files /var/lib/mysql-keyring /var/log/mysql /etc/varnish /etc/redis /var/lib/redis /etc/postgresql /var/lib/postgresql /etc/phpmyadmin /usr/share/phpmyadmin /opt/phpmyadmin /var/lib/phpmyadmin /etc/iptables /etc/fail2ban /var/lib/fail2ban /etc/vsftpd.conf /etc/vsftpd.chroot_list /etc/vsftpd /etc/mail /root/.my.cnf /root/.acme.sh /root/acme.sh /usr/local/bin/wp /var/www /usr/share/keyrings/nginx-archive-keyring.gpg /usr/share/keyrings/redis-archive-keyring.gpg
+	printf '%s\n' /etc/vstacklet /etc/nginx /etc/nginx-pre-vstacklet /etc/systemd/system/nginx.service.d /etc/php /etc/mysql /var/lib/mysql /var/lib/mysql-files /var/lib/mysql-keyring /var/log/mysql /etc/varnish /etc/redis /var/lib/redis /etc/postgresql /var/lib/postgresql /etc/phpmyadmin /usr/share/phpmyadmin /opt/phpmyadmin /var/lib/phpmyadmin /etc/iptables /etc/fail2ban /var/lib/fail2ban /etc/vsftpd.conf /etc/vsftpd.chroot_list /etc/vsftpd /etc/systemd/system/vsftpd.service.d /etc/pam.d/vstacklet-ftp /var/log/vsftpd.log /root/vstacklet-ftp.pw /srv/ftp /run/vsftpd /etc/mail /root/.my.cnf /root/.acme.sh /root/acme.sh /usr/local/bin/wp /var/www /usr/share/keyrings/nginx-archive-keyring.gpg /usr/share/keyrings/redis-archive-keyring.gpg
 }
 
 vstacklet::rollback::files() {
@@ -241,6 +241,13 @@ vstacklet::rollback::plan() {
 		p="$(sed -n 's/^pool=//p' /etc/vstacklet/phpmyadmin | head -n 1)"
 		[[ ${p} =~ ^/etc/php/[0-9]+\.[0-9]+/fpm/pool\.d/phpmyadmin\.conf$ && -f ${p} ]] && rb_pma_pool="${p}"
 	fi
+	# @script-note: -ftp: the vsftpd package adds the system user ftp (home /srv/ftp), and on Debian 13 its removal keeps it; the user counts as the package's only when -ftp's state file says it was absent before and its entry is still the package's (a system uid, home /srv/ftp)
+	declare -g rb_ftp_uid="" rb_ftp_group=""
+	if [[ -f /etc/vstacklet/ftp/state && ! -L /etc/vstacklet/ftp/state ]] && grep -qx 'ftp_system_user=absent' /etc/vstacklet/ftp/state; then
+		p="$(getent passwd ftp | cut -d: -f3,6)"
+		[[ ${p%%:*} =~ ^[0-9]+$ && ${p#*:} == /srv/ftp ]] && ((${p%%:*} < 1000)) && rb_ftp_uid="${p%%:*}"
+		grep -qx 'ftp_system_group=absent' /etc/vstacklet/ftp/state && rb_ftp_group="1"
+	fi
 	local -a cand=() need=()
 	mapfile -t added < <(comm -13 <(sort -u "${b}/packages") <(vstacklet::rollback::installed))
 	for p in "${added[@]}"; do
@@ -315,6 +322,7 @@ vstacklet::rollback::plan() {
 	vstacklet::rollback::dns_note
 	[[ -n ${rb_pma_pool} ]] && vstacklet::shell::text::white " - remove phpMyAdmin's PHP pool ${rb_pma_pool}"
 	[[ -n ${rb_pma_user} ]] && vstacklet::shell::text::white " - remove the system user ${rb_pma_user} (and its group) that -pma created for phpMyAdmin's PHP pool"
+	[[ -n ${rb_ftp_uid} ]] && vstacklet::shell::text::white " - remove the system user ftp (and its group), which the vsftpd package added for -ftp, if removing the package leaves it"
 	for p in "${rb_paths[@]}"; do
 		size="$(du -sh -- "${p}" 2>/dev/null | cut -f1)"
 		case "${p}" in
@@ -339,7 +347,7 @@ vstacklet::rollback::restore() {
 	local -a apt_opts=(-y -o DPkg::Lock::Timeout=300 -o Dpkg::Options::=--force-confdef -o Dpkg::Options::=--force-confold) missing=()
 	vstacklet::rollback::check || { vstacklet::shell::text::error "the install record changed after it was checked; nothing was changed." && return 1; }
 	# @script-note: -pma's user and pool, taken once from the plan: the state file goes with /etc/vstacklet below, and later plans are recomputed
-	local pma_user="${rb_pma_user-}" pma_uid="${rb_pma_uid-}" pma_pool="${rb_pma_pool-}"
+	local pma_user="${rb_pma_user-}" pma_uid="${rb_pma_uid-}" pma_pool="${rb_pma_pool-}" ftp_uid="${rb_ftp_uid-}" ftp_group="${rb_ftp_group-}"
 	vstacklet::shell::text::white "finishing any interrupted package operation ..."
 	local dpkg_err re_out dpkg_rc=0 lock_msg="another package operation is running (apt or dpkg holds its lock); wait for it to finish, then run vstacklet --rollback again. Nothing was changed."
 	local -a reinst=() reinst_added=()
@@ -474,6 +482,11 @@ vstacklet::rollback::restore() {
 		if userdel "${pma_user}" >/dev/null 2>&1; then vstacklet::shell::text::white " - the system user ${pma_user} removed"; else rc=1 && vstacklet::shell::text::warning "could not remove the system user ${pma_user}; remove it with: userdel ${pma_user}"; fi
 		if getent group "${pma_user}" >/dev/null 2>&1; then groupdel "${pma_user}" >/dev/null 2>&1 || { rc=1 && vstacklet::shell::text::warning "could not remove the group ${pma_user}; remove it with: groupdel ${pma_user}"; }; fi
 	fi
+	# @script-note: after the purge: on Debian 12 and Ubuntu 24.04 the package's removal has already deleted the ftp user; on Debian 13 it is still there
+	if [[ -n ${ftp_uid} && $(getent passwd ftp | cut -d: -f3) == "${ftp_uid}" ]]; then
+		if userdel ftp >/dev/null 2>&1; then vstacklet::shell::text::white " - the system user ftp removed"; else rc=1 && vstacklet::shell::text::warning "could not remove the system user ftp; remove it with: userdel ftp"; fi
+	fi
+	if [[ -n ${ftp_uid} && -n ${ftp_group} ]] && getent group ftp >/dev/null 2>&1 && [[ -z $(getent group ftp | cut -d: -f4) ]]; then groupdel ftp >/dev/null 2>&1 || { rc=1 && vstacklet::shell::text::warning "could not remove the group ftp; remove it with: groupdel ftp"; }; fi
 	for p in "${rb_files[@]}"; do
 		if [[ ${p} == /etc/ssh/sshd_config ]] && ! sshd -t -f "${b}/files${p//\//_}" >/dev/null 2>&1; then
 			vstacklet::shell::text::warning "the recorded ${p} does not pass sshd -t here; the current one is kept."

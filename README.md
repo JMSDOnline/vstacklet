@@ -58,6 +58,7 @@ Nginx and PHP-FPM serve everything, set up to work together with MariaDB or MySQ
 
 - **Firewall for IPv4 and IPv6**, on by the end of the install: inbound traffic is dropped except SSH, HTTP and HTTPS.
 - **fail2ban for SSH**: an address with repeated failed logins is refused for 10 minutes.
+- **No FTP unless you ask**: SFTP comes with SSH; `-ftp` adds an FTPS server that requires TLS for every login and transfer, with one login kept to your web root ([how](#working-with-your-server-back-to-top)).
 - **Pinned vendor keys**: Nginx, PHP and MySQL packages install only when signed by the vendor keys vStacklet pins by fingerprint.
 - **SSH on another port** with `-ssh`: checked before and after, with your previous settings put back if a check fails.
 - **Let's Encrypt certificates** with `-d`: from a pinned, checked acme.sh release, with the full chain, after a check that your domain points at the server; by HTTP, or through Cloudflare's DNS with `--dns cloudflare` ([how](#working-with-your-server-back-to-top)).
@@ -154,9 +155,9 @@ vStacklet 4.0 is a rewrite for current Debian and Ubuntu. Some 3.x options were 
 - Now: `-pma` (with `-nginx` and `-mariadb` or `-mysql`) installs phpMyAdmin 5.2.3 from phpMyAdmin's own release, checked against its pinned SHA-256 and signing key, never the distro package. It answers on the server itself only, on 127.0.0.1 port 8306, so you reach it through an SSH tunnel: `ssh -L 8306:127.0.0.1:8306 you@your-server`, then open http://localhost:8306/. It signs you in with a database account and stores no password; `root` signs in through the socket only, so use the account from `-mariadbU` or `-mysqlU`, or your site's database user. See phpMyAdmin under [Working with your server](#working-with-your-server-back-to-top).
 - Why: 3.x linked phpMyAdmin into every site's public folder with no extra login layer in front of it, and wrote the admin account's password into its configuration.
 
-**FTP server** (`-ftp`) · *returning*
-- Use instead: SFTP. It runs on the SSH server you already have; FileZilla, WinSCP and Cyberduck all speak it. Sign in with your SSH user on your SSH port. Files you upload as root belong to root; set them back with [Resetting file permissions](#working-with-your-server-back-to-top).
-- Why: 3.x installed an FTP server on every server, listening on port 21 with passwords sent in plain text. It returns only when you ask for it, with a warning.
+**FTP server** (`-ftp`, `-ftpU`, `-ftpPw`, `-ftpP`) · *back, FTPS only*
+- Now: off by default. SFTP, which runs on the SSH server you already have, is the simpler choice: FileZilla, WinSCP and Cyberduck all speak it; sign in with your SSH user on your SSH port. When a tool needs FTP, `-ftp -ftpU 'name'` (with `-nginx`) installs vsftpd from your release's archive as an FTPS server: TLS is required for every login and every transfer, and plain FTP is refused. It makes one login that is not a server account (no SSH or shell), kept to your web root and writing as the site's owner; its password is generated into `/root/vstacklet-ftp.pw` (root only), or read from a root-only file you name with `-ftpPw`, made as for `-mariadbPw` above. `-ftpP` moves it off port 21 (3.x's `-ftp 2121` is now `-ftp -ftpP 2121`). The installer shows a warning before it starts. See FTPS under [Working with your server](#working-with-your-server-back-to-top).
+- Why: 3.x installed an FTP server on every server, listening on port 21 with passwords sent in plain text, and let every account on the server sign in.
 
 **Sendmail** (`-sendmail`, `-sendmailP`) · *returning*
 - Use instead: send through your mail provider's SMTP service (for WordPress, an SMTP plugin); many hosting providers block outgoing mail on port 25, so this is the usual route.
@@ -201,7 +202,7 @@ vStacklet 4.0 is a rewrite for current Debian and Ubuntu. Some 3.x options were 
 <details>
 <summary><b>Firewall: opening another port</b></summary>
 
-The firewall covers IPv4 and IPv6 and drops inbound traffic except SSH (the ports sshd is set to and listens on, including a port moved with `-ssh`), HTTP and HTTPS (80 and 443, or the `-http` and `-https` ports). Ping and other ICMP, DHCP replies and replies to the server's own connections pass, and outbound traffic is not limited. The rules are in their own chain, `vstacklet-input`, saved to `/etc/iptables/rules.v4` and `rules.v6`, which netfilter-persistent loads at boot.
+The firewall covers IPv4 and IPv6 and drops inbound traffic except SSH (the ports sshd is set to and listens on, including a port moved with `-ssh`), HTTP and HTTPS (80 and 443, or the `-http` and `-https` ports), and with `-ftp` the FTPS port and ports 40000 to 40099. Ping and other ICMP, DHCP replies and replies to the server's own connections pass, and outbound traffic is not limited. The rules are in their own chain, `vstacklet-input`, saved to `/etc/iptables/rules.v4` and `rules.v6`, which netfilter-persistent loads at boot.
 
 To open another port, for example 8080: `iptables -I vstacklet-input 1 -p tcp --dport 8080 -j ACCEPT`, the same with `ip6tables`, then save the rules with fail2ban stopped, so its bans are not saved with them: `systemctl stop fail2ban && netfilter-persistent save; systemctl start fail2ban`. A ban saved with the rules comes back at every boot beside the one fail2ban restores, and lifting the ban then leaves the saved copy in place.
 
@@ -255,9 +256,24 @@ When the new release works, remove `/opt/phpmyadmin.old`. A later phpMyAdmin may
 </details>
 
 <details>
+<summary><b>FTPS: connecting, the certificate and the login</b></summary>
+
+With `-ftp`, vsftpd serves FTPS only: FTP with TLS required for every login and every transfer (explicit FTP over TLS on port 21, or the `-ftpP` port), with TLS 1.2 or newer. Transfers use passive mode on ports 40000 to 40099, which the firewall opens only with `-ftp`; behind NAT, vStacklet gives vsftpd the server's public address. SFTP over SSH needs none of this and is the simpler choice when your tool speaks it.
+
+To connect, add a site in your FTP client with protocol FTP and encryption set to explicit TLS (explicit FTPS; not implicit FTPS on port 990, and not plain FTP); host your server's name or address; port 21 (or yours); user the `-ftpU` name; password from `/root/vstacklet-ftp.pw` (`cat /root/vstacklet-ftp.pw` as root), or the one in your `-ftpPw` file. Each transfer must reuse the login's encrypted session, as vsftpd requires by default, so another connection cannot take over a transfer. WinSCP reuses it from version 5.19.3, and curl does (vStacklet's tests transfer files with it); Cyberduck's documentation says it needs this check off, so use SFTP there. If your client's transfers fail with a session-reuse error, use SFTP.
+
+The certificate is vStacklet's own (self-signed, RSA 3072, for the server's hostname, valid ten years), in `/etc/vstacklet/ftp`. The first time you connect, your client shows it and asks whether to trust it: accept it only if its SHA-256 fingerprint matches the one at the end of the install, or the one this prints on the server: `openssl x509 -in /etc/vstacklet/ftp/cert.pem -noout -fingerprint -sha256`.
+
+The login sees your web root only (it is its top folder) and writes as `www-data`, the site's owner, so files it uploads and files WordPress makes behave the same. It is checked against vStacklet's own password file, `/etc/vstacklet/ftp/passwd`, through the PAM service `vstacklet-ftp`, so the server's accounts cannot sign in over FTP and the login cannot sign in to SSH. To change its password, run as root (in bash), type the new password, then restart nothing, as vsftpd reads the file at each login: `(umask 077 && read -rsp 'Password: ' pw && echo && printf '%s:%s\n' "$(cut -d: -f1 /etc/vstacklet/ftp/passwd)" "$(printf '%s\n' "$pw" | openssl passwd -6 -stdin)" >/etc/vstacklet/ftp/passwd.new && mv /etc/vstacklet/ftp/passwd.new /etc/vstacklet/ftp/passwd)`. Logins, failed ones included, are logged in `/var/log/vsftpd.log`, and fail2ban refuses an address with repeated failed logins on the FTPS ports. The settings are in `/etc/vstacklet/ftp/vsftpd.conf`, which vsftpd reads through `/etc/systemd/system/vsftpd.service.d/vstacklet.conf`; the package's `/etc/vsftpd.conf` is not used.
+
+vsftpd has an open flaw with no fix yet in Debian or Ubuntu (CVE-2026-119568): someone who shares your internet address, for example on the same office or public network, can take over a transfer. Turn FTPS off when you no longer need it: `systemctl disable --now vsftpd`. `vstacklet --rollback` removes vsftpd, its settings, its certificate, the login and the firewall and fail2ban rules for it.
+
+</details>
+
+<details>
 <summary><b>fail2ban: ban time, retries and lifting a ban</b></summary>
 
-After repeated failed logins (fail2ban's defaults: 5 within 10 minutes) an address is refused on the SSH ports for 10 minutes, on IPv4 and IPv6. fail2ban follows the same SSH ports as the firewall, including a port moved with `-ssh`, and reads sshd's log from the systemd journal, so it works on servers without `/var/log/auth.log` (Debian 12 and 13 write none unless rsyslog is installed).
+After repeated failed logins (fail2ban's defaults: 5 within 10 minutes) an address is refused on the SSH ports for 10 minutes, on IPv4 and IPv6; with `-ftp`, a second jail, `vsftpd`, does the same on the FTPS port and its transfer ports, reading `/var/log/vsftpd.log`. fail2ban follows the same SSH ports as the firewall, including a port moved with `-ssh`, and reads sshd's log from the systemd journal, so it works on servers without `/var/log/auth.log` (Debian 12 and 13 write none unless rsyslog is installed).
 
 The jail is `/etc/fail2ban/jail.d/vstacklet.local`; to change the ban time or retries, or after moving SSH to another port, edit it and run `systemctl restart fail2ban`. `fail2ban-client status sshd` lists banned addresses, and `fail2ban-client set sshd unbanip <address>` lifts a ban. Save firewall rules only with fail2ban stopped (see the firewall above). `vstacklet --rollback` removes fail2ban.
 
@@ -373,7 +389,7 @@ If the bootstrap's download from GitHub fails, or the branch changes after its v
 Debian 12 left Debian's regular security support on 2026-07-11 and is covered by Debian LTS until 2028-06-30. For a new server, Debian 13 or Ubuntu 24.04 gives you longer support.
 
 **Q:** MariaDB or MySQL?<br>
-**A:** Either; WordPress runs on both. `-mariadb` installs MariaDB from your release's own archive; `-mysql` installs MySQL 8.4 LTS from MySQL's own repository. Pick the one your sites or tools ask for; one server takes one of them. phpMyAdmin, an FTP server and the other 3.x options are covered in [What changed in 4.0](#what-changed-in-40-back-to-top), with what to use instead and why each changed.
+**A:** Either; WordPress runs on both. `-mariadb` installs MariaDB from your release's own archive; `-mysql` installs MySQL 8.4 LTS from MySQL's own repository. Pick the one your sites or tools ask for; one server takes one of them. phpMyAdmin, the FTP server and the other 3.x options are covered in [What changed in 4.0](#what-changed-in-40-back-to-top), with what to use instead and why each changed.
 
 **Q:** Which PHP versions can I choose?<br>
 **A:** PHP 8.3, 8.4 or 8.5 on Debian 12, Debian 13 and Ubuntu 24.04. The installer refuses any other version before making any change.
@@ -412,7 +428,6 @@ The last 3.x release is the tag v3.1.2239, which is no longer maintained.
 Coming in a later 4.x release:
 
 - Ubuntu 26.04
-- FTP server, off by default
 - Sendmail, listening on the server itself only
 - Varnish, from the vendor's 9.1 LTS
 - Redis, with its password in its configuration

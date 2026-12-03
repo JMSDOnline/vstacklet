@@ -105,7 +105,8 @@ vstacklet::block::ssdp() {
 # @description: Sets up the firewall for IPv4 and IPv6: inbound traffic
 # is dropped unless it is loopback, a reply to the server's own
 # connections, ICMP, a DHCP reply, or TCP to the SSH, HTTP or HTTPS
-# ports. The SSH ports are those sshd is configured for (after -ssh),
+# ports, and with -ftp the FTPS port and its passive ports 40000 to
+# 40099. The SSH ports are those sshd is configured for (after -ssh),
 # those it listens on and ssh.socket's when active, so a session is not
 # cut off. The rules live in their own chain, vstacklet-input, joined
 # to INPUT only once complete; INPUT's policy stays ACCEPT. Saved to
@@ -125,13 +126,15 @@ vstacklet::firewall::ssh_ports() {
 	} | grep -xE '[0-9]+' | sort -nu
 }
 vstacklet::firewall::set() {
-	local fw p r ssh_list
+	local fw p r ssh_list ftp_list=""
 	local -a ssh_ports=() tcp_ports=() rules=()
 	mapfile -t ssh_ports < <(vstacklet::firewall::ssh_ports)
 	((${#ssh_ports[@]})) || ssh_ports=(22)
-	mapfile -t tcp_ports < <(printf '%s\n' "${ssh_ports[@]}" "${http_port:-80}" "${https_port:-443}" | sort -nu)
+	mapfile -t tcp_ports < <(printf '%s\n' "${ssh_ports[@]}" "${http_port:-80}" "${https_port:-443}" ${ftp:+"${ftp_port:-21}"} | sort -nu)
 	ssh_list="$(printf '%s, ' "${ssh_ports[@]}")"
-	vstacklet::shell::text::white "setting up the firewall: inbound open on SSH (${ssh_list%, }), HTTP (${http_port:-80}) and HTTPS (${https_port:-443}) only ... "
+	# @script-note: -ftp only: the FTPS port and the passive range its transfers use (inside TLS no firewall can read which port a transfer takes, so the whole range is open)
+	[[ -n ${ftp-} ]] && vstacklet::ftp::pins && ftp_list=", FTPS (${ftp_port:-21}) and its transfers (${VSTACKLET_FTP_PASV_MIN} to ${VSTACKLET_FTP_PASV_MAX})"
+	vstacklet::shell::text::white "setting up the firewall: inbound open on SSH (${ssh_list%, }), HTTP (${http_port:-80}) and HTTPS (${https_port:-443})${ftp_list} only ... "
 	mkdir -p /etc/iptables/
 	for fw in iptables ip6tables; do
 		if [[ ${fw} == "ip6tables" ]] && ! ip6tables -S INPUT >/dev/null 2>&1; then
@@ -146,6 +149,7 @@ vstacklet::firewall::set() {
 			rules+=("-p ipv6-icmp -j ACCEPT" "-p udp -s fe80::/10 --sport 547 -d fe80::/10 --dport 546 -j ACCEPT")
 		fi
 		for p in "${tcp_ports[@]}"; do rules+=("-p tcp --dport ${p} -j ACCEPT"); done
+		[[ -n ${ftp-} ]] && rules+=("-p tcp --dport ${VSTACKLET_FTP_PASV_MIN}:${VSTACKLET_FTP_PASV_MAX} -j ACCEPT")
 		rules+=("-j DROP")
 		"${fw}" -N vstacklet-input >>"${vslog}" 2>&1 || "${fw}" -F vstacklet-input >>"${vslog}" 2>&1 || vstacklet::error::display 14
 		for r in "${rules[@]}"; do
@@ -172,7 +176,9 @@ vstacklet::firewall::set() {
 # activation are covered. Bans go through iptables and ip6tables, which
 # vStacklet installs, ahead of the vstacklet-input chain. The jail is
 # /etc/fail2ban/jail.d/vstacklet.local; fail2ban's own ban time, find
-# time and retry count are kept and shown.
+# time and retry count are kept and shown. With -ftp a second jail,
+# vsftpd, reads vsftpd's failed logins from /var/log/vsftpd.log and
+# refuses the address on the FTPS port and its passive ports.
 # @noargs
 # @nooptions
 # @return_code: 16 - failed to set up fail2ban for SSH.
@@ -187,6 +193,11 @@ vstacklet::fail2ban::set() {
 	vstacklet::shell::text::white "setting up fail2ban for SSH (${ssh_list%, }), reading sshd's log from the journal ... "
 	mkdir -p /etc/fail2ban/jail.d || vstacklet::error::display 16
 	printf '%s\n' "# vStacklet: fail2ban for sshd on the SSH ports vStacklet set up. Edit this file, then run: systemctl restart fail2ban" "[sshd]" "enabled = true" "port = $(printf '%s,' "${ssh_ports[@]}" | sed 's/,$//')" "backend = systemd" "journalmatch = _SYSTEMD_UNIT=ssh.service + _SYSTEMD_UNIT=sshd.service + _COMM=sshd + _COMM=sshd-session" "banaction = iptables-multiport" >"${jail}.tmp" || vstacklet::error::display 16
+	# @script-note: -ftp: vsftpd writes failed logins to its own log, not the journal, so this jail reads the file (fail2ban's own vsftpd filter)
+	if [[ -n ${ftp-} ]]; then
+		vstacklet::ftp::pins
+		printf '%s\n' "" "[vsftpd]" "enabled = true" "port = ${ftp_port:-21},${VSTACKLET_FTP_PASV_MIN}:${VSTACKLET_FTP_PASV_MAX}" "backend = polling" "logpath = ${VSTACKLET_FTP_LOG}" "banaction = iptables-multiport" >>"${jail}.tmp" || vstacklet::error::display 16
+	fi
 	chmod 644 "${jail}.tmp" || vstacklet::error::display 16
 	mv -f "${jail}.tmp" "${jail}" || vstacklet::error::display 16
 	vstacklet::log systemctl enable fail2ban || vstacklet::error::display 16
@@ -197,6 +208,14 @@ vstacklet::fail2ban::set() {
 		sleep 0.5
 	done
 	fail2ban-client status sshd >>"${vslog}" 2>&1 || vstacklet::error::display 16
+	if [[ -n ${ftp-} ]]; then
+		for i in {1..20}; do
+			fail2ban-client status vsftpd >/dev/null 2>&1 && break
+			sleep 0.5
+		done
+		fail2ban-client status vsftpd >>"${vslog}" 2>&1 || vstacklet::error::display 16
+		vstacklet::shell::text::white "fail2ban: an address is refused on FTPS for $(fail2ban-client get vsftpd bantime 2>/dev/null) seconds after $(fail2ban-client get vsftpd maxretry 2>/dev/null) failed logins within $(fail2ban-client get vsftpd findtime 2>/dev/null) seconds."
+	fi
 	vstacklet::shell::text::white "fail2ban: an address is refused on SSH for $(fail2ban-client get sshd bantime 2>/dev/null) seconds after $(fail2ban-client get sshd maxretry 2>/dev/null) failed logins within $(fail2ban-client get sshd findtime 2>/dev/null) seconds."
 }
 
