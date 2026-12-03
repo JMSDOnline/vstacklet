@@ -16,6 +16,7 @@ vStacklet 4.0 installs and configures the following:
 - fail2ban for SSH, on the SSH ports vStacklet sets, and with -ftp for FTPS
 - with -pma, phpMyAdmin 5.2.3 from its upstream release (checked against its pinned SHA-256 and signing key), answering on this server only (127.0.0.1:8306) and reached through an SSH tunnel, with cookie login and no stored password
 - with -ftp, an FTPS server (vsftpd from the release's archive) that requires TLS for every login and transfer, with one login kept to the web root; off by default
+- with -sendmail, sendmail from the release's archive, listening on this server only (127.0.0.1), so the server can send its own mail; mail for root goes to the -e address
 
 ---
 
@@ -43,7 +44,7 @@ Options offered in vStacklet 4.0:
 | -mysqlPw | --mysql_password | a file holding that account's password (owned by root, mode 600 or 400, in a folder only root can change, such as /root), so the password stays off the command line |
 | -wr | --web_root | web root, a folder under /var/www/ |
 | -d | --domain | the site's name, and a Let's Encrypt certificate for it (needs -nginx; the hostname changes only with -hn) |
-| -e | --email | optional with -d or -tls: the Let's Encrypt account's contact address |
+| -e | --email | with -d or -tls: the Let's Encrypt account's contact address (optional); with -sendmail: the address mail for root goes to (needed) |
 | --dns | --dns_provider | cloudflare: validate through Cloudflare's DNS; the API token is read without echo and the A and AAAA records are made through its API |
 | | --dns-proxied | with --dns cloudflare: the records vStacklet creates are proxied through Cloudflare |
 | | --tls-staging | a test certificate from Let's Encrypt's staging CA |
@@ -56,6 +57,8 @@ Options offered in vStacklet 4.0:
 | -ftpU | --ftp_user | the FTPS login's name (not a server account: no SSH or shell) |
 | -ftpPw | --ftp_password | a file holding the login's password (owned by root, mode 600 or 400, in a folder only root can change); left out, one is generated into /root/vstacklet-ftp.pw |
 | -ftpP | --ftp_port | the FTPS port (default 21); transfers use ports 40000 to 40099 |
+| -sendmail | --sendmail | sendmail on this server only (127.0.0.1, ports 25 and 587), so the server can send its own mail; mail for root goes to the -e address; off by default (needs -e, and a fully qualified hostname, from -hn or the server's own) |
+| -sendmailP | --sendmail_port | sendmail's submission port on 127.0.0.1 (default 587); the firewall opens nothing for it |
 | -r | --reboot | reboot the server after the install |
 | | --rollback | undo an install: restore the state recorded before its first change; run it on its own |
 | | --refresh-keys | re-fetch the vendor repository keys, accepted only if their pinned fingerprints still match |
@@ -80,7 +83,7 @@ vstacklet -hn 'server.example.com' -nginx -php '8.4' -mariadb -mariadbU 'db_user
 
 ---
 
-Not offered in vStacklet 4.0 (refused before any change): -ioncube; -postgre and its options; -redis and its options; -sendmail, -sendmailP; -varnish, -varnishP; -csf, -csfCf; -hhvm.
+Not offered in vStacklet 4.0 (refused before any change): -ioncube; -postgre and its options; -redis and its options; -varnish, -varnishP; -csf, -csfCf; -hhvm.
 
 ---
 
