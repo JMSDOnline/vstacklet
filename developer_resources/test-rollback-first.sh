@@ -55,7 +55,7 @@ check "a release change is refused, naming both releases by number" "recorded on
 check "the refusal lists the vendor files the install added" "vstacklet-nginx.sources" "${out}"
 check "the refusal lists the install options" "the install options:  -nginx -php 8.4" "${out}"
 check "the refusal changes nothing and never runs the rollback" "rc=1" "${out}"
-# the option reader: -e without -d or -sendmail, and the TLS options without -d, are refused before any change; -sendmail needs -e, -sendmailP needs -sendmail, -redisPw and -redisP need -redis, -redisPw takes a file path, and -e takes single dots only
+# the option reader: -e without -d or -sendmail, and the TLS options without -d, are refused before any change; -sendmail needs -e, -sendmailP needs -sendmail, -redisPw and -redisP need -redis, -redisPw takes a file path, -varnishP needs -varnish, -varnish needs -nginx and keeps 8080 and the ports below 1024 from -varnishP, and -e takes single dots only
 args_run() {
 	(
 		vstacklet::shell::text::error() { printf 'ERROR %s\n' "$*"; }
@@ -77,6 +77,10 @@ check "--email without -d is refused" "ERROR -e gives Let's Encrypt (with -d) an
 check "--tls-staging without -d is refused" "ERROR --dns, --dns-proxied and --tls-staging set up the Let's Encrypt certificate; add -d with the site's name, or leave them out. Nothing was changed."$'\n'"rc=1" "$(args_run --tls-staging -nginx)"
 check "-sendmail without -e is refused" "ERROR -sendmail sends mail for root to the address -e names; add -e with your address (for example -e you@example.com). Nothing was changed."$'\n'"rc=1" "$(args_run -nginx -sendmail)"
 check "-sendmailP without -sendmail is refused" "ERROR -sendmailP sets sendmail's submission port; add -sendmail, or leave it out. Nothing was changed."$'\n'"rc=1" "$(args_run -nginx -sendmailP 2587)"
+check "-varnishP without -varnish is refused" "ERROR -varnishP sets Varnish's port on this server; add -varnish, or leave it out. Nothing was changed."$'\n'"rc=1" "$(args_run -nginx -varnishP 6090)"
+check "-varnish without -nginx is refused" "ERROR -varnish puts Varnish between nginx and the site; add -nginx. Nothing was changed."$'\n'"rc=1" "$(args_run -varnish)"
+check "3.x's -varnishP 80 is refused with the new usage" "ERROR option '-varnishP': Varnish now listens on this server only, behind nginx, which keeps ports 80 and 443" "$(args_run -nginx -varnish -varnishP 80 -http 8080)"
+check "-http 8080 with -varnish is refused" "ERROR port 8080 is set for http_port, but -varnish uses it on this server" "$(args_run -nginx -varnish -http 8080)"
 check "-redisPw without -redis is refused" "ERROR -redisPw and -redisP set up Redis; add -redis, or leave them out. Nothing was changed."$'\n'"rc=1" "$(args_run -nginx -redisPw /root/redis.pw)"
 check "-redisP without -redis is refused" "ERROR -redisPw and -redisP set up Redis; add -redis, or leave them out. Nothing was changed."$'\n'"rc=1" "$(args_run -nginx -redisP 6380)"
 check "-redisPw with a password, not a file path, is refused" "ERROR option '-redisPw' takes the path of a file holding the password" "$(args_run -nginx -redis -redisPw 'secretvalue1')"

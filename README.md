@@ -165,9 +165,9 @@ vStacklet 4.0 is a rewrite for current Debian and Ubuntu. Some 3.x options were 
 - Now: off by default. `-sendmail -e you@example.com` installs sendmail from your release's archive, listening on 127.0.0.1 only (ports 25 and 587), so the server's own programs can send mail and mail for root goes to your address; nothing outside can send mail through it, and the firewall opens nothing for it. It needs a fully qualified name for the server (such as server.example.com): its own, or one given with `-hn`; without one, or with an `-e` address at the server's own name, the installer stops before any change. `-sendmailP` moves the submission port on 127.0.0.1 (3.x's `-sendmailP` opened that port in the firewall, though sendmail listened there on 127.0.0.1 only). For a site's mail, your mail provider's SMTP service (for WordPress, an SMTP plugin) is still the usual route: many hosting providers block outgoing mail on port 25. See Sendmail under [Working with your server](#working-with-your-server-back-to-top).
 - Why: 3.x's sendmail step showed a port in its summary that it never set, opened that port in the firewall, and wrote its settings straight into sendmail's generated file, where a rebuild undid them.
 
-**Varnish** (`-varnish`, `-varnishP`) · *returning*
-- Use instead: Nginx serves your pages directly; for WordPress, a caching plugin covers page caching.
-- Why: the Varnish versions in Debian and Ubuntu are end-of-life upstream, and 3.x left Varnish's admin port open on every address. It returns from the vendor's 9.1 LTS, with its admin port on the server itself only.
+**Varnish** (`-varnish`, `-varnishP`) · *back, on the server itself only*
+- Now: off by default. `-varnish` (with `-nginx`) installs Varnish 9.1 LTS from the vendor's repository (supported until 2028-04-30), its key pinned by fingerprint. nginx keeps ports 80 and 443 and your certificate, and passes every request to Varnish on the server itself only (127.0.0.1, port 6081, or a `-varnishP` port from 1024 up); Varnish fetches pages from your site on 127.0.0.1 port 8080. Its admin port (127.0.0.1:6082) asks for the secret in `/etc/varnish/secret`, and PURGE is accepted only on 127.0.0.1:6091. 3.x's `-varnishP 80 -http 8080` is now just `-varnish`. The package brings a C compiler (gcc), which Varnish uses to build its rules. See Varnish under [Working with your server](#working-with-your-server-back-to-top).
+- Why: the Varnish versions in Debian and Ubuntu are end-of-life upstream; 3.x left Varnish's admin port open on every address with a secret any account could read, put Varnish on a public port, and served plain HTTP straight from the site without it.
 
 **Redis** (`-redis`, `-redisPw`, `-redisP`) · *back, on the server itself only*
 - Now: off by default. `-redis` installs Redis from your release's archive (7.0 on Debian 12; 7.0 on Ubuntu 24.04, from its universe component; 8.0 on Debian 13) and PHP's redis extension for the PHP you choose. Redis listens on the server itself only (127.0.0.1, and ::1 where the server has IPv6; port 6379, or a `-redisP` port from 1024 up), and every client must give its password, from its first start on. `-redisPw` now takes the path of a root-only file holding the password, made as for `-mariadbPw` above, not the password itself; vStacklet copies the password from it into `/etc/vstacklet/redis/redis.conf`, readable by root only, and leaves your file as it is. Leave `-redisPw` out and vStacklet generates the password into that file. It is never on a command line. `-redis` also sets the kernel's `vm.overcommit_memory` to 1 for the whole server, as Redis advises. See Redis under [Working with your server](#working-with-your-server-back-to-top).
@@ -204,7 +204,7 @@ vStacklet 4.0 is a rewrite for current Debian and Ubuntu. Some 3.x options were 
 <details>
 <summary><b>Firewall: opening another port</b></summary>
 
-The firewall covers IPv4 and IPv6 and drops inbound traffic except SSH (the ports sshd is set to and listens on, including a port moved with `-ssh`), HTTP and HTTPS (80 and 443, or the `-http` and `-https` ports), and with `-ftp` the FTPS port and ports 40000 to 40099; with `-sendmail` and `-redis`, sendmail and Redis listen on the server itself only, so nothing is opened for them. Ping and other ICMP, DHCP replies and replies to the server's own connections pass, and outbound traffic is not limited. The rules are in their own chain, `vstacklet-input`, saved to `/etc/iptables/rules.v4` and `rules.v6`, which netfilter-persistent loads at boot.
+The firewall covers IPv4 and IPv6 and drops inbound traffic except SSH (the ports sshd is set to and listens on, including a port moved with `-ssh`), HTTP and HTTPS (80 and 443, or the `-http` and `-https` ports), and with `-ftp` the FTPS port and ports 40000 to 40099; with `-sendmail`, `-redis` and `-varnish`, sendmail, Redis and Varnish listen on the server itself only, so nothing is opened for them. Ping and other ICMP, DHCP replies and replies to the server's own connections pass, and outbound traffic is not limited. The rules are in their own chain, `vstacklet-input`, saved to `/etc/iptables/rules.v4` and `rules.v6`, which netfilter-persistent loads at boot.
 
 To open another port, for example 8080: `iptables -I vstacklet-input 1 -p tcp --dport 8080 -j ACCEPT`, the same with `ip6tables`, then save the rules with fail2ban stopped, so its bans are not saved with them: `systemctl stop fail2ban && netfilter-persistent save; systemctl start fail2ban`. A ban saved with the rules comes back at every boot beside the one fail2ban restores, and lifting the ban then leaves the saved copy in place.
 
@@ -282,6 +282,17 @@ Mail for root goes to the `-e` address, through `/etc/aliases`, where the usual 
 Mail sent straight from a server may be refused or marked as spam: many hosting providers block outgoing port 25, and mail providers such as Gmail and Yahoo ask senders for SPF or DKIM records and a reverse DNS name for the sending address. For a site's own mail (WordPress's password resets, contact forms), your mail provider's SMTP service is the usual route (for WordPress, an SMTP plugin). To send the server's mail through it too, set it as sendmail's smart host in `sendmail.mc` (SMART_HOST in sendmail's cf/README, with its authinfo feature for a relay that asks for a login); vStacklet installs libsasl2-modules with sendmail for that login. The server's mail is sent from root at the server's name, so give that name a DNS record pointing at the server.
 
 Mail for other accounts on the server (www-data, or your own SSH user) is kept on the server in `/var/mail`; to have it sent on, add a line for each to `/etc/aliases` (for example `www-data: root`) and run `newaliases`. To turn sendmail off and keep the site: `systemctl disable --now sendmail`. `vstacklet --rollback` undoes the whole install, sites and databases included; sendmail, its settings, queues and aliases and the accounts its package added (smmta and smmsp) go with it.
+
+</details>
+
+<details>
+<summary><b>Varnish: the layout, purging and logged-in visitors</b></summary>
+
+With `-varnish`, nginx answers on ports 80 and 443 (and answers Let's Encrypt's challenges itself) and passes every other request to Varnish on 127.0.0.1 port 6081 (or the `-varnishP` port). Varnish keeps pages in memory (256 MB) and fetches what it lacks from your site, which nginx serves on 127.0.0.1 port 8080 only; the site file in `/etc/nginx/sites-available` holds all three blocks. Nothing outside reaches Varnish or that site block, and the firewall opens nothing for them. nginx tells Varnish and the site the visitor's address and whether they came over HTTPS, so PHP and WordPress see both.
+
+Varnish's rules are in `/etc/varnish/vstacklet.vcl`; after editing them, run `systemctl reload varnish`. They keep Varnish's built-in behaviour: a request with a cookie or an Authorization header goes straight to the site, and a page that sets a cookie is not kept, so logged-in WordPress users and shopping carts are not cached. To clear a page, send PURGE to 127.0.0.1 port 6091 with the site's name: `curl -X PURGE -H 'Host: example.com' http://127.0.0.1:6091/the/page/`; with `-wp`, vStacklet installs the Proxy Cache Purge plugin and points it at 127.0.0.1:6091 (`VHP_VARNISH_IP` in `wp-config.php`), so a page is cleared when it is updated; Varnish clears exact pages only, so the plugin's "purge all" leaves the rest to expire. PURGE on any other port is refused. The admin tool takes the secret: `varnishadm -T 127.0.0.1:6082 -S /etc/varnish/secret`.
+
+To turn Varnish off and keep the site, point the two front blocks' `proxy_pass` at `http://127.0.0.1:8080`, run `nginx -t && systemctl reload nginx`, then `systemctl disable --now varnish`. `vstacklet --rollback` undoes the whole install, sites and databases included; Varnish, its settings, the vendor's repository and the accounts its package added (varnish, vcache and varnishlog) go with it.
 
 </details>
 
@@ -454,7 +465,6 @@ The last 3.x release is the tag v3.1.2239, which is no longer maintained.
 Coming in a later 4.x release:
 
 - Ubuntu 26.04
-- Varnish, from the vendor's 9.1 LTS
 - ionCube Loader for PHP 8.3, 8.4 and 8.5
 - PostgreSQL, from its signed repository
 

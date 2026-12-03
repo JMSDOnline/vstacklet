@@ -137,12 +137,6 @@ vstacklet::error::display() {
 		23) error="failed to generate dhparam file." ;;
 		24) error="failed to generate self-signed certificate." ;;
 		25) error="failed to create the web root's public folder." ;;
-		# vstacklet::varnish::install (26)
-		26) error="failed to install Varnish dependencies." ;;
-		27) error="could not switch to /etc/varnish directory." ;;
-		28) error="failed to edit the Varnish default configuration file." ;;
-		29) error="failed to reload the systemd daemon." ;;
-		30) error="failed to switch to ~/" ;;
 		# vstacklet::ioncube::install (28)
 		31) error="failed to switch to /tmp directory." ;;
 		32) error="failed to download ionCube Loader." ;;

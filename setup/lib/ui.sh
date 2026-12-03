@@ -99,6 +99,7 @@ vstacklet::message::complete() {
 	vstacklet::shell::text::white " - SSH port: ${ssh_port:-22}"
 	[[ -n ${phpmyadmin-} ]] && vstacklet::shell::text::white " - phpMyAdmin: on this server only; from your computer: ssh -L 8306:127.0.0.1:8306${ssh_port:+ -p ${ssh_port}} you@your-server, then open http://localhost:8306/"
 	[[ -n ${ftp-} ]] && vstacklet::shell::text::white " - FTPS: login ${ftp_user} on port ${ftp_port:-21}, explicit FTP over TLS; certificate SHA-256 fingerprint ${vs_ftp_fingerprint:-unknown}"
+	[[ -n ${varnish-} ]] && vstacklet::shell::text::white " - Varnish: between nginx and the site, on this server only (127.0.0.1, port ${varnish_port:-6081}); admin port 6082 with the secret in /etc/varnish/secret; PURGE on port 6091 only"
 	[[ -n ${redis-} ]] && vstacklet::shell::text::white " - Redis: on this server only (127.0.0.1, and ::1 where the server has IPv6; port ${redis_port:-6379}); its password is in /etc/vstacklet/redis/redis.conf (root only)"
 	[[ -n ${sendmail-} ]] && vstacklet::shell::text::white " - sendmail: on this server only (127.0.0.1, ports 25 and ${sendmail_port:-587}); mail for root goes to ${email}"
 	# @script-note: a vendor key that expires within 90 days, repeated from the package check so it is seen
@@ -295,10 +296,10 @@ vstacklet::help::display() {
 	vstacklet::shell::text::white "    Sets the SSH port."
 	vstacklet::shell::misc::nl
 	vstacklet::shell::text::white " -varnish, --varnish"
-	vstacklet::shell::text::white "    Not offered in vStacklet 4.0."
+	vstacklet::shell::text::white "    Installs Varnish 9.1 LTS from the vendor's repository between nginx and the site, on this server only: nginx keeps ports 80 and 443 and passes every request to Varnish (127.0.0.1, port 6081), which fetches pages from the site on 127.0.0.1 port 8080. Needs -nginx."
 	vstacklet::shell::misc::nl
 	vstacklet::shell::text::white " -varnishP, --varnish_port"
-	vstacklet::shell::text::white "    Not offered in vStacklet 4.0."
+	vstacklet::shell::text::white "    Sets Varnish's port on the loopback address (1024 to 65535; default 6081); the firewall opens nothing for it."
 	vstacklet::shell::misc::nl
 	vstacklet::shell::text::white " -wp, --wordpress"
 	vstacklet::shell::text::white "    Installs and configures WordPress."

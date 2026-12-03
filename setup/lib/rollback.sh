@@ -8,7 +8,7 @@
 # @return_code: 1 - the record could not be written; nothing was changed.
 ################################################################################
 vstacklet::rollback::paths() {
-	printf '%s\n' /etc/vstacklet /etc/nginx /etc/nginx-pre-vstacklet /etc/systemd/system/nginx.service.d /etc/php /etc/mysql /var/lib/mysql /var/lib/mysql-files /var/lib/mysql-keyring /var/log/mysql /etc/varnish /etc/redis /var/lib/redis /var/log/redis /etc/systemd/system/redis-server.service.d /etc/sysctl.d/60-vstacklet-redis.conf /etc/postgresql /var/lib/postgresql /etc/phpmyadmin /usr/share/phpmyadmin /opt/phpmyadmin /var/lib/phpmyadmin /etc/iptables /etc/fail2ban /var/lib/fail2ban /etc/vsftpd.conf /etc/vsftpd.chroot_list /etc/vsftpd /etc/systemd/system/vsftpd.service.d /etc/pam.d/vstacklet-ftp /var/log/vsftpd.log /root/vstacklet-ftp.pw /srv/ftp /run/vsftpd /etc/mail /var/spool/mqueue /var/spool/mqueue-client /var/lib/sendmail /etc/aliases /etc/mailname /var/log/mail.log /var/log/mail.err /var/log/mail.warn /etc/aliases.vstacklet /root/.my.cnf /root/.acme.sh /root/acme.sh /usr/local/bin/wp /var/www /usr/share/keyrings/nginx-archive-keyring.gpg /usr/share/keyrings/redis-archive-keyring.gpg
+	printf '%s\n' /etc/vstacklet /etc/nginx /etc/nginx-pre-vstacklet /etc/systemd/system/nginx.service.d /etc/php /etc/mysql /var/lib/mysql /var/lib/mysql-files /var/lib/mysql-keyring /var/log/mysql /etc/varnish /var/lib/varnish /var/log/varnish /etc/systemd/system/varnish.service.d /etc/redis /var/lib/redis /var/log/redis /etc/systemd/system/redis-server.service.d /etc/sysctl.d/60-vstacklet-redis.conf /etc/postgresql /var/lib/postgresql /etc/phpmyadmin /usr/share/phpmyadmin /opt/phpmyadmin /var/lib/phpmyadmin /etc/iptables /etc/fail2ban /var/lib/fail2ban /etc/vsftpd.conf /etc/vsftpd.chroot_list /etc/vsftpd /etc/systemd/system/vsftpd.service.d /etc/pam.d/vstacklet-ftp /var/log/vsftpd.log /root/vstacklet-ftp.pw /srv/ftp /run/vsftpd /etc/mail /var/spool/mqueue /var/spool/mqueue-client /var/lib/sendmail /etc/aliases /etc/mailname /var/log/mail.log /var/log/mail.err /var/log/mail.warn /etc/aliases.vstacklet /root/.my.cnf /root/.acme.sh /root/acme.sh /usr/local/bin/wp /var/www /usr/share/keyrings/nginx-archive-keyring.gpg /usr/share/keyrings/redis-archive-keyring.gpg
 }
 
 vstacklet::rollback::files() {
@@ -258,6 +258,18 @@ vstacklet::rollback::plan() {
 		done
 	fi
 	# @script-note: -redis: the Redis package adds the system user and group redis, and its purge deletes the user but keeps the group; each counts as the package's only when -redis's state file says it was absent before (the gate refuses them) and the user is still a system account with Redis's home. The kernel's vm.overcommit_memory goes back to the value the state file recorded.
+	# @script-note: -varnish: the Varnish package adds the system users varnish, vcache and varnishlog and the group varnish, and its purge keeps them; each counts as the package's only when -varnish's state file says they were absent before (the gate refuses them) and the user is still a system account with no home (/nonexistent)
+	declare -ga rb_vn_users=()
+	declare -g rb_vn_group=""
+	if [[ -f /etc/vstacklet/varnish/state && ! -L /etc/vstacklet/varnish/state ]]; then
+		if grep -qx 'users=absent' /etc/vstacklet/varnish/state; then
+			for p in varnish vcache varnishlog; do
+				u="$(getent passwd "${p}" | cut -d: -f3,6)"
+				[[ ${u%%:*} =~ ^[0-9]+$ && ${u#*:} == /nonexistent ]] && ((${u%%:*} < 1000)) && rb_vn_users+=("${p}:${u%%:*}")
+			done
+		fi
+		grep -qx 'group=absent' /etc/vstacklet/varnish/state && rb_vn_group="1"
+	fi
 	declare -g rb_redis_uid="" rb_redis_group="" rb_redis_oc=""
 	if [[ -f /etc/vstacklet/redis/state && ! -L /etc/vstacklet/redis/state ]]; then
 		if grep -qx 'redis_user=absent' /etc/vstacklet/redis/state; then
@@ -343,6 +355,7 @@ vstacklet::rollback::plan() {
 	[[ -n ${rb_pma_pool} ]] && vstacklet::shell::text::white " - remove phpMyAdmin's PHP pool ${rb_pma_pool}"
 	[[ -n ${rb_pma_user} ]] && vstacklet::shell::text::white " - remove the system user ${rb_pma_user} (and its group) that -pma created for phpMyAdmin's PHP pool"
 	[[ -n ${rb_ftp_uid} ]] && vstacklet::shell::text::white " - remove the system user ftp (and its group), which the vsftpd package added for -ftp, if removing the package leaves it"
+	((${#rb_vn_users[@]})) && vstacklet::shell::text::white " - remove the system users varnish, vcache and varnishlog and the group varnish, which the Varnish package added for -varnish and its removal keeps"
 	[[ -n ${rb_redis_uid}${rb_redis_group} ]] && vstacklet::shell::text::white " - remove the system user and group redis, which the Redis package added for -redis, if removing the package leaves them"
 	[[ -n ${rb_redis_oc} ]] && vstacklet::shell::text::white " - put the kernel's vm.overcommit_memory back to ${rb_redis_oc}, its value before -redis"
 	((${#rb_sm_users[@]})) && vstacklet::shell::text::white " - remove the system users smmta and smmsp (and their groups), which the sendmail package added for -sendmail, if removing the package leaves them"
@@ -374,6 +387,8 @@ vstacklet::rollback::restore() {
 	local pma_user="${rb_pma_user-}" pma_uid="${rb_pma_uid-}" pma_pool="${rb_pma_pool-}" ftp_uid="${rb_ftp_uid-}" ftp_group="${rb_ftp_group-}"
 	local -a sm_users=("${rb_sm_users[@]}")
 	local redis_uid="${rb_redis_uid-}" redis_group="${rb_redis_group-}" redis_oc="${rb_redis_oc-}"
+	local -a vn_users=("${rb_vn_users[@]}")
+	local vn_group="${rb_vn_group-}"
 	vstacklet::shell::text::white "finishing any interrupted package operation ..."
 	local dpkg_err re_out dpkg_rc=0 lock_msg="another package operation is running (apt or dpkg holds its lock); wait for it to finish, then run vstacklet --rollback again. Nothing was changed."
 	local -a reinst=() reinst_added=()
@@ -537,6 +552,15 @@ vstacklet::rollback::restore() {
 		fi
 		if getent group "${p%%:*}" >/dev/null 2>&1 && [[ -z $(getent group "${p%%:*}" | cut -d: -f4) ]]; then groupdel "${p%%:*}" >/dev/null 2>&1 || { rc=1 && vstacklet::shell::text::warning "could not remove the group ${p%%:*}; remove it with: groupdel ${p%%:*}"; }; fi
 	done
+	# @script-note: after the purge, which keeps Varnish's users and group on the tested releases; a user is removed only while its uid is the one the plan read
+	for p in "${vn_users[@]}"; do
+		if [[ $(getent passwd "${p%%:*}" | cut -d: -f3) == "${p#*:}" ]]; then
+			if userdel "${p%%:*}" >/dev/null 2>&1; then vstacklet::shell::text::white " - the system user ${p%%:*} removed"; else rc=1 && vstacklet::shell::text::warning "could not remove the system user ${p%%:*}; remove it with: userdel ${p%%:*}"; fi
+		fi
+	done
+	if [[ -n ${vn_group} ]] && getent group varnish >/dev/null 2>&1 && [[ -z $(getent group varnish | cut -d: -f4) ]]; then
+		if groupdel varnish >/dev/null 2>&1; then vstacklet::shell::text::white " - the group varnish removed"; else rc=1 && vstacklet::shell::text::warning "could not remove the group varnish; remove it with: groupdel varnish"; fi
+	fi
 	# @script-note: after the purge, which deletes the user redis on the tested releases and keeps its group
 	if [[ -n ${redis_uid} && $(getent passwd redis | cut -d: -f3) == "${redis_uid}" ]]; then
 		if userdel redis >/dev/null 2>&1; then vstacklet::shell::text::white " - the system user redis removed"; else rc=1 && vstacklet::shell::text::warning "could not remove the system user redis; remove it with: userdel redis"; fi

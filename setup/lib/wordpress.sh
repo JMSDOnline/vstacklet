@@ -41,7 +41,7 @@
 # @return_code: 105 - failed to flush WordPress database privileges.
 # @return_code: 106 - failed to remove WordPress installation files.
 # @return_code: 107 - failed to install WordPress.
-# @return_code: 108 - failed to install WordPress plugins [varnish-http-purge].
+# @return_code: 108 - failed to install WordPress plugins [varnish-http-purge] or to point it at Varnish's purge listener.
 # @break
 ##################################################################################
 vstacklet::wordpress::install() {
@@ -226,6 +226,8 @@ vstacklet::wordpress::install() {
 				vstacklet::shell::text::yellow::sl "installing Proxy Cache Purge plugin ... " &
 				# @script-note: if varnish is installed, install the varnish-http-purge plugin and activate it
 				wp --path="${web_root:-/var/www/html/vsapp}/public" plugin install varnish-http-purge --activate --allow-root >>"${vslog}" 2>&1 || vstacklet::error::display 108
+				# @script-note: the plugin sends PURGE to the address in VHP_VARNISH_IP, with the site's name as the Host header; Varnish accepts PURGE only on its purge listener (127.0.0.1:6091)
+				wp --path="${web_root:-/var/www/html/vsapp}/public" config set VHP_VARNISH_IP '127.0.0.1:6091' --type=constant --allow-root >>"${vslog}" 2>&1 || vstacklet::error::display 108
 				vs::stat::progress::stop # stop progress status
 			fi
 			# @script-note: wordpress installation complete

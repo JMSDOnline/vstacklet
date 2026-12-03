@@ -42,8 +42,8 @@ vstacklet::args::info() {
 # | -php  | --php                      | PHP version to install (8.3, 8.4, 8.5; default 8.4)
 # | -hhvm | --hhvm                     | refused: HHVM is no longer supported
 # | -nginx| --nginx                    | install Nginx
-# | -varnish | --varnish               | not offered in 4.0
-# | -varnishP | --varnish_port         | not offered in 4.0
+# | -varnish | --varnish               | Varnish 9.1 LTS between nginx and the site, on this server only (127.0.0.1); needs -nginx
+# | -varnishP | --varnish_port         | Varnish's port on the loopback address (1024 to 65535; default 6081)
 # | -mariadb | --mariadb               | install MariaDB
 # | -mariadbP | --mariadb_port         | port to use for the MariaDB server
 # | -mariadbU | --mariadb_user         | user to use for the MariaDB server<br>Avoid using 'root' as the username
@@ -83,7 +83,7 @@ vstacklet::args::process() {
 	# it is stored. Numbers are checked as text before any integer assignment, so a value is never evaluated as
 	# arithmetic (bash evaluates the value of an integer variable, which can run commands).
 	# @script-note: the database accounts and their passwords come from the options only, never from the caller's environment
-	unset -v mariadb_user mariadb_password mariadb_password_file mariadb_port mysql_user mysql_password mysql_password_file mysql_port ftp ftp_user ftp_password ftp_password_file ftp_port redis redis_password redis_password_file redis_port sendmail sendmail_port email domain hostname
+	unset -v mariadb_user mariadb_password mariadb_password_file mariadb_port mysql_user mysql_password mysql_password_file mysql_port ftp ftp_user ftp_password ftp_password_file ftp_port redis redis_password redis_password_file redis_port varnish varnish_port sendmail sendmail_port email domain hostname
 	while [[ $# -gt 0 ]]; do
 		case "${1}" in
 		-V | --version)
@@ -280,10 +280,16 @@ vstacklet::args::process() {
 			shift 2
 			;;
 		-varnish | --varnish)
-			vstacklet::args::not_yet "$1"
+			declare -gi varnish="1"
+			shift
 			;;
 		-varnishP | --varnish_port)
-			vstacklet::args::not_yet "$1"
+			vstacklet::args::need_value "$1" $# "${2-}"
+			vstacklet::args::port "$1" "$2"
+			# @script-note: 3.x's -varnishP 80 made Varnish the public port; in 4.x nginx keeps the public ports and Varnish listens on the loopback address only
+			if ((10#$2 < 1024)); then vstacklet::shell::text::error "option '$1': Varnish now listens on this server only, behind nginx, which keeps ports 80 and 443; choose a port from 1024 to 65535 for it (default 6081), or leave -varnishP out (3.x's -varnishP 80 -http 8080 is now just -varnish). Nothing was changed." && exit 1; fi
+			declare -gi varnish_port=$((10#$2))
+			shift 2
 			;;
 		-wp | --wordpress)
 			declare -gi wordpress="1"
@@ -336,6 +342,9 @@ vstacklet::args::process() {
 	[[ -z ${ftp-} && -n ${ftp_user-}${ftp_password_file-}${ftp_port-} ]] && vstacklet::shell::text::error "-ftpU, -ftpPw and -ftpP set up the FTPS server; add -ftp, or leave them out. Nothing was changed." && exit 1
 	[[ -n ${ftp-} && -z ${ftp_user-} ]] && vstacklet::shell::text::error "-ftp makes one FTPS login for the site; name it with -ftpU (for example -ftpU siteftp). Nothing was changed." && exit 1
 	[[ -n ${ftp-} && -z ${nginx} ]] && vstacklet::shell::text::error "-ftp's login works in the site's web root, served by Nginx; add -nginx. Nothing was changed." && exit 1
+	# @script-note: Varnish (4.x): between nginx and the site, so -varnish needs -nginx; -varnishP only with -varnish
+	[[ -z ${varnish-} && -n ${varnish_port-} ]] && vstacklet::shell::text::error "-varnishP sets Varnish's port on this server; add -varnish, or leave it out. Nothing was changed." && exit 1
+	[[ -n ${varnish-} && -z ${nginx} ]] && vstacklet::shell::text::error "-varnish puts Varnish between nginx and the site; add -nginx. Nothing was changed." && exit 1
 	# @script-note: Redis (4.x): -redisPw and -redisP only with -redis
 	[[ -z ${redis-} && -n ${redis_password_file-}${redis_port-} ]] && vstacklet::shell::text::error "-redisPw and -redisP set up Redis; add -redis, or leave them out. Nothing was changed." && exit 1
 	# @script-note: Let's Encrypt (4.x): -d names the site and asks for its certificate; the other TLS options only with it
@@ -376,6 +385,14 @@ vstacklet::args::process() {
 	# @script-note: -pma serves phpMyAdmin on 127.0.0.1:8306, so no other option may take that port
 	if [[ -n ${phpmyadmin} && -n ${port_owner[8306]} ]]; then
 		vstacklet::shell::text::error "port 8306 is set for ${port_owner[8306]}, but -pma serves phpMyAdmin there (on this server only); choose another port. Nothing was changed." && exit 1
+	fi
+	# @script-note: -varnish's admin port, purge listener and the site block Varnish fetches from take 6082, 6091 and 8080 on the loopback address, so no other option may set them
+	if [[ -n ${varnish-} ]]; then
+		for port in 6082 6091 8080; do
+			if [[ -n ${port_owner[${port}]} ]]; then
+				vstacklet::shell::text::error "port ${port} is set for ${port_owner[${port}]}, but -varnish uses it on this server (its admin port, its purge listener and the site block it fetches from take 6082, 6091 and 8080); choose another port. Nothing was changed." && exit 1
+			fi
+		done
 	fi
 	# @script-note: -sendmail's sendmail also listens on port 25 (on 127.0.0.1), so no other option may take it
 	if [[ -n ${sendmail-} && -n ${port_owner[25]} ]]; then

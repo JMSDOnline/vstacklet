@@ -17,6 +17,7 @@ vstacklet::apt::pins() {
 		[nginx]="https://nginx.org/keys/nginx_signing.key"
 		[sury]="https://packages.sury.org/php/apt.gpg"
 		[mysql]="https://repo.mysql.com/RPM-GPG-KEY-mysql-2025"
+		[varnish]="https://packages.varnish-software.com/varnish/varnish.pub.asc"
 	)
 	# @script-note: nginx: read from the vendor's key file on 2026-11-24. 573BFD6B... is the fingerprint nginx.org publishes; 8540A6F1... and 9E9BE90E... carry its certification, and 8540A6F1... signs the repository's Release files.
 	# @script-note: sury: read from the vendor's key file on 2026-11-24 (no fingerprint is published); the same key ships in the vendor's debsuryorg-archive-keyring 2025.11.18 package.
@@ -25,9 +26,11 @@ vstacklet::apt::pins() {
 		[nginx]="573BFD6B3D8FBC641079A6ABABF5BD827BD9BF62 8540A6F18833A80E9C1653A42FD21310B49F6B46 9E9BE90EACBCDE69FE9B204CBCDCD8A38D88A2B3"
 		[sury]="15058500A0235D97F5D10063B188E2B695BD4743"
 		[mysql]="BCA43417C3B485DD128EC6D4B7B3B788A8D3785C"
+		[varnish]="694566269779DFAC975ED9BDD0525EAE838B3344"
 	)
 	# @script-note: the Origin field of each vendor's Release file, as apt reports it (o=)
-	declare -gA VS_REPO_ORIGIN=([nginx]="nginx" [sury]="deb.sury.org" [mysql]="MySQL")
+	# @script-note: varnish: 694566269779... is the primary key of the vendor's key file (no fingerprint is published), read from the file on 2026-12-03 on Debian 12, Debian 13 and Ubuntu 24.04 (valid to 2050-12-12); its signing subkey 27D2BF21..., valid to 2027-12-18, signs the Release files of bookworm, trixie and noble.
+	declare -gA VS_REPO_ORIGIN=([nginx]="nginx" [sury]="deb.sury.org" [mysql]="MySQL" [varnish]="Varnish")
 	# @script-note: vendor libraries that may replace an installed release package, per release and PHP, read from the vendor's package index; none is needed for bookworm with PHP 8.4 (read 2026-11-24), and none for bookworm with 8.3 or 8.5 (lab install and rollback, 2026-11-24), none for trixie with PHP 8.4 (lab install and rollback, 2026-11-25), and none for trixie with 8.3 or 8.5 (read 2026-11-29: their library needs are met by Debian 13's own versions). A pair whose plan replaces any other installed package from a vendor is refused.
 	declare -gA VS_PHP_LIBS=()
 }
@@ -49,7 +52,7 @@ vstacklet::php::origin() {
 #
 # notes:
 # - PHP extensions are split into required (a missing one stops the install) and optional (a missing one is skipped with a message)
-# - no 3.x build tools, no NFS client, no PPA tooling; the FTP server (vsftpd, with pam_pwdfile for its one login) only with -ftp; sendmail (with libsasl2-modules, for a relay that asks for a login) only with -sendmail; Redis (redis-server, from the release's archive) and PHP's redis extension only with -redis
+# - no 3.x build tools, no NFS client, no PPA tooling; the FTP server (vsftpd, with pam_pwdfile for its one login) only with -ftp; sendmail (with libsasl2-modules, for a relay that asks for a login) only with -sendmail; Varnish 9.1 (with the compiler it builds its rules with) only with -varnish; Redis (redis-server, from the release's archive) and PHP's redis extension only with -redis
 # @break
 ##################################################################################
 vstacklet::dependencies::array() {
@@ -69,6 +72,7 @@ vstacklet::dependencies::array() {
 	[[ -n ${domain} ]] && vs_packages+=("cron")
 	[[ -n ${mariadb} ]] && vs_packages+=("mariadb-server" "mariadb-client")
 	[[ -n ${mysql} ]] && vs_packages+=("mysql-server" "mysql-client")
+	[[ -n ${varnish-} ]] && vs_packages+=("varnish")
 	[[ -n ${ftp-} ]] && vs_packages+=("vsftpd" "libpam-pwdfile")
 	[[ -n ${sendmail-} ]] && vs_packages+=("sendmail" "libsasl2-modules")
 	[[ -n ${redis-} ]] && vs_packages+=("redis-server")
@@ -84,6 +88,7 @@ vstacklet::apt::repos() {
 	[[ -n ${nginx} ]] && vs_repos+=("nginx")
 	[[ -n ${php} && $(vstacklet::php::origin) == "sury" ]] && vs_repos+=("sury")
 	[[ -n ${mysql} ]] && vs_repos+=("mysql")
+	[[ -n ${varnish-} ]] && vs_repos+=("varnish")
 	return 0
 }
 
@@ -99,6 +104,8 @@ vstacklet::apt::sources_text() {
 	sury) uri="https://packages.sury.org/php" comp="main" ;;
 	# @script-note: MySQL 8.4 LTS, the one series MySQL publishes for all three releases (8.0 left support on 2026-04-21 and has no trixie build)
 	mysql) uri="https://repo.mysql.com/apt/${distro,,}" comp="mysql-8.4-lts" ;;
+	# @script-note: one suite per release holds every Varnish line (6.0 to 9.1); the preferences keep the 9.1 LTS line
+	varnish) uri="https://packages.varnish-software.com/varnish/${distro,,}" comp="main" ;;
 	*) return 1 ;;
 	esac
 	printf 'Types: deb\nURIs: %s\nSuites: %s\nComponents: %s\nArchitectures: %s\nSigned-By: %s\n' "${uri}" "${codename}" "${comp}" "${vstacklet_arch}" "$2"
@@ -114,6 +121,7 @@ vstacklet::apt::prefs_text() {
 	nginx) printf '%s\n' "# vStacklet: nginx comes from nginx.org, never from the release's own archive." "Package: *" "Pin: origin nginx.org" "Pin-Priority: 900" ;;
 	sury) printf '%s\n' "# vStacklet: PHP ${php} comes from packages.sury.org; every other package there stays below the release's own archive." "# The order matters: apt uses the first stanza that matches a package." "Package: php${php} php${php}-* php-common${libs:+ ${libs}}" "Pin: origin packages.sury.org" "Pin-Priority: 990" "" "Package: *" "Pin: origin packages.sury.org" "Pin-Priority: 100" ;;
 	mysql) printf '%s\n' "# vStacklet: the MySQL server and client come from repo.mysql.com, never from the release's own archive; every other package there stays below the release's own archive." "# The order matters: apt uses the first stanza that matches a package." "Package: mysql-server mysql-client mysql-common mysql-community-*" "Pin: origin repo.mysql.com" "Pin-Priority: 990" "" "Package: *" "Pin: origin repo.mysql.com" "Pin-Priority: 100" ;;
+	varnish) printf '%s\n' "# vStacklet: Varnish 9.1 LTS from packages.varnish-software.com (supported until 2028-04-30); a later line in the same suite is never taken, and every other package there stays below the release's own archive." "# The order matters: apt uses the first stanza that matches a package." "Package: varnish varnish-dev varnish-modules" "Pin: version 9.1.*" "Pin-Priority: 990" "" "Package: *" "Pin: origin packages.varnish-software.com" "Pin-Priority: 100" ;;
 	*) return 1 ;;
 	esac
 }
@@ -305,6 +313,11 @@ vstacklet::apt::plan::check() {
 			[[ ${origin} == "${VS_REPO_ORIGIN[nginx]}" ]] || bad+=("${name} would come from ${origin}, not nginx.org")
 			continue
 		fi
+		# @script-note: Varnish comes from the vendor's repository, at 9.1 only
+		if [[ -n ${varnish-} && (${name} == "varnish" || ${name} == varnish-*) ]]; then
+			[[ ${origin} == "${VS_REPO_ORIGIN[varnish]}" && ${ver} == 9.1.* ]] || bad+=("${name} ${ver} would come from ${origin}, not Varnish 9.1 from packages.varnish-software.com")
+			continue
+		fi
 		# @script-note: the MySQL packages come from MySQL's repository only; its mysql-common may replace the release's own (MySQL's packages are made to)
 		if [[ -n ${mysql} && (${name} == "mysql-server" || ${name} == "mysql-client" || ${name} == "mysql-common" || ${name} == mysql-community-*) ]]; then
 			[[ ${origin} == "${VS_REPO_ORIGIN[mysql]}" ]] || bad+=("${name} would come from ${origin}, not repo.mysql.com")
@@ -376,8 +389,8 @@ vstacklet::apt::resume_units() {
 # @script-note: apt's W: lines from an update: one about a source vStacklet adds (a vstacklet-* file, nginx.org, packages.sury.org, repo.mysql.com) stops the run; one about the server's own sources is shown as a notice, since it is not vStacklet's to fix
 vstacklet::apt::warnings() {
 	local out="$1" fail="$2" ours rest
-	ours="$(grep -E '^W: ' <<<"${out}" | grep -E 'vstacklet-|nginx\.org|packages\.sury\.org|repo\.mysql\.com' | head -n 3 | tr '\n' ' ')"
-	rest="$(grep -E '^W: ' <<<"${out}" | grep -vE 'vstacklet-|nginx\.org|packages\.sury\.org|repo\.mysql\.com' | head -n 3 | tr '\n' ' ')"
+	ours="$(grep -E '^W: ' <<<"${out}" | grep -E 'vstacklet-|nginx\.org|packages\.sury\.org|repo\.mysql\.com|packages\.varnish-software\.com' | head -n 3 | tr '\n' ' ')"
+	rest="$(grep -E '^W: ' <<<"${out}" | grep -vE 'vstacklet-|nginx\.org|packages\.sury\.org|repo\.mysql\.com|packages\.varnish-software\.com' | head -n 3 | tr '\n' ' ')"
 	[[ -n ${rest} ]] && vstacklet::gate::notice "apt warned about this server's own package sources (not changed by vStacklet): ${rest}"
 	[[ -n ${ours} ]] && "${fail}" "apt warned about a package source vStacklet adds: ${ours}"
 	return 0
