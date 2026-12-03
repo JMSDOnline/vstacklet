@@ -329,6 +329,7 @@ vstacklet::rollback::plan() {
 		/var/lib/mysql | /var/lib/postgresql) vstacklet::shell::text::warning " - delete ${p} (${size:-?}): every database on this server" ;;
 		/var/www) vstacklet::shell::text::warning " - delete ${p} (${size:-?}): every site and file under it" ;;
 		/root/.acme.sh) vstacklet::shell::text::white " - delete ${p} (${size:-?}): acme.sh, its Let's Encrypt account and any Cloudflare token saved for renewals; its renewal line goes with root's crontab, and the certificate in /etc/nginx/ssl with Nginx (it stays valid until it expires)" ;;
+		/var/log/vsftpd.log) vstacklet::shell::text::white " - delete ${p} (${size:-?}) and its rotated copies" ;;
 		*) vstacklet::shell::text::white " - delete ${p} (${size:-?})" ;;
 		esac
 	done
@@ -477,6 +478,14 @@ vstacklet::rollback::restore() {
 		rm -rf -- "${p}" || rc=1
 		vstacklet::shell::text::white " - ${p}"
 	done
+	# @script-note: -ftp: logrotate's weekly copies of vsftpd's log (client addresses and the login's name) go with it, when the log itself was the install's
+	if printf '%s\n' "${rb_paths[@]}" | grep -qx /var/log/vsftpd.log; then
+		for p in /var/log/vsftpd.log.[0-9]*; do
+			[[ -e ${p} ]] || continue
+			rm -f -- "${p}" || rc=1
+			vstacklet::shell::text::white " - ${p}"
+		done
+	fi
 	# @script-note: after the purge has stopped PHP-FPM, so no process of the user is left
 	if [[ -n ${pma_user} && $(getent passwd "${pma_user}" | cut -d: -f3) == "${pma_uid}" ]]; then
 		if userdel "${pma_user}" >/dev/null 2>&1; then vstacklet::shell::text::white " - the system user ${pma_user} removed"; else rc=1 && vstacklet::shell::text::warning "could not remove the system user ${pma_user}; remove it with: userdel ${pma_user}"; fi

@@ -24,10 +24,15 @@ vstacklet::ftp::pins() {
 ##################################################################################
 vstacklet::ftp::gate() {
 	vstacklet::ftp::pins
-	local pkg p port="${ftp_port:-21}"
+	local pkg p st port="${ftp_port:-21}"
+	# @script-note: any state but not-installed counts, so a server package removed with its settings left (config-files) is refused too: the rollback's purge would remove those settings
 	for pkg in vsftpd proftpd-core proftpd-basic pure-ftpd pure-ftpd-common; do
-		[[ $(dpkg-query -W -f='${Status}' "${pkg}" 2>/dev/null) == *"ok installed"* ]] && vstacklet::gate::refuse "an FTP server (${pkg}) is already installed on this server. -ftp installs vsftpd on fresh servers only."
+		st="$(dpkg-query -W -f='${db:Status-Status}' "${pkg}" 2>/dev/null)"
+		[[ -n ${st} && ${st} != "not-installed" ]] && vstacklet::gate::refuse "an FTP server (${pkg}) is or was installed on this server (dpkg: ${st}; apt-get purge ${pkg} removes what is left). -ftp installs vsftpd on fresh servers only."
 	done
+	# @script-note: the vsftpd package creates the system user and group ftp, and on Debian 12 and Ubuntu 24.04 its removal deletes them, so an ftp account already on the server would be lost at a rollback
+	getent passwd ftp >/dev/null 2>&1 && vstacklet::gate::refuse "a user named ftp already exists; the vsftpd package creates it, and -ftp installs on fresh servers only."
+	getent group ftp >/dev/null 2>&1 && vstacklet::gate::refuse "a group named ftp already exists; the vsftpd package creates it, and -ftp installs on fresh servers only."
 	command -v ss >/dev/null 2>&1 || vstacklet::gate::refuse "the ss command (iproute2) is missing, so the FTPS ports cannot be checked."
 	[[ -n $(ss -Hltn "sport = :${port}" 2>/dev/null) ]] && vstacklet::gate::refuse "port ${port}, where -ftp serves FTPS, is already in use on this server."
 	[[ -n $(ss -Hltn "sport >= :${VSTACKLET_FTP_PASV_MIN} and sport <= :${VSTACKLET_FTP_PASV_MAX}" 2>/dev/null) ]] && vstacklet::gate::refuse "a port from ${VSTACKLET_FTP_PASV_MIN} to ${VSTACKLET_FTP_PASV_MAX}, which -ftp uses for transfers, is already in use on this server."
@@ -36,7 +41,7 @@ vstacklet::ftp::gate() {
 	done
 	[[ -z ${ftp_password-} && (-e ${VSTACKLET_FTP_PW} || -L ${VSTACKLET_FTP_PW}) ]] && vstacklet::gate::refuse "${VSTACKLET_FTP_PW} already exists; -ftp writes the login's generated password there. Move it away, or name a password file with -ftpPw."
 	command -v openssl >/dev/null 2>&1 || vstacklet::gate::refuse "openssl is not installed on this server; -ftp needs it for the FTPS certificate. Install it with apt-get install openssl, then run vstacklet again."
-	vstacklet::gate::notice "-ftp turns on an FTPS server (vsftpd): FTP with TLS required for every login and transfer, on port ${port}, with ports ${VSTACKLET_FTP_PASV_MIN} to ${VSTACKLET_FTP_PASV_MAX} opened in the firewall for transfers. One login (${ftp_user}) reaches the web root only. SFTP, which your SSH server already offers, is simpler and safer: use it unless a tool needs FTP. vsftpd has an open, unfixed flaw (CVE-2026-119568) that lets someone sharing your internet address take over a transfer. Clients must use explicit FTP over TLS and reuse the login's TLS session for transfers (WinSCP does from version 5.19.3); Cyberduck's documentation says it cannot, so use SFTP there."
+	vstacklet::gate::notice "-ftp turns on an FTPS server (vsftpd): FTP with TLS required for every login and transfer, on port ${port}, with ports ${VSTACKLET_FTP_PASV_MIN} to ${VSTACKLET_FTP_PASV_MAX} opened in the firewall for transfers. One login (${ftp_user}) reaches the web root only. SFTP, which your SSH server already offers, is simpler and safer: use it unless a tool needs FTP. vsftpd has a flaw (CVE-2026-119568, open in Debian's and Ubuntu's security trackers when this vStacklet was released; apt changelog vsftpd shows a fix once there is one) that lets someone sharing your internet address take over a transfer. Clients must use explicit FTP over TLS and reuse the login's TLS session for each transfer; Cyberduck's documentation says it cannot, so use SFTP there."
 }
 
 ##################################################################################
@@ -61,7 +66,7 @@ vstacklet::ftp::fail() {
 vstacklet::ftp::prepare() {
 	[[ -n ${ftp-} ]] || return 0
 	vstacklet::ftp::pins
-	local d="${VSTACKLET_FTP_DIR}" cn pub pasv="" sys="absent" grp="absent" pwsrc="generated"
+	local d="${VSTACKLET_FTP_DIR}" cn pub pasv="" sys="absent" grp="absent" pwsrc="generated" listen="listen=NO" listen6="listen_ipv6=YES"
 	vstacklet::shell::misc::nl
 	vstacklet::shell::text::white "preparing the FTPS server's settings before its package is installed ... "
 	getent passwd ftp >/dev/null 2>&1 && sys="present"
@@ -72,16 +77,18 @@ vstacklet::ftp::prepare() {
 	cn="${hostname:-$(hostname -f 2>/dev/null)}"
 	[[ ${cn} =~ ^[A-Za-z0-9]([A-Za-z0-9.-]{0,251}[A-Za-z0-9])?$ ]] || cn="$(hostname 2>/dev/null)"
 	[[ ${cn} =~ ^[A-Za-z0-9]([A-Za-z0-9.-]{0,251}[A-Za-z0-9])?$ ]] || cn="vstacklet-ftps"
-	(umask 077 && openssl req -x509 -newkey rsa:3072 -sha256 -days 3650 -nodes -subj "/CN=${cn}" -addext "subjectAltName=DNS:${cn}" -keyout "${d}/key.pem" -out "${d}/cert.pem" >>"${vslog}" 2>&1) || vstacklet::ftp::fail "could not make the FTPS certificate"
+	(umask 077 && openssl req -x509 -newkey rsa:3072 -sha256 -days 3650 -nodes -subj "/CN=${cn}" -addext "subjectAltName=DNS:${cn}${domain:+,DNS:${domain}}" -keyout "${d}/key.pem" -out "${d}/cert.pem" >>"${vslog}" 2>&1) || vstacklet::ftp::fail "could not make the FTPS certificate"
 	{ chmod 0600 "${d}/key.pem" && chmod 0644 "${d}/cert.pem"; } || vstacklet::ftp::fail "could not set the certificate's modes"
 	# @script-note: behind NAT the server's own address is a private one, and inside TLS no router can rewrite the address a passive reply holds, so vsftpd is told the public one; on a server whose public address is on an interface, vsftpd's own answer is right
 	pub="$(vstacklet::tls::addr 4)"
 	if [[ -n ${pub} ]] && ! ip -4 -o addr show 2>/dev/null | awk '{sub(/\/.*/, "", $4); print $4}' | grep -qxF -- "${pub}"; then pasv="pasv_address=${pub}"; fi
+	# @script-note: one socket for IPv6 and IPv4 where the kernel has IPv6 and maps IPv4 onto it; IPv4 only where IPv6 is off (vsftpd cannot open its IPv6 socket) or bindv6only keeps IPv4 clients off an IPv6 socket
+	if [[ ! -e /proc/net/if_inet6 || $(sysctl -n net.ipv6.bindv6only 2>/dev/null) == 1 ]]; then listen="listen=YES" listen6="listen_ipv6=NO"; fi
 	# @script-note: the login list and the password file start empty, so no one can sign in before the site exists and the firewall is up; the login step fills them
 	{ (umask 077 && : >"${d}/passwd" && : >"${d}/users"); } || vstacklet::ftp::fail "could not write the login files"
 	(umask 077 && printf '%s\n' "# vStacklet: FTPS only (FTP with TLS required for every login and transfer); vsftpd reads this file through ${VSTACKLET_FTP_DROPIN}/vstacklet.conf, never /etc/vsftpd.conf." \
-		"listen=NO" \
-		"listen_ipv6=YES" \
+		"${listen}" \
+		"${listen6}" \
 		"listen_port=${ftp_port:-21}" \
 		"ftpd_banner=FTPS only: use explicit FTP over TLS." \
 		"anonymous_enable=NO" \
@@ -129,7 +136,7 @@ vstacklet::ftp::prepare() {
 		"session required pam_permit.so" \
 		"password required pam_deny.so" >"${VSTACKLET_FTP_PAM}" || vstacklet::ftp::fail "could not write ${VSTACKLET_FTP_PAM}"
 	chmod 0644 "${VSTACKLET_FTP_PAM}" || vstacklet::ftp::fail "could not set the mode of ${VSTACKLET_FTP_PAM}"
-	{ install -d -m 0755 "${VSTACKLET_FTP_DROPIN}" && printf '%s\n' "# vStacklet: vsftpd runs with vStacklet's FTPS settings" "[Service]" "ExecStart=" "ExecStart=/usr/sbin/vsftpd ${d}/vsftpd.conf" >"${VSTACKLET_FTP_DROPIN}/vstacklet.conf" && chmod 0644 "${VSTACKLET_FTP_DROPIN}/vstacklet.conf"; } || vstacklet::ftp::fail "could not write the systemd drop-in"
+	{ install -d -m 0755 "${VSTACKLET_FTP_DROPIN}" && printf '%s\n' "# vStacklet: vsftpd runs with vStacklet's FTPS settings, its log in UTC (fail2ban reads it as UTC)" "[Service]" "Environment=TZ=UTC" "ExecStart=" "ExecStart=/usr/sbin/vsftpd ${d}/vsftpd.conf" >"${VSTACKLET_FTP_DROPIN}/vstacklet.conf" && chmod 0644 "${VSTACKLET_FTP_DROPIN}/vstacklet.conf"; } || vstacklet::ftp::fail "could not write the systemd drop-in"
 	vstacklet::log systemctl daemon-reload
 }
 
@@ -152,7 +159,8 @@ vstacklet::ftp::set() {
 	vstacklet::shell::text::white "checking the FTPS server (vsftpd) on port ${port} ... "
 	if [[ ! -e ${VSTACKLET_FTP_LOG} ]]; then install -m 0640 -o root -g adm /dev/null "${VSTACKLET_FTP_LOG}" || vstacklet::ftp::fail "could not make ${VSTACKLET_FTP_LOG}"; fi
 	[[ $(systemctl show -P ExecStart vsftpd 2>/dev/null) == *"/usr/sbin/vsftpd ${VSTACKLET_FTP_DIR}/vsftpd.conf"* ]] || vstacklet::ftp::fail "vsftpd is not set to start with ${VSTACKLET_FTP_DIR}/vsftpd.conf"
-	systemctl is-active --quiet vsftpd || vstacklet::log systemctl restart vsftpd || vstacklet::ftp::fail "vsftpd did not start (journalctl -u vsftpd says why)"
+	# @script-note: a restart here makes sure the running vsftpd is the one started with vStacklet's settings
+	vstacklet::log systemctl restart vsftpd || vstacklet::ftp::fail "vsftpd did not start (journalctl -u vsftpd says why)"
 	for i in {1..20}; do
 		[[ -n $(ss -Hltn "sport = :${port}" 2>/dev/null) ]] && break
 		sleep 0.5
@@ -193,6 +201,6 @@ vstacklet::ftp::login() {
 	fp="$(openssl x509 -in "${d}/cert.pem" -noout -fingerprint -sha256 2>/dev/null | cut -d= -f2)"
 	declare -g vs_ftp_fingerprint="${fp}"
 	vstacklet::shell::text::green "FTPS login ${ftp_user} made: it reaches ${wr} only and writes as www-data, the site's owner; its password is in ${where}."
-	vstacklet::shell::text::white " - connect with an FTPS client that reuses the login's TLS session for transfers (WinSCP 5.19.3 or newer): host your server's name or address, port ${ftp_port:-21}, protocol FTP with explicit TLS (explicit FTPS), user ${ftp_user}"
+	vstacklet::shell::text::white " - connect with an FTPS client that reuses the login's TLS session for each transfer: host your server's name or address, port ${ftp_port:-21}, protocol FTP with explicit TLS (explicit FTPS), user ${ftp_user}"
 	vstacklet::shell::text::white " - the first time, your client shows the server's certificate (self-signed): accept it only if its SHA-256 fingerprint is ${fp:-unknown}"
 }

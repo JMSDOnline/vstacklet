@@ -341,6 +341,8 @@ vstacklet::args::process() {
 			[[ ${name} == "varnish_port" && -n ${varnish} ]] && port=6081
 		fi
 		[[ -z ${port} && ${name} == "ftp_port" && -n ${ftp-} ]] && port=21
+		[[ -z ${port} && ${name} == "mariadb_port" && -n ${mariadb} ]] && port=3306
+		[[ -z ${port} && ${name} == "mysql_port" && -n ${mysql} ]] && port=3306
 		[[ -z ${port} ]] && continue
 		if [[ -n ${port_owner[${port}]} ]]; then
 			vstacklet::shell::text::error "port ${port} is set for both ${port_owner[${port}]} and ${name}; each service needs its own port." && exit 1

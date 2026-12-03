@@ -196,7 +196,7 @@ vstacklet::fail2ban::set() {
 	# @script-note: -ftp: vsftpd writes failed logins to its own log, not the journal, so this jail reads the file (fail2ban's own vsftpd filter)
 	if [[ -n ${ftp-} ]]; then
 		vstacklet::ftp::pins
-		printf '%s\n' "" "[vsftpd]" "enabled = true" "port = ${ftp_port:-21},${VSTACKLET_FTP_PASV_MIN}:${VSTACKLET_FTP_PASV_MAX}" "backend = polling" "logpath = ${VSTACKLET_FTP_LOG}" "banaction = iptables-multiport" >>"${jail}.tmp" || vstacklet::error::display 16
+		printf '%s\n' "" "[vsftpd]" "enabled = true" "port = ${ftp_port:-21},${VSTACKLET_FTP_PASV_MIN}:${VSTACKLET_FTP_PASV_MAX}" "backend = polling" "logpath = ${VSTACKLET_FTP_LOG}" "logtimezone = UTC" "banaction = iptables-multiport" >>"${jail}.tmp" || vstacklet::error::display 16
 	fi
 	chmod 644 "${jail}.tmp" || vstacklet::error::display 16
 	mv -f "${jail}.tmp" "${jail}" || vstacklet::error::display 16
