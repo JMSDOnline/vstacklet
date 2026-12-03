@@ -110,13 +110,13 @@ vstacklet::varnish::prepare() {
 		'' \
 		'sub vcl_backend_response {' \
 		'	# pages are kept apart by the scheme the visitor used (nginx sets X-Forwarded-Proto), so a redirect from http is never served for https; one PURGE removes both' \
-		'	if (beresp.http.Vary == "*") {' \
-		'		# a page that varies on everything is never cached; adding to it would undo that' \
-		'		return (deliver);' \
-		'	} elsif (beresp.http.Vary) {' \
-		'		set beresp.http.Vary = beresp.http.Vary + ", X-Forwarded-Proto";' \
-		'	} else {' \
-		'		set beresp.http.Vary = "X-Forwarded-Proto";' \
+		'	# a page that varies on everything is left as it is, so the built-in rules (which run after this) still keep it out of the cache' \
+		'	if (beresp.http.Vary != "*") {' \
+		'		if (beresp.http.Vary) {' \
+		'			set beresp.http.Vary = beresp.http.Vary + ", X-Forwarded-Proto";' \
+		'		} else {' \
+		'			set beresp.http.Vary = "X-Forwarded-Proto";' \
+		'		}' \
 		'	}' \
 		'}' >"${VSTACKLET_VARNISH_VCL}" || vstacklet::varnish::fail "could not write ${VSTACKLET_VARNISH_VCL}"
 	chmod 0644 "${VSTACKLET_VARNISH_VCL}" || vstacklet::varnish::fail "could not set the mode of ${VSTACKLET_VARNISH_VCL}"
@@ -155,7 +155,7 @@ vstacklet::varnish::install() {
 	out="$(timeout 20 varnishadm -T "127.0.0.1:${VSTACKLET_VARNISH_ADMIN}" ping 2>&1)"
 	[[ ${out} == *"Authentication required"* ]] || vstacklet::varnish::fail "the admin port answered without the secret"
 	# @script-note: a request through Varnish to the site block shows the whole path works (any HTTP status from the site counts; 503 is Varnish's own when it cannot reach it)
-	out="$(curl -s -o /dev/null -w '%{http_code}' --max-time 20 -H "Host: ${domain:-${hostname:-vs-site1}}" -H 'X-Forwarded-Proto: http' "http://127.0.0.1:${port}/" 2>/dev/null)"
+	out="$(curl -s -o /dev/null -w '%{http_code}' --max-time 20 -H "Host: ${domain:-${hostname:-vs-site1}}" -H 'X-Forwarded-Proto: http' -H 'X-Forwarded-Port: 80' "http://127.0.0.1:${port}/" 2>/dev/null)"
 	[[ ${out} =~ ^[1-4][0-9][0-9]$ ]] || vstacklet::varnish::fail "Varnish could not fetch the site from 127.0.0.1:${VSTACKLET_VARNISH_BACKEND} (HTTP ${out:-no answer})"
 	vstacklet::log systemctl enable varnish
 	vstacklet::shell::text::green "Varnish runs on this server only (127.0.0.1, port ${port}) between nginx and the site; its admin port (${VSTACKLET_VARNISH_ADMIN}) asks for the secret in ${VSTACKLET_VARNISH_SECRET}, and PURGE is accepted only on port ${VSTACKLET_VARNISH_PURGE}."
