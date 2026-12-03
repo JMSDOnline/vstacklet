@@ -123,6 +123,7 @@ vstacklet::sendmail::set() {
 	out="$(ss -Hltnp 2>/dev/null | grep -F '"sendmail' | awk '{print $4}' | sort -u | tr '\n' ' ')"
 	[[ ${out} == "127.0.0.1:${port} 127.0.0.1:25 " || ${out} == "127.0.0.1:25 127.0.0.1:${port} " ]] || vstacklet::sendmail::fail "sendmail listens on '${out% }', not 127.0.0.1 ports 25 and ${port} only"
 	# @script-note: sendmail's own check of where mail for root goes; it sends nothing
-	timeout 60 sendmail -bv root 2>&1 | grep -qF -- "${email}" || vstacklet::sendmail::fail "mail for root does not go to ${email} (sendmail -bv root says where)"
+	out="$(timeout 60 sendmail -bv root 2>&1)"
+	[[ ${out} == *"${email}"* ]] || vstacklet::sendmail::fail "mail for root does not go to ${email} (sendmail -bv root says where)"
 	vstacklet::shell::text::green "sendmail listens on this server only (127.0.0.1, ports 25 and ${port}); mail for root goes to ${email}."
 }
