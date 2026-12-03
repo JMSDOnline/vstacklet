@@ -740,23 +740,32 @@ vstacklet::backup::pgcreate_opts() {
 
 # @script-note: the session settings that keep the roles file's password hashes out of PostgreSQL's log and out of pg_stat_activity while it loads
 vstacklet::backup::pgquiet() {
-	printf 'SET log_min_error_statement = panic;\nSET log_error_verbosity = terse;\nSET log_statement = none;\nSET log_min_duration_statement = -1;\nSET track_activities = off;\n'
+	printf 'SET log_min_error_statement = panic;\nSET log_error_verbosity = terse;\nSET log_statement = none;\nSET log_min_duration_statement = -1;\nSET log_min_duration_sample = -1;\nSET log_transaction_sample_rate = 0;\nSET track_activities = off;\nSET pg_stat_statements.track = none;\n'
 }
 
-# @script-note: tries a PostgreSQL database of the backup the way the restore loads it, in one session on a scratch database made with the backup's encoding and locales ($3 to $7), and rolls it all back: the backup's roles, dump number $1 with its owners and grants, then the database's own settings, comment and grants; the table count read inside the transaction must be $2; then the scratch database is dropped. Nothing of it outlives the check; vsb_why says why on failure (the error's first words only, since the roles file holds password hashes)
+# @script-note: tries a PostgreSQL database of the backup the way the restore loads it, in one session on a scratch database made with the backup's encoding and locales ($3 to $7), and rolls it all back: the backup's roles, dump number $1 with its owners and grants, then the database's own settings, comment and grants; the table count read inside the transaction must be $2; then the scratch database is dropped. pg_restore wraps each large object's data in its own BEGIN and COMMIT unless it runs with --single-transaction, which would commit the trial part way, so those lines are taken out (never inside COPY data), and a deferred foreign key violated at the start makes any COMMIT that still reached the server fail, so nothing of the trial can outlive it. vsb_why says why on failure (the error's first words only, since the roles file holds password hashes)
 vstacklet::backup::pgtrial() {
 	local got rid rc=0
 	vsb_why=""
 	rid="$(head -c 6 /dev/urandom | od -An -tx1 | tr -d ' \n')"
 	vsb_pg_scratch="vstacklet_check_${rid}"
+	rm -f "${vsb_work}/restore.bad"
 	if ! vstacklet::backup::pgsql "CREATE DATABASE \"${vsb_pg_scratch}\" $(vstacklet::backup::pgcreate_opts "$3" "$4" "$5" "$6" "$7");" >/dev/null 2>"${vsb_work}/load.err"; then
 		vsb_why="this server cannot make a database with its encoding $3 and locale $5 ($(head -n 1 "${vsb_work}/load.err" | cut -c1-160))"
 		rc=1
-	elif ! got="$({ printf 'BEGIN;\n'; vstacklet::backup::pgquiet; vstacklet::backup::cat pgroles.sql.gz.gpg; vstacklet::backup::raw "pg-$1.dump.gpg" | "${vsb_pg_bin}/pg_restore" --no-subscriptions -f - 2>"${vsb_work}/restore.err"; vstacklet::backup::cat "pgdb-$1.sql.gz.gpg"; printf '%s\n' "SELECT 'vstacklet-tables', COUNT(*) FROM pg_class c JOIN pg_namespace s ON s.oid = c.relnamespace WHERE c.relkind IN ('r', 'p') AND c.relpersistence <> 't' AND s.nspname NOT IN ('pg_catalog', 'information_schema') AND s.nspname NOT LIKE 'pg\_toast%';" 'ROLLBACK;'; } | vstacklet::backup::pgload "${vsb_pg_scratch}" -A -t -v "vsdb=${vsb_pg_scratch}" 2>"${vsb_work}/load.err")"; then
+	elif ! got="$({
+		vstacklet::backup::pgquiet
+		printf '%s\n' 'BEGIN;' 'CREATE TEMP TABLE vstacklet_guard_p (id int PRIMARY KEY);' 'CREATE TEMP TABLE vstacklet_guard_c (p int REFERENCES vstacklet_guard_p DEFERRABLE INITIALLY DEFERRED);' 'INSERT INTO vstacklet_guard_c VALUES (1);'
+		vstacklet::backup::cat pgroles.sql.gz.gpg
+		{ vstacklet::backup::raw "pg-$1.dump.gpg" | "${vsb_pg_bin}/pg_restore" --no-subscriptions -f - 2>"${vsb_work}/restore.err" || : >"${vsb_work}/restore.bad"; } | awk 'c {print; if ($0 == "\\.") c = 0; next} /^COPY .* FROM stdin;$/ {c = 1; print; next} $0 == "BEGIN;" || $0 == "COMMIT;" {next} {print}'
+		printf '\\set vsdb %s\n' "${vsb_pg_scratch}"
+		vstacklet::backup::cat "pgdb-$1.sql.gz.gpg"
+		printf '%s\n' "SELECT 'vstacklet-tables', pg_catalog.count(*) FROM pg_catalog.pg_class c JOIN pg_catalog.pg_namespace s ON s.oid = c.relnamespace WHERE c.relkind IN ('r', 'p') AND c.relpersistence <> 't' AND s.nspname NOT IN ('pg_catalog', 'information_schema') AND s.nspname NOT LIKE 'pg\_toast%';" 'ROLLBACK;'
+	} | vstacklet::backup::pgload "${vsb_pg_scratch}" -A -t 2>"${vsb_work}/load.err")" || [[ -e ${vsb_work}/restore.bad ]]; then
 		vsb_why="it does not load with its roles, owners, grants and settings ($(cat "${vsb_work}/restore.err" "${vsb_work}/load.err" | grep -oE '(ERROR|error): +[A-Za-z_ "]{1,80}' | head -n 1))"
 		rc=1
 	else
-		got="$(sed -n 's/^vstacklet-tables|//p' <<<"${got}")"
+		got="$(sed -n 's/^vstacklet-tables|//p' <<<"${got}" | tail -n 1)"
 		[[ ${got} == "$2" ]] || { vsb_why="it loaded with ${got:-no} tables, the backup took $2"; rc=1; }
 	fi
 	vstacklet::backup::pgsql "DROP DATABASE IF EXISTS \"${vsb_pg_scratch}\" WITH (FORCE);" >/dev/null || rc=1
@@ -873,7 +882,7 @@ vstacklet::backup::check() {
 				if vstacklet::backup::pgtrial "${i}" "${t}" "${enc}" "${prov}" "${coll}" "${ctype}" "${loc}"; then vstacklet::backup::say "ok: PostgreSQL database ${n} loads into a scratch database with all ${t} tables, with its roles, owners, grants and settings, and every role it needs is here or in the backup."; else vstacklet::backup::say "fail: PostgreSQL database ${n}: ${vsb_why}."; fails=$((fails + 1)); fi
 			done < <(grep '^pgdb ' "${vsb_man}")
 		fi
-		if acc="$(vstacklet::backup::cat pgroles.sql.gz.gpg)"; then
+		if vstacklet::backup::cat pgroles.sql.gz.gpg >/dev/null 2>&1; then
 			vstacklet::backup::say "ok: the PostgreSQL roles decrypt ($(grep -c '^pgrole ' "${vsb_man}") roles)."
 			vstacklet::backup::pgnotes "${vsb_man}"
 		else

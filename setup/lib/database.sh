@@ -243,6 +243,7 @@ vstacklet::postgre::install() {
 		# @script-note: the package's pg_hba.conf lets a server account sign in through the socket as the role of the same name (local all all peer), so the admin role gets its own lines above it: it signs in with its password on the socket too, never by an account's name alone
 		# @script-note: the new file is written in vStacklet's own root-only folder and renamed into the cluster's folder (one file system, /etc), so nothing an account acting as postgres plants in its own folder is written or followed
 		local hba
+		[[ $(stat -c %d -- "${VSTACKLET_PG_DIR}") == "$(stat -c %d -- "${VSTACKLET_PG_CONF}")" ]] || vstacklet::postgre::fail "${VSTACKLET_PG_DIR} and ${VSTACKLET_PG_CONF} are on different file systems, so pg_hba.conf cannot be renamed into place"
 		hba="$(mktemp "${VSTACKLET_PG_DIR}/.pg_hba.XXXXXX")" || vstacklet::postgre::fail "could not write pg_hba.conf"
 		awk -v u="${postgresql_user}" '!d && $1 == "local" && $2 == "all" && $3 == "all" {printf "local   all             \"%s\"                              scram-sha-256\nlocal   replication     \"%s\"                              scram-sha-256\n", u, u; d = 1} {print}' "${VSTACKLET_PG_CONF}/pg_hba.conf" >"${hba}" || { rm -f "${hba}"; vstacklet::postgre::fail "could not write pg_hba.conf"; }
 		{ chown --reference="${VSTACKLET_PG_CONF}/pg_hba.conf" "${hba}" && chmod --reference="${VSTACKLET_PG_CONF}/pg_hba.conf" "${hba}" && mv -f "${hba}" "${VSTACKLET_PG_CONF}/pg_hba.conf"; } || { rm -f "${hba}"; vstacklet::postgre::fail "could not write pg_hba.conf"; }
