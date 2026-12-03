@@ -43,7 +43,7 @@ vstacklet::varnish::gate() {
 	for p in "${VSTACKLET_VARNISH_PORT}" "${VSTACKLET_VARNISH_ADMIN}" "${VSTACKLET_VARNISH_PURGE}" "${VSTACKLET_VARNISH_BACKEND}"; do
 		[[ -n $(ss -Hltn "sport = :${p}" 2>/dev/null) ]] && vstacklet::gate::refuse "port ${p}, which -varnish uses on this server only, is already in use."
 	done
-	vstacklet::gate::notice "-varnish installs Varnish 9.1 LTS from the vendor's repository (supported until 2028-04-30), on this server only: nginx keeps ports ${http_port:-80} and ${https_port:-443} and passes every request to Varnish (127.0.0.1, port ${VSTACKLET_VARNISH_PORT}), which fetches pages from the site on 127.0.0.1 port ${VSTACKLET_VARNISH_BACKEND}. Its admin port (${VSTACKLET_VARNISH_ADMIN}) asks for the secret in ${VSTACKLET_VARNISH_SECRET}, and PURGE is accepted only on port ${VSTACKLET_VARNISH_PURGE}. The package brings a C compiler (gcc), which Varnish uses to build its rules. Pages for visitors with a login or session cookie are not cached."
+	vstacklet::gate::notice "-varnish installs Varnish 9.1 LTS from the vendor's repository (supported until 2028-04-30), on this server only: nginx keeps ports ${http_port:-80} and ${https_port:-443} and passes every request to Varnish (127.0.0.1, port ${VSTACKLET_VARNISH_PORT}), which fetches pages from the site on 127.0.0.1 port ${VSTACKLET_VARNISH_BACKEND}. Its admin port (${VSTACKLET_VARNISH_ADMIN}) asks for the secret in ${VSTACKLET_VARNISH_SECRET}, and PURGE is accepted only on port ${VSTACKLET_VARNISH_PURGE}. The package brings a C compiler (gcc), which Varnish uses to build its rules. A request with any cookie, and a page that sets one, is not cached."
 }
 
 ##################################################################################
@@ -85,6 +85,9 @@ vstacklet::varnish::prepare() {
 		'backend site {' \
 		"	.host = \"127.0.0.1\";" \
 		"	.port = \"${VSTACKLET_VARNISH_BACKEND}\";" \
+		'	# the site and PHP allow 300 s; Varnish waits as long before it answers 503' \
+		'	.first_byte_timeout = 300s;' \
+		'	.between_bytes_timeout = 300s;' \
 		'}' \
 		'' \
 		'acl purge_local {' \
@@ -107,7 +110,10 @@ vstacklet::varnish::prepare() {
 		'' \
 		'sub vcl_backend_response {' \
 		'	# pages are kept apart by the scheme the visitor used (nginx sets X-Forwarded-Proto), so a redirect from http is never served for https; one PURGE removes both' \
-		'	if (beresp.http.Vary) {' \
+		'	if (beresp.http.Vary == "*") {' \
+		'		# a page that varies on everything is never cached; adding to it would undo that' \
+		'		return (deliver);' \
+		'	} elsif (beresp.http.Vary) {' \
 		'		set beresp.http.Vary = beresp.http.Vary + ", X-Forwarded-Proto";' \
 		'	} else {' \
 		'		set beresp.http.Vary = "X-Forwarded-Proto";' \
