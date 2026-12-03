@@ -19,7 +19,7 @@ vStacklet 4.1 installs and configures the following:
 - with -sendmail, sendmail from the release's archive, listening on this server only (127.0.0.1), so the server can send its own mail; mail for root goes to the -e address
 - with -varnish, Varnish 9.1 LTS from the vendor's repository (its key pinned by fingerprint, the 9.1 line pinned) between nginx and the site, on this server only: nginx keeps the public ports and passes every request to Varnish on the loopback address; off by default
 - with -redis, Redis from the release's archive, listening on this server only (127.0.0.1, and ::1 where the server has IPv6) with a password kept in a root-only file, and PHP's redis extension; off by default
-- with -postgre, PostgreSQL 18 from PostgreSQL's own repository (its key pinned by fingerprint, the 18 line pinned), listening on this server only (127.0.0.1 and ::1) from its first start, postgres signing in through the socket only, and PHP's pgsql extension; off by default
+- with -postgre (back in 4.2), PostgreSQL 18 from PostgreSQL's own repository (its key pinned by fingerprint, the 18 line pinned), listening on this server only (127.0.0.1 and ::1) from its first start, postgres signing in through the socket only, and PHP's pgsql extension; off by default
 
 ---
 
@@ -64,7 +64,7 @@ Options offered in vStacklet 4.1:
 | -varnishP | --varnish_port | Varnish's port on the loopback address (1024 to 65535; default 6081) |
 | -redis | --redis | Redis on this server only (127.0.0.1, and ::1 where the server has IPv6; port 6379) with a password every client gives, and PHP's redis extension; off by default; sets vm.overcommit_memory to 1, as Redis advises |
 | -redisP | --redis_port | Redis's port on the loopback address (1024 to 65535; default 6379) |
-| -postgre | --postgresql | PostgreSQL 18 from PostgreSQL's own repository, on this server only (127.0.0.1 and ::1, port 5432), postgres through the socket only, and PHP's pgsql extension; off by default (WordPress does not use it) |
+| -postgre | --postgresql | back in 4.2: PostgreSQL 18 from PostgreSQL's own repository, on this server only (127.0.0.1 and ::1, port 5432), postgres through the socket only, and PHP's pgsql extension; off by default (WordPress does not use it) |
 | -postgreP | --postgresql_port | PostgreSQL's port on the loopback address (1024 to 65535; default 5432) |
 | -postgreU | --postgresql_user | a PostgreSQL admin role (superuser) to create, signing in with a password over the loopback address; its password goes to /root/.pgpass (root only) |
 | -postgrePw | --postgresql_password | a file holding the admin role's password (owned by root, mode 600 or 400, in a folder only root can change); left out, one is generated |
@@ -95,7 +95,7 @@ vstacklet -hn 'server.example.com' -nginx -php '8.4' -mariadb -mariadbU 'db_user
 
 ---
 
-Not offered in vStacklet 4.1 (refused before any change): -ioncube, returning in a later 4.x release; -csf, -csfCf and -hhvm, removed.
+Not offered in vStacklet 4.1 (refused before any change): -ioncube, returning in a later 4.x release; -csf, -csfCf and -hhvm, removed. -postgre and its options are offered in this build and are back in 4.2.
 
 ---
 
