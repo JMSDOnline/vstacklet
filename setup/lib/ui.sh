@@ -69,7 +69,6 @@ vstacklet::clean::complete() {
 		vstacklet::log systemctl restart "${service}.service"
 	done
 	[[ -n ${nginx} ]] && rm -rf /etc/apache2 && rm -rf /usr/sbin/apache2
-	iptables-save >/etc/iptables/rules.v4 2>>"${log_file}" || vstacklet::error::display 12
 	unset service services
 }
 

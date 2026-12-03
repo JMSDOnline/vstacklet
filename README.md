@@ -56,8 +56,8 @@ Nginx and PHP-FPM serve everything, set up to work together with MariaDB or MySQ
 
 ### Secure by default
 
-- **Firewall for IPv4 and IPv6**, on by the end of the install: inbound traffic is dropped except SSH, HTTP and HTTPS.
-- **fail2ban for SSH**: an address with repeated failed logins is refused for 10 minutes.
+- **Firewall for IPv4 and IPv6**, on by the end of the install: inbound traffic is dropped except SSH, HTTP and HTTPS (and, with `-ftp`, the FTPS port and ports 40000 to 40099).
+- **fail2ban for SSH**, and for FTPS with `-ftp`: an address with repeated failed logins is refused for 10 minutes.
 - **No FTP unless you ask**: SFTP comes with SSH; `-ftp` adds an FTPS server that requires TLS for every login and transfer, with one login kept to your web root ([how](#working-with-your-server-back-to-top)).
 - **No mail server unless you ask**: `-sendmail` adds sendmail on the server itself only, so the server can send its own mail and nothing outside can send through it ([how](#working-with-your-server-back-to-top)).
 - **Redis when you ask for it**: `-redis` adds Redis on the server itself only, with a password every client gives, and PHP's redis extension, for a site's object cache ([how](#working-with-your-server-back-to-top)).
@@ -145,10 +145,10 @@ If the install fails, run `vstacklet --rollback` on its own. It lists what it wi
 
 ## What changed in 4.0 <sup><sub>([Back to top](#vstacklet))</sub></sup>
 
-vStacklet 4.0 is a rewrite for current Debian and Ubuntu. Some 3.x options were not carried over as they were, because they left servers open or depended on software that is no longer maintained. Passing one of them stops the installer before it changes anything. A 3.x server can't be upgraded to 4.0 in place; see [the 3.x question in the FAQ](#faq-back-to-top). Below is what to use instead, and why each one changed. Options marked *returning* are being rebuilt, hardened, for a later 4.x release; options marked *back* were rebuilt for 4.1; an option marked *changed* is still offered and takes a different value.
+vStacklet 4.0 is a rewrite for current Debian and Ubuntu. Some 3.x options were not carried over as they were, because they left servers open or depended on software that is no longer maintained. Passing one still marked *returning* or *removed* stops the installer before it changes anything. A 3.x server can't be upgraded to 4.0 in place; see [the 3.x question in the FAQ](#faq-back-to-top). Below is what to use instead, and why each one changed. Options marked *returning* are being rebuilt, hardened, for a later 4.x release; options marked *back* were rebuilt for 4.1; an option marked *changed* is still offered and takes a different value.
 
 **MariaDB admin password** (`-mariadbPw`) · *changed*
-- Now: `-mariadbPw` takes the path of a file holding the admin account's password, not the password itself; leave it out and vStacklet generates one into `/root/.my.cnf`. The file must be owned by root, mode 600 or 400, in a folder only root can change (such as `/root`), with the password on its first line. To make it without the password reaching the command line or the shell's history, run `(umask 077 && read -rsp 'Password: ' pw && echo && printf '%s\n' "$pw" >/root/mariadb-admin.pw)` in bash, type the password, then use `-mariadbU 'name' -mariadbPw '/root/mariadb-admin.pw'`.
+- Now: `-mariadbPw` takes the path of a file holding the admin account's password, not the password itself, as 3.x and 4.0 did; leave it out and vStacklet generates one into `/root/.my.cnf`. The file must be owned by root, mode 600 or 400, in a folder only root can change (such as `/root`), with the password on its first line. To make it without the password reaching the command line or the shell's history, run `(umask 077 && read -rsp 'Password: ' pw && echo && printf '%s\n' "$pw" >/root/mariadb-admin.pw)` in bash, type the password, then use `-mariadbU 'name' -mariadbPw '/root/mariadb-admin.pw'`.
 - Why: a password on the command line can be read by every account on the server while the installer runs, and stays in the shell's history.
 
 **MySQL** (`-mysql`, `-mysqlU`, `-mysqlPw`, `-mysqlP`) · *back*
@@ -177,7 +177,7 @@ vStacklet 4.0 is a rewrite for current Debian and Ubuntu. Some 3.x options were 
 
 **ionCube Loader** (`-ioncube`) · *returning*
 - Use instead: nothing yet.
-- Why: 3.x installed the loader only for PHP versions 4.0 no longer supports, from a download it did not check. Loaders now exist for PHP 8.3, 8.4 and 8.5 on amd64, so it returns checked, for the PHP you choose.
+- Why: 3.x installed the loader only for PHP versions vStacklet 4 does not support, from a download it did not check. Loaders now exist for PHP 8.3, 8.4 and 8.5 on amd64, so it returns checked, for the PHP you choose.
 
 **Let's Encrypt certificates** (`-d`, `-e`, `--dns`) · *back*
 - Now: `-d example.com` names the site and gets it a Let's Encrypt certificate through acme.sh 3.1.7, pinned by its commit and checked before it runs. The install first checks that the domain points at the server; Let's Encrypt is set as the certificate authority before any account is made; the certificate is installed with its full chain and renews on its own. `-e` is optional and goes to Let's Encrypt only (and, with `-sendmail`, receives mail for root). `--dns cloudflare` validates through Cloudflare's DNS and makes the domain's records itself. On a finished install, `vstacklet -tls` gets the certificate later. See Let's Encrypt certificates under [Working with your server](#working-with-your-server-back-to-top).
@@ -197,7 +197,7 @@ vStacklet 4.0 is a rewrite for current Debian and Ubuntu. Some 3.x options were 
 
 **vs-backup and vs-perms** (3.x helper tools) · *vs-perms replaced; backups back*
 - Now: vStacklet 4 sets the web root's permissions at install; to set them again later, see [Resetting file permissions](#working-with-your-server-back-to-top). Backups are part of the `vstacklet` command: `vstacklet --backup`, `--backup-check`, `--restore` and `--backup-schedule`, with a copy to cloud storage through rclone; see Backups under [Working with your server](#working-with-your-server-back-to-top).
-- Why: both tools updated themselves from the main branch on every run without any check; vs-backup also left its files readable by other users, put the database password on the command line when `/root/.my.cnf` was missing, and used the database password as its encryption key. The 4.0 backups change only when vStacklet does, keep every file readable by root only and encrypted with a key of their own, and put no password on any command line. vs-backup stays as it was for 3.x servers.
+- Why: both tools updated themselves from the main branch on every run without any check; vs-backup also left its files readable by other users, put the database password on the command line when `/root/.my.cnf` was missing, and used the database password as its encryption key. vStacklet 4's backups change only when vStacklet does, keep every file readable by root only and encrypted with a key of their own, and put no password on any command line. vs-backup stays as it was for 3.x servers.
 
 ---
 
@@ -385,7 +385,7 @@ find /var/www/html/vsapp -type f -exec chmod 664 {} +
 <details>
 <summary><b>Backups: taking, checking, scheduling and restoring</b></summary>
 
-`vstacklet --backup` backs up every database, the sites in `/var/www` and the configuration vStacklet writes (Nginx, PHP, the database server, the firewall, fail2ban, `sshd_config`) into a folder of its own named by the UTC time, such as `/backup/vstacklet/20261201T023000Z`. Databases are dumped by root through the database server's socket, so no password goes on any command line, together with the database accounts that hold grants on them. Every file is compressed and encrypted with gpg (AES-256) as it is written, so no unencrypted copy of a database or a file reaches the disk; `/backup` and everything in it is readable by root only, and each backup has a `SHA256SUMS` file. A folder with another disk mounted inside it is refused, since the backup would leave that disk out: back up the mounted folder in a backup of its own.
+`vstacklet --backup` backs up every database, the sites in `/var/www` and the configuration vStacklet writes (Nginx, PHP, the database server, the firewall, fail2ban, `sshd_config`, and with the options that add them Varnish's rules, sendmail's settings and `/etc/aliases`, Redis's sysctl file, the FTPS login's PAM service, their systemd drop-ins and phpMyAdmin's `config.inc.php`) into a folder of its own named by the UTC time, such as `/backup/vstacklet/20261201T023000Z`. Databases are dumped by root through the database server's socket, so no password goes on any command line, together with the database accounts that hold grants on them. Every file is compressed and encrypted with gpg (AES-256) as it is written, so no unencrypted copy of a database or a file reaches the disk; `/backup` and everything in it is readable by root only, and each backup has a `SHA256SUMS` file. A folder with another disk mounted inside it is refused, since the backup would leave that disk out: back up the mounted folder in a backup of its own.
 
 The key is `/root/vstacklet/backup.key`, made the first time you take a backup; it is not your database password. Keep a copy of it away from the server: without it no backup can be restored.
 
@@ -433,7 +433,7 @@ Debian 12 left Debian's regular security support on 2026-07-11 and is covered by
 **Q:** Which PHP versions can I choose?<br>
 **A:** PHP 8.3, 8.4 or 8.5 on Debian 12, Debian 13 and Ubuntu 24.04. The installer refuses any other version before making any change.
 
-**Q:** What happens when a vendor's repository key (nginx.org, Sury PHP, MySQL) expires or changes?<br>
+**Q:** What happens when a vendor's repository key (nginx.org, Sury PHP, MySQL, Varnish) expires or changes?<br>
 **A:** vStacklet 4 installs vendor packages only with keys whose fingerprints it pins. When a pinned key is within 90 days of expiring, the installer says so during the package check and again in the end summary; after the vendor renews it, run `vstacklet --refresh-keys` to fetch the renewed key, which is accepted only if its fingerprint still matches. When a vendor replaces its key with a new one, vStacklet refuses it on purpose: update vStacklet to a version that pins the new key, then run `vstacklet --refresh-keys`.
 
 **Q:** Can I upgrade a server that runs vStacklet 3.x?<br>

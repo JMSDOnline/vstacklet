@@ -29,8 +29,8 @@
 # @option: $1 - `-nginx | --nginx` (optional) (takes no arguments)
 # @example: vstacklet -nginx
 # @example: vstacklet --nginx
-# @example: vstacklet -nginx -php 8.4 -varnish -varnishP 80 -http 8080 -https 443
-# @example: vstacklet --nginx --php 8.4 --varnish --varnishP 80 --http 8080 --https 443
+# @example: vstacklet -nginx -php 8.4 -varnish
+# @example: vstacklet --nginx --php 8.4 --varnish
 # @null
 # @return_code: 21 - failed to edit NGINX configuration file.
 # @return_code: 22 - failed to enable NGINX configuration file.

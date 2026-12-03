@@ -18,7 +18,7 @@
 #   - wordpress database password
 # - this function requires the following options to be used:
 #   - database: `-mariadb | --mariadb` or `-mysql | --mysql`
-#   - webserver: `-nginx | --nginx` or `-varnish | --varnish` (both can be used)
+#   - webserver: `-nginx | --nginx` (with `-varnish | --varnish` in front of the site, if wanted)
 #   - php: `-php | --php`
 # - this function will optionally use the following options:
 #   - web root: `-wr | --web_root` (default: /var/www/html/vsapp)
@@ -27,7 +27,7 @@
 # @noargs
 # @example: vstacklet -wp -mariadb -nginx -php "8.4" -wr "/var/www/html/vsapp"
 # @example: vstacklet -wp -mysql -nginx -php "8.4" -wr "/var/www/html/vsapp"
-# @example: vstacklet -wp -mariadb -nginx -php "8.4" -varnish -varnishP 80 -http 8080 -https 443
+# @example: vstacklet -wp -mariadb -nginx -php "8.4" -varnish
 # @null
 # @return_code: 96 - failed to download WordPress.
 # @return_code: 97 - failed to extract WordPress.
