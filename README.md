@@ -6,8 +6,8 @@
 
 [![MIT License](https://img.shields.io/badge/license-MIT%20License-blue.svg?style=flat-square)](https://github.com/JMSDOnline/vstacklet/blob/main/LICENSE) [![Debian 12 Supported](https://img.shields.io/badge/Debian%2012-supported-green.svg?style=flat-square)](#getting-started-back-to-top) [![Debian 13 Supported](https://img.shields.io/badge/Debian%2013-supported-green.svg?style=flat-square)](#getting-started-back-to-top) [![Ubuntu 24.04 Supported](https://img.shields.io/badge/Ubuntu%2024.04-supported-green.svg?style=flat-square)](#getting-started-back-to-top)
 
-  Version: v4.0.0.948
-  Build: 948
+  Version: v4.1.0.1019
+  Build: 1019
 
 Nginx, PHP 8.3, 8.4 or 8.5 and MariaDB or MySQL, set up to work together for your sites, with a firewall and fail2ban for SSH on by the end of the install. If an install goes wrong, `vstacklet --rollback` removes what the installer added. Free and open source under the MIT license.
 
@@ -61,7 +61,9 @@ Nginx and PHP-FPM serve everything, set up to work together with MariaDB or MySQ
 - **No FTP unless you ask**: SFTP comes with SSH; `-ftp` adds an FTPS server that requires TLS for every login and transfer, with one login kept to your web root ([how](#working-with-your-server-back-to-top)).
 - **No mail server unless you ask**: `-sendmail` adds sendmail on the server itself only, so the server can send its own mail and nothing outside can send through it ([how](#working-with-your-server-back-to-top)).
 - **Redis when you ask for it**: `-redis` adds Redis on the server itself only, with a password every client gives, and PHP's redis extension, for a site's object cache ([how](#working-with-your-server-back-to-top)).
-- **Pinned vendor keys**: Nginx, PHP and MySQL packages install only when signed by the vendor keys vStacklet pins by fingerprint.
+- **Varnish when you ask for it**: `-varnish` puts Varnish 9.1 LTS between Nginx and your site, on the server itself only; Nginx keeps the public ports and your certificate ([how](#working-with-your-server-back-to-top)).
+- **phpMyAdmin off the public site**: `-pma` adds phpMyAdmin from its own checked release, answering on the server itself only, reached through an SSH tunnel ([how](#working-with-your-server-back-to-top)).
+- **Pinned vendor keys**: Nginx, PHP, MySQL and Varnish packages install only when signed by the vendor keys vStacklet pins by fingerprint; phpMyAdmin only when its download matches its pinned checksum and signing key.
 - **SSH on another port** with `-ssh`: checked before and after, with your previous settings put back if a check fails.
 - **Let's Encrypt certificates** with `-d`: from a pinned, checked acme.sh release, with the full chain, after a check that your domain points at the server; by HTTP, or through Cloudflare's DNS with `--dns cloudflare` ([how](#working-with-your-server-back-to-top)).
 
@@ -143,7 +145,7 @@ If the install fails, run `vstacklet --rollback` on its own. It lists what it wi
 
 ## What changed in 4.0 <sup><sub>([Back to top](#vstacklet))</sub></sup>
 
-vStacklet 4.0 is a rewrite for current Debian and Ubuntu. Some 3.x options were not carried over as they were, because they left servers open or depended on software that is no longer maintained. Passing one of them stops the installer before it changes anything. A 3.x server can't be upgraded to 4.0 in place; see [the 3.x question in the FAQ](#faq-back-to-top). Below is what to use instead, and why each one changed. Options marked *returning* are being rebuilt, hardened, for a later 4.x release; options marked *back* have been rebuilt; an option marked *changed* is still offered and takes a different value.
+vStacklet 4.0 is a rewrite for current Debian and Ubuntu. Some 3.x options were not carried over as they were, because they left servers open or depended on software that is no longer maintained. Passing one of them stops the installer before it changes anything. A 3.x server can't be upgraded to 4.0 in place; see [the 3.x question in the FAQ](#faq-back-to-top). Below is what to use instead, and why each one changed. Options marked *returning* are being rebuilt, hardened, for a later 4.x release; options marked *back* were rebuilt for 4.1; an option marked *changed* is still offered and takes a different value.
 
 **MariaDB admin password** (`-mariadbPw`) · *changed*
 - Now: `-mariadbPw` takes the path of a file holding the admin account's password, not the password itself; leave it out and vStacklet generates one into `/root/.my.cnf`. The file must be owned by root, mode 600 or 400, in a folder only root can change (such as `/root`), with the password on its first line. To make it without the password reaching the command line or the shell's history, run `(umask 077 && read -rsp 'Password: ' pw && echo && printf '%s\n' "$pw" >/root/mariadb-admin.pw)` in bash, type the password, then use `-mariadbU 'name' -mariadbPw '/root/mariadb-admin.pw'`.
@@ -174,7 +176,7 @@ vStacklet 4.0 is a rewrite for current Debian and Ubuntu. Some 3.x options were 
 - Why: 3.x set Redis's password only while Redis was running, so a restart left it with none; it put the password on the command line and showed it on screen, and it added Redis's own repository without pinning its key.
 
 **ionCube Loader** (`-ioncube`) · *returning*
-- Use instead: nothing yet in 4.0.
+- Use instead: nothing yet.
 - Why: 3.x installed the loader only for PHP versions 4.0 no longer supports, from a download it did not check. Loaders now exist for PHP 8.3, 8.4 and 8.5 on amd64, so it returns checked, for the PHP you choose.
 
 **Let's Encrypt certificates** (`-d`, `-e`, `--dns`) · *back*
@@ -194,7 +196,7 @@ vStacklet 4.0 is a rewrite for current Debian and Ubuntu. Some 3.x options were 
 - Why: HHVM ended PHP support after its 3.30 release series (announced by the HHVM project, September 2018).
 
 **vs-backup and vs-perms** (3.x helper tools) · *vs-perms replaced; backups back*
-- Now: vStacklet 4.0 sets the web root's permissions at install; to set them again later, see [Resetting file permissions](#working-with-your-server-back-to-top). Backups are part of the `vstacklet` command: `vstacklet --backup`, `--backup-check`, `--restore` and `--backup-schedule`, with a copy to cloud storage through rclone; see Backups under [Working with your server](#working-with-your-server-back-to-top).
+- Now: vStacklet 4 sets the web root's permissions at install; to set them again later, see [Resetting file permissions](#working-with-your-server-back-to-top). Backups are part of the `vstacklet` command: `vstacklet --backup`, `--backup-check`, `--restore` and `--backup-schedule`, with a copy to cloud storage through rclone; see Backups under [Working with your server](#working-with-your-server-back-to-top).
 - Why: both tools updated themselves from the main branch on every run without any check; vs-backup also left its files readable by other users, put the database password on the command line when `/root/.my.cnf` was missing, and used the database password as its encryption key. The 4.0 backups change only when vStacklet does, keep every file readable by root only and encrypted with a key of their own, and put no password on any command line. vs-backup stays as it was for 3.x servers.
 
 ---
@@ -420,7 +422,7 @@ If the bootstrap's download from GitHub fails, or the branch changes after its v
 
 ## F.A.Q. <sup><sub>([Back to top](#vstacklet))</sub></sup>
 
-**Q:** Which releases does vStacklet 4.0 support?<br>
+**Q:** Which releases does vStacklet 4 support?<br>
 **A:** Debian 12 (bookworm), Debian 13 (trixie) and Ubuntu 24.04 (noble). Ubuntu 26.04 is not supported yet; the installer refuses it before making any change. Older releases (Ubuntu 16.04 to 22.04, Debian 8 to 11) are not supported.
 
 Debian 12 left Debian's regular security support on 2026-07-11 and is covered by Debian LTS until 2028-06-30. For a new server, Debian 13 or Ubuntu 24.04 gives you longer support.
@@ -432,7 +434,7 @@ Debian 12 left Debian's regular security support on 2026-07-11 and is covered by
 **A:** PHP 8.3, 8.4 or 8.5 on Debian 12, Debian 13 and Ubuntu 24.04. The installer refuses any other version before making any change.
 
 **Q:** What happens when a vendor's repository key (nginx.org, Sury PHP, MySQL) expires or changes?<br>
-**A:** vStacklet 4.0 installs vendor packages only with keys whose fingerprints it pins. When a pinned key is within 90 days of expiring, the installer says so during the package check and again in the end summary; after the vendor renews it, run `vstacklet --refresh-keys` to fetch the renewed key, which is accepted only if its fingerprint still matches. When a vendor replaces its key with a new one, vStacklet refuses it on purpose: update vStacklet to a version that pins the new key, then run `vstacklet --refresh-keys`.
+**A:** vStacklet 4 installs vendor packages only with keys whose fingerprints it pins. When a pinned key is within 90 days of expiring, the installer says so during the package check and again in the end summary; after the vendor renews it, run `vstacklet --refresh-keys` to fetch the renewed key, which is accepted only if its fingerprint still matches. When a vendor replaces its key with a new one, vStacklet refuses it on purpose: update vStacklet to a version that pins the new key, then run `vstacklet --refresh-keys`.
 
 **Q:** Can I upgrade a server that runs vStacklet 3.x?<br>
 **A:** No. A 3.x server can't be upgraded to vStacklet 4 in place; vStacklet 4 installs on fresh servers only. Where the bootstrap finds a 3.x install's files (its install record, vs-backup, vs-perms or its log folder), it stops before it changes anything and leaves the 3.x install as it is. Don't run `vstacklet --check_update` on a 3.x server, and don't run the bootstrap there expecting an upgrade: since 4.0, the 3.x update command resets its copy at /opt/vstacklet to vStacklet 4 and copies vStacklet 4's command over `vstacklet`, and vStacklet 4 refuses to run on a 3.x server. Your sites, `vs-backup` and `vs-perms` keep working either way. If you already ran it, run these as root to get the 3.x command back and keep `--check_update` on 3.x:
@@ -447,13 +449,13 @@ echo v3.1.2239 > /opt/vstacklet/config/system/branch
 The last 3.x release is the tag v3.1.2239, which is no longer maintained.
 
 **Q:** What happened to vs-backup and vs-perms?<br>
-**A:** They are 3.x tools and vStacklet 4.0 does not install them. vStacklet 4.0 sets the web root's permissions at install (see Resetting file permissions under [Working with your server](#working-with-your-server-back-to-top) to set them again), and backups are part of the `vstacklet` command (`vstacklet --backup`; see Backups under [Working with your server](#working-with-your-server-back-to-top)). [What changed in 4.0](#what-changed-in-40-back-to-top) says why.
+**A:** They are 3.x tools and vStacklet 4 does not install them. vStacklet 4 sets the web root's permissions at install (see Resetting file permissions under [Working with your server](#working-with-your-server-back-to-top) to set them again), and backups are part of the `vstacklet` command (`vstacklet --backup`; see Backups under [Working with your server](#working-with-your-server-back-to-top)). [What changed in 4.0](#what-changed-in-40-back-to-top) says why.
 
 **Q:** Why Nginx and not Apache?<br>
 **A:** vStacklet is built on Nginx with PHP-FPM, set up to work together. New to Nginx? Try it on a test server first; vStacklet sets up the configuration for you, and `vstacklet --rollback` removes what the installer added.
 
 **Q:** Is vStacklet actively maintained?<br>
-**A:** Yes. vStacklet 4.0 is tested on Debian 12, Debian 13 and Ubuntu 24.04 amd64 lab servers; arm64 has not had the same test run yet. I maintain it on my own; report issues and suggestions as described under [Contributing](#contributing-back-to-top).
+**A:** Yes. vStacklet 4.1 is tested on Debian 12, Debian 13 and Ubuntu 24.04 amd64 lab servers; arm64 has not had the same test run yet. I maintain it on my own; report issues and suggestions as described under [Contributing](#contributing-back-to-top).
 
 **Q:** Do you take donations?<br>
 **A:** No. vStacklet is free. If you want to give back, donate to a charity or an open-source project you use, or contribute to the code.

@@ -242,7 +242,7 @@ vstacklet::help::display() {
 	vstacklet::shell::text::white "    Sets the HTTP port for the server."
 	vstacklet::shell::misc::nl
 	vstacklet::shell::text::white " -ioncube, --ioncube"
-	vstacklet::shell::text::white "    Not offered in vStacklet 4.0."
+	vstacklet::shell::text::white "    Not offered in vStacklet 4 yet; see What changed in 4.0 in the README."
 	vstacklet::shell::misc::nl
 	vstacklet::shell::text::white " -mariadb, --mariadb"
 	vstacklet::shell::text::white "    Installs and configures MariaDB."

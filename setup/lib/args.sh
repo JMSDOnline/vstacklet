@@ -36,7 +36,7 @@ vstacklet::args::info() {
 # | -ssh  | --ssh_port                 | port to use for the SSH server
 # | -http | --http_port                | port to use for the HTTP server
 # | -https| --https_port               | port to use for the HTTPS server
-# | -ioncube | --ioncube               | not offered in 4.0
+# | -ioncube | --ioncube               | not offered yet (returning in a later 4.x release)
 # | -hn   | --hostname                 | hostname to use for the server
 # | -d    | --domain                   | the site's name, and a Let's Encrypt certificate for it
 # | -php  | --php                      | PHP version to install (8.3, 8.4, 8.5; default 8.4)
@@ -97,7 +97,7 @@ vstacklet::args::process() {
 			vstacklet::help::display
 			;;
 		-csf | --csf | -csfCf | --csf_cloudflare)
-			vstacklet::shell::text::error "CSF is no longer supported by vStacklet 4.0." && exit 1
+			vstacklet::shell::text::error "CSF is no longer supported by vStacklet 4; its own firewall and fail2ban replace it (the README's What changed in 4.0 says why)." && exit 1
 			;;
 		-d | --domain)
 			vstacklet::args::need_value "$1" $# "${2-}"
@@ -171,7 +171,7 @@ vstacklet::args::process() {
 			shift 2
 			;;
 		-ioncube | --ioncube)
-			vstacklet::shell::text::error "ionCube Loader is not offered in vStacklet 4.0; run without -ioncube." && exit 1
+			vstacklet::shell::text::error "ionCube Loader is not offered in vStacklet 4 yet; run without -ioncube (the README's What changed in 4.0 says why)." && exit 1
 			;;
 		-mariadb | --mariadb)
 			declare -gi mariadb="1"
@@ -540,9 +540,9 @@ vstacklet::args::webroot() {
 
 ##################################################################################
 # @name: vstacklet::args::not_yet
-# @description: Refuses an option whose feature has not been rewritten for 4.0 yet, before any change, so no 3.x code runs.
+# @description: Refuses an option whose feature has not been rewritten for vStacklet 4 yet, before any change, so no 3.x code runs.
 ##################################################################################
 vstacklet::args::not_yet() {
-	vstacklet::shell::text::error "${1} is not offered in vStacklet 4.0. Nothing was changed."
+	vstacklet::shell::text::error "${1} is not offered in vStacklet 4 yet; the README's What changed in 4.0 says what to use instead. Nothing was changed."
 	exit 1
 }

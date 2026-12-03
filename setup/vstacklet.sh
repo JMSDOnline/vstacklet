@@ -2,8 +2,8 @@
 ################################################################################
 # <START METADATA>
 # @file_name: vstacklet.sh
-# @version: 4.0.0
-# @description: This script downloads vStacklet 4.0 to /opt/vstacklet and installs the vstacklet command (this only handles downloading and setting up the vStacklet scripts). The 3.x VS-Perms and VS-Backup tools stay in the repository for 3.x servers and are not installed by vStacklet 4. Please read the documentation before continuing.
+# @version: 4.1.0
+# @description: This script downloads vStacklet 4 to /opt/vstacklet and installs the vstacklet command (this only handles downloading and setting up the vStacklet scripts). The 3.x VS-Perms and VS-Backup tools stay in the repository for 3.x servers and are not installed by vStacklet 4. Please read the documentation before continuing.
 #
 # @project_name: vstacklet
 #
@@ -15,13 +15,14 @@
 #   - :book: [vStacklet Documentation](https://github.com/JMSDOnline/vstacklet/blob/main/docs/setup/vstacklet.sh.md)
 #   - :book: [vStacklet Server Stack Documentation](https://github.com/JMSDOnline/vstacklet/blob/main/docs/setup/vstacklet-server-stack.sh.md)
 #
-# vStacklet 4.0 installs and configures the following:
+# vStacklet 4.1 installs and configures the following:
 # - Nginx from nginx.org (HTTP server)
 # - PHP 8.3, 8.4 (default) or 8.5 (FPM)
 # - MariaDB from the release's own archive (10.11 on Debian 12 and Ubuntu 24.04, 11.8 on Debian 13), or MySQL 8.4 LTS from MySQL's own signed repository
 # - WordPress
 # - A firewall for IPv4 and IPv6, inbound open on SSH, HTTP and HTTPS only
 # - fail2ban for SSH
+# - on request, each off by default: phpMyAdmin (-pma), an FTPS server (-ftp), sendmail (-sendmail), Varnish (-varnish) and Redis (-redis)
 #
 # @save_tasks:
 #  automated_versioning: false
