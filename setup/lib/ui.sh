@@ -60,7 +60,7 @@ vstacklet::clean::complete() {
 	[[ -n ${php} && $(dpkg-query -W -f='${Status}' memcached 2>/dev/null) == *"ok installed"* ]] && services+=("memcached")
 	[[ -n ${mysql} ]] && services+=("mysql")
 	[[ -n ${mariadb} ]] && services+=("mariadb")
-	[[ -n ${postgresql} ]] && services+=("postgresql")
+	[[ -n ${postgresql-} ]] && services+=("postgresql")
 	[[ -n ${sendmail-} ]] && services+=("sendmail")
 	#services+=("sshd")
 	rm -rf "${vstacklet_base_path}/setup_temp"
@@ -100,6 +100,7 @@ vstacklet::message::complete() {
 	[[ -n ${ftp-} ]] && vstacklet::shell::text::white " - FTPS: login ${ftp_user} on port ${ftp_port:-21}, explicit FTP over TLS; certificate SHA-256 fingerprint ${vs_ftp_fingerprint:-unknown}"
 	[[ -n ${varnish-} ]] && vstacklet::shell::text::white " - Varnish: between nginx and the site, on this server only (127.0.0.1, port ${varnish_port:-6081}); admin port 6082 with the secret in /etc/varnish/secret; PURGE on port 6091 only"
 	[[ -n ${redis-} ]] && vstacklet::shell::text::white " - Redis: on this server only (127.0.0.1, and ::1 where the server has IPv6; port ${redis_port:-6379}); its password is in /etc/vstacklet/redis/redis.conf (root only)"
+	[[ -n ${postgresql-} ]] && vstacklet::shell::text::white " - PostgreSQL ${VSTACKLET_PG_MAJOR}: on this server only (127.0.0.1 and ::1, port ${postgresql_port:-5432}); postgres signs in through the socket (runuser -u postgres -- psql)${postgresql_user:+; the admin role ${postgresql_user} signs in over 127.0.0.1 with its password from /root/.pgpass (root only)}"
 	[[ -n ${sendmail-} ]] && vstacklet::shell::text::white " - sendmail: on this server only (127.0.0.1, ports 25 and ${sendmail_port:-587}); mail for root goes to ${email}"
 	# @script-note: a vendor key that expires within 90 days, repeated from the package check so it is seen
 	if [[ ${vs_key_expiry[0]+x} ]]; then
@@ -178,7 +179,7 @@ vstacklet::help::display() {
 	vstacklet::shell::text::white "    It also works after a release leaves regular support, while its packages are still on the Debian mirrors; once a release has moved to archive.debian.org, rebuild the server from a fresh image instead. A server upgraded to a new release since its install cannot be rolled back; rebuild it from a fresh image."
 	vstacklet::shell::misc::nl
 	vstacklet::shell::text::white " --backup"
-	vstacklet::shell::text::white "    On a finished install: backs up every database, /var/www and vStacklet's configuration now, encrypted, to /backup/vstacklet."
+	vstacklet::shell::text::white "    On a finished install: backs up every database (MariaDB or MySQL, and PostgreSQL), /var/www and vStacklet's configuration now, encrypted, to /backup/vstacklet."
 	vstacklet::shell::text::white "    Choose instead with --backup-db NAME and --backup-dir FOLDER (repeat them; none for neither); --backup-keep N keeps the newest N and removes older ones; --backup-remote REMOTE:PATH also copies it to this server's folder (named by its hostname) at an rclone remote."
 	vstacklet::shell::text::white "    The key is /root/vstacklet/backup.key (made the first time): keep a copy away from the server."
 	vstacklet::shell::misc::nl
@@ -275,6 +276,18 @@ vstacklet::help::display() {
 	vstacklet::shell::misc::nl
 	vstacklet::shell::text::white " -php, --php"
 	vstacklet::shell::text::white "    Installs and configures PHP."
+	vstacklet::shell::misc::nl
+	vstacklet::shell::text::white " -postgre, --postgresql"
+	vstacklet::shell::text::white "    Installs PostgreSQL 18 from PostgreSQL's own repository (its key pinned by fingerprint), listening on this server only (127.0.0.1 and ::1, port 5432) from its first start, and PHP's pgsql extension; postgres signs in through the socket only. WordPress does not use PostgreSQL."
+	vstacklet::shell::misc::nl
+	vstacklet::shell::text::white " -postgreP, --postgresql_port"
+	vstacklet::shell::text::white "    Sets PostgreSQL's port on the loopback address (1024 to 65535; default 5432); the firewall opens nothing for it."
+	vstacklet::shell::misc::nl
+	vstacklet::shell::text::white " -postgreU, --postgresql_user"
+	vstacklet::shell::text::white "    Creates a PostgreSQL admin role (superuser) that signs in with a password over 127.0.0.1; its password is kept in /root/.pgpass (root only)."
+	vstacklet::shell::misc::nl
+	vstacklet::shell::text::white " -postgrePw, --postgresql_password"
+	vstacklet::shell::text::white "    A file holding the admin role's password (owned by root, mode 600 or 400, in a folder only root can change, such as /root); needs -postgreU; left out, one is generated."
 	vstacklet::shell::misc::nl
 	vstacklet::shell::text::white " -redis, --redis"
 	vstacklet::shell::text::white "    Installs Redis from the release's archive, listening on this server only (127.0.0.1, and ::1 where the server has IPv6; port 6379) with a password every client gives, and PHP's redis extension. Sets vm.overcommit_memory to 1 for the whole server, as Redis advises."

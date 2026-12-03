@@ -122,112 +122,133 @@ vstacklet::mysql::install() {
 }
 
 ##################################################################################
+# @name: vstacklet::postgre::pins
+# @description: What -postgre sets up. PostgreSQL 18 comes from PostgreSQL's own repository (its key pinned in the apt module, the 18 line pinned) and its one cluster (18/main) listens on the loopback address only. Its address and port are in a createcluster.d file written before the package creates and starts the cluster, so the first start already listens on this server only.
+##################################################################################
+vstacklet::postgre::pins() {
+	declare -g VSTACKLET_PG_DIR="/etc/vstacklet/postgresql"
+	declare -g VSTACKLET_PG_STATE="/etc/vstacklet/postgresql/state"
+	declare -g VSTACKLET_PG_CCD="/etc/postgresql-common/createcluster.d"
+	declare -g VSTACKLET_PG_CCF="/etc/postgresql-common/createcluster.d/vstacklet.conf"
+	declare -g VSTACKLET_PG_CONF="/etc/postgresql/${VSTACKLET_PG_MAJOR}/main"
+	declare -g VSTACKLET_PG_PORT="${postgresql_port:-5432}"
+	declare -g VSTACKLET_PG_PASS="/root/.pgpass"
+}
+
+##################################################################################
+# @name: vstacklet::postgre::gate
+# @description: Called by the gate, before any change, with -postgre: refuses a server that has or had a PostgreSQL server or postgresql-common, the postgres account, PostgreSQL's folders, vStacklet's PostgreSQL files, /root/.pgpass (with -postgreU) or a listener on the PostgreSQL port. Then shows the notice the owner reads before the install begins.
+##################################################################################
+vstacklet::postgre::gate() {
+	vstacklet::postgre::pins
+	local line p
+	# @script-note: any state but not-installed counts, so a PostgreSQL removed with its settings or data left (config-files) is refused too: the rollback's purge would remove them
+	line="$(dpkg-query -W -f='${db:Status-Status} ${binary:Package}\n' 2>/dev/null | awk '$1 != "not-installed" && ($2 ~ /^postgresql-[0-9]+(:|$)/ || $2 ~ /^postgresql(-common)?(:|$)/) {print $2 " (" $1 ")"}' | tr '\n' ' ')"
+	[[ -n ${line} ]] && vstacklet::gate::refuse "PostgreSQL is or was installed on this server: ${line% }; apt-get purge removes a package's settings, and with them any PostgreSQL data in /var/lib/postgresql. -postgre installs PostgreSQL on servers without it."
+	# @script-note: the PostgreSQL packages create the system user and group postgres, and their purge keeps them; ones already on the server would be taken for the install's at a rollback
+	getent passwd postgres >/dev/null 2>&1 && vstacklet::gate::refuse "a user named postgres already exists; the PostgreSQL packages create it, and -postgre installs on fresh servers only."
+	getent group postgres >/dev/null 2>&1 && vstacklet::gate::refuse "a group named postgres already exists; the PostgreSQL packages create it, and -postgre installs on fresh servers only."
+	for p in /etc/postgresql /etc/postgresql-common /var/lib/postgresql /var/log/postgresql "${VSTACKLET_PG_DIR}"; do
+		[[ -e ${p} || -L ${p} ]] && vstacklet::gate::refuse "${p} already exists; -postgre installs PostgreSQL on servers without it."
+	done
+	if [[ -n ${postgresql_user-} && (-e ${VSTACKLET_PG_PASS} || -L ${VSTACKLET_PG_PASS}) ]]; then
+		vstacklet::gate::refuse "${VSTACKLET_PG_PASS} already exists; -postgreU writes the admin role's password there. Move it aside, or leave -postgreU out."
+	fi
+	command -v ss >/dev/null 2>&1 || vstacklet::gate::refuse "the ss command (iproute2) is missing, so the PostgreSQL port cannot be checked."
+	[[ -n $(ss -Hltn "sport = :${VSTACKLET_PG_PORT}" 2>/dev/null) ]] && vstacklet::gate::refuse "port ${VSTACKLET_PG_PORT}, where -postgre's PostgreSQL listens (on this server only), is already in use."
+	vstacklet::gate::notice "-postgre installs PostgreSQL ${VSTACKLET_PG_MAJOR} from PostgreSQL's own repository (apt.postgresql.org; upstream support until 2030-11-14) and PHP's pgsql extension. It listens on this server only (127.0.0.1 and ::1, port ${VSTACKLET_PG_PORT}); postgres, its superuser, signs in through the socket only${postgresql_user:+, and the admin role ${postgresql_user} with a password over the loopback address}. WordPress does not use PostgreSQL."
+}
+
+##################################################################################
+# @name: vstacklet::postgre::fail
+# @description: Stops the install with the reason, after stopping PostgreSQL and keeping it from starting at boot.
+# @arg: $1 - the reason
+##################################################################################
+vstacklet::postgre::fail() {
+	systemctl disable --now postgresql >/dev/null 2>&1
+	vstacklet::apt::fail "PostgreSQL: $1"
+}
+
+##################################################################################
+# @name: vstacklet::postgre::prepare (5.e)
+# @description: With -postgre, after the record and before the package install: writes vStacklet's state file and a createcluster.d file holding the loopback addresses and the port, which the package's pg_createcluster copies into the first cluster's postgresql.conf before it starts it.
+##################################################################################
+vstacklet::postgre::prepare() {
+	[[ -n ${postgresql-} ]] || return 0
+	vstacklet::postgre::pins
+	vstacklet::shell::misc::nl
+	vstacklet::shell::text::white "preparing PostgreSQL's settings before its package is installed ... "
+	# @script-note: the state file comes first, so the rollback knows what -postgre added even when a later step stops the install
+	{ install -d -m 0700 "${VSTACKLET_PG_DIR}" && printf '%s\n' "major=${VSTACKLET_PG_MAJOR}" "port=${VSTACKLET_PG_PORT}" "postgres_user=absent" "postgres_group=absent" "admin=${postgresql_user:-none}" "password=$([[ -n ${postgresql_user-} ]] && { [[ -n ${postgresql_password-} ]] && echo file || echo generated; } || echo none)" >"${VSTACKLET_PG_STATE}"; } || vstacklet::postgre::fail "could not write ${VSTACKLET_PG_STATE}"
+	# @script-note: pg_createcluster reads every file in createcluster.d (included by the package's createcluster.conf) and puts its settings into the new cluster's postgresql.conf; seen on Debian 12, Debian 13 and Ubuntu 24.04 with PostgreSQL 18
+	{ install -d -m 0755 /etc/postgresql-common "${VSTACKLET_PG_CCD}" && printf '%s\n' "# vStacklet: the first cluster listens on this server only, on the port -postgre set; pg_createcluster copies these lines into its postgresql.conf" "listen_addresses = '127.0.0.1,::1'" "port = ${VSTACKLET_PG_PORT}" "password_encryption = scram-sha-256" >"${VSTACKLET_PG_CCF}" && chmod 0644 "${VSTACKLET_PG_CCF}"; } || vstacklet::postgre::fail "could not write ${VSTACKLET_PG_CCF}"
+}
+
+##################################################################################
+# @name: vstacklet::pg::sql
+# @description: Runs SQL on the local PostgreSQL as postgres through its socket (peer). The SQL goes in on stdin, never in a command's arguments, since every user on the server can read those (/proc/*/cmdline). Prints rows unaligned, without headers.
+# @arg: $1 - the SQL; $2 - the database (default postgres); $3 - the port (default the -postgre port)
+##################################################################################
+vstacklet::pg::sql() {
+	printf '%s\n' "$1" | (cd / && runuser -u postgres -- psql -X -q -A -t -v ON_ERROR_STOP=1 -p "${3:-${VSTACKLET_PG_PORT:-5432}}" -d "${2:-postgres}")
+}
+
+##################################################################################
 # @name: vstacklet::postgre::install (31)
-# @description: Install and configure PostgreSQL. [see function](https://github.com/JMSDOnline/vstacklet/blob/main/setup/vstacklet-server-stack.sh#L2235-L2322)
+# @description: With -postgre: checks that the cluster PostgreSQL's package created (18/main) runs with vStacklet's settings, listens on the loopback address only and takes passwords only from the loopback address, that postgres signs in through the socket, and that PHP has the pgsql extension; with -postgreU, creates the admin role and checks its sign-in over 127.0.0.1. Without -postgre nothing is installed and nothing listens.
 #
-# note: postgresql is not installed by default and is currently untested.
-# this function is a work in progress. it is intended as a future feature.
-#
-# @option: $1 - `-postgre | --postgresql` (optional)
-# @arg: $2 - `[postgresql_port]` (optional) (default: 5432)
-# @arg: $3 - `[postgresql_user]` (optional) (default: admin)
-# @arg: $4 - `[postgresql_password]` (optional) (default: password auto-generated)
-# @example: vstacklet -postgre -postgreP 5432 -postgreU admin -postgrePw password
-# @example: vstacklet --postgresql --postgresql_port 5432 --postgresql_user admin --postgresql_password password
-# @return_code: 51 - failed to install PostgreSQL dependencies.
-# @return_code: 52 - failed to switch to /etc/postgresql/${postgre_version}/main directory.
-# @return_code: 53 - failed to set PostgreSQL password.
-# @return_code: 54 - failed to create PostgreSQL user.
-# @return_code: 55 - failed to grant PostgreSQL user privileges.
-# @return_code: 56 - failed to edit /etc/postgresql/${postgre_version}/main/postgresql.conf file.
-# @return_code: 57 - failed to edit /etc/postgresql/${postgre_version}/main/pg_hba.conf file.
+# notes:
+# - postgres, PostgreSQL's superuser, signs in through the unix socket only (peer: run `runuser -u postgres -- psql`); no password is set for it
+# - the admin role is created only when `-postgreU` names it, a superuser that signs in with a password over 127.0.0.1 or ::1; its password (generated, or from the file `-postgrePw` names) is kept in /root/.pgpass (root, 600), with its colons escaped as that file needs
+# - the password reaches PostgreSQL only through psql's standard input, in a session that keeps the statement out of the server's log
+# @option: $1 - `-postgre | --postgresql` (optional) (takes no arguments): PostgreSQL 18 on this server only, off by default
+# @option: $2 - `-postgreP | --postgresql_port` (optional) (takes one argument): its port on the loopback address (default 5432)
+# @option: $3 - `-postgreU | --postgresql_user` (optional) (takes one argument): create the admin role
+# @option: $4 - `-postgrePw | --postgresql_password` (optional) (takes one argument): a file holding its password (needs `-postgreU`); the file must be owned by root and readable by root only (mode 600 or 400)
+# @example: vstacklet -nginx -postgre
+# @example: vstacklet -nginx -postgre -postgreU pgadmin -postgrePw /root/postgresql-admin.pw -postgreP 5433
+# @null
 # @break
 ##################################################################################
 vstacklet::postgre::install() {
-	if [[ -n ${postgresql} ]]; then
-		declare postgresql_autoPw
-		postgresql_autoPw="$(perl -e 'print map +(A..Z,a..z,0..9)[rand 62], 0..15')"
-		vstacklet::shell::misc::nl
-		vstacklet::shell::text::white "installing and configuring PostgreSQL ... "
-		# @script-note: install postgre dependencies
-		declare -a depend_list install_list
-		for depend in "${postgresql_dependencies[@]}"; do
-			if [[ $(dpkg-query -W -f='${Status}' "${depend}" 2>/dev/null | grep -c "ok installed") -eq 0 ]]; then
-				depend_list+=("${depend}")
-			fi
-		done
-		[[ -n ${depend_list[*]} ]] && vstacklet::shell::text::white::sl "installing PostgreSQL dependencies: "
-		for install in "${depend_list[@]}"; do
-			if [[ ${install} == "${depend_list[0]}" ]]; then
-				vstacklet::shell::text::white::sl "${install} "
-			else
-				vstacklet::shell::text::white::sl "| ${install} "
-			fi
-			# shellcheck disable=SC2015
-			DEBIAN_FRONTEND=noninteractive apt-get -y -o Dpkg::Options::="--force-confdef" -o Dpkg::Options::="--force-confold" install "${install}" "${install}" >>"${vslog}" 2>&1 && sleep 2 || vstacklet::error::display 51
-			install_list+=("${install}")
-		done
-		[[ -n ${depend_list[*]} ]] && vstacklet::shell::misc::nl
-		for depend in "${postgresql_dependencies[@]}"; do
-			echo "${depend}" >>"${vstacklet_base_path}/config/system/dependencies"
-		done
-		unset depend_list install_list
-		# @script-note: configure postgre
-		vstacklet::shell::text::yellow::sl "configuring PostgreSQL ... " &
-		vs::stat::progress::start # start progress status
-		# @script-note: scrape the version from the output of `apt-cache policy postgresql`
-		# since the `psql --version` could return blank if ran too soon after the installation.
-		# this also allows a faster installation as no sleep is required.
-		#postgre_version="$(psql --version | awk '{print $3}' | awk -F. '{print $1"."$2}')"
-		declare postgre_version
-		postgre_version="$(apt-cache policy postgresql | grep -A1 "Installed:" | grep -v "Installed:" | awk '{print $2}' | awk -F. '{print $1"."$2}' | cut -d'+' -f1)"
-		# @script-note: to make alterations to postgresql, we must first switch to a directory that postgresql has access to
-		cd "/etc/postgresql/${postgre_version}/main" || vstacklet::error::display 52
-		# @script-note: set postgresql root password
-		(
-			sudo -u postgres psql -c "ALTER USER postgres WITH PASSWORD '${postgresql_password:-${postgresql_autoPw}}';"
-			sleep 2
-		) >>"${vslog}" 2>&1 || vstacklet::error::display 53
-		# @script-note: create postgresql user
-		(
-			sudo -u postgres psql -c "CREATE USER ${postgresql_user:-admin} WITH PASSWORD '${postgresql_password:-${postgresql_autoPw}}';"
-			sleep 2
-		) >>"${vslog}" 2>&1 || vstacklet::error::display 54
-		# @script-note: grant postgresql user privileges
-		(
-			sudo -u postgres psql -c "ALTER USER ${postgresql_user:-admin} WITH SUPERUSER;"
-			sleep 2
-		) >>"${vslog}" 2>&1 || vstacklet::error::display 55
-		# @script-note: set postgre client and server configuration
-		cp -f "/etc/postgresql/${postgre_version}/main/postgresql.conf" "/etc/postgresql/${postgre_version}/main/postgresql.conf.default-bak"
-		{
-			echo -e "port = ${postgresql_port:-5432}"
-			echo -e "listen_addresses = 'localhost'"
-		} >"/etc/postgresql/${postgre_version}/main/postgresql.conf" || vstacklet::error::display 56
-		cp -f "/etc/postgresql/${postgre_version}/main/pg_hba.conf" "/etc/postgresql/${postgre_version}/main/pg_hba.conf.default-bak"
-		{
-			echo -e "# Database administrative login by Unix domain socket"
-			echo -e "local   all             postgres                                peer"
-			echo
-			echo -e "# TYPE  DATABASE        USER            ADDRESS                 METHOD"
-			echo
-			echo -e "# \"local\" is for Unix domain socket connections only"
-			echo -e "local   all             all                                     md5"
-		} >"/etc/postgresql/${postgre_version}/main/pg_hba.conf" || vstacklet::error::display 57
-		vs::stat::progress::stop # stop progress status
-		# @script-note: postgresql installation complete
-		vstacklet::shell::text::green "PostgreSQL installed and configured. see details below:"
-		vstacklet::shell::text::white::sl "PostgreSQL password: "
-		vstacklet::shell::text::green "${postgresql_password:-${postgresql_autoPw}}"
-		vstacklet::shell::text::white::sl "PostgreSQL user: "
-		vstacklet::shell::text::green "${postgresql_user:-admin}"
-		vstacklet::shell::text::white::sl "PostgreSQL port: "
-		vstacklet::shell::text::green "${postgresql_port:-5432}"
-		vstacklet::shell::text::white::sl "PostgreSQL socket: "
-		vstacklet::shell::text::green "/var/run/postgresql"
-		vstacklet::shell::text::white::sl "PostgreSQL configuration file: "
-		vstacklet::shell::text::green "/etc/postgresql/${postgre_version}/main/postgresql.conf"
-		vstacklet::shell::text::white::sl "PostgreSQL hba file: "
-		vstacklet::shell::text::green "/etc/postgresql/${postgre_version}/main/pg_hba.conf"
+	[[ -n ${postgresql-} ]] || return 0
+	vstacklet::postgre::pins
+	local port="${VSTACKLET_PG_PORT}" maj="${VSTACKLET_PG_MAJOR}" i got out pw
+	vstacklet::shell::misc::nl
+	vstacklet::shell::text::white "checking PostgreSQL ${maj} on this server only (port ${port}) ... "
+	got="$(pg_lsclusters -h 2>/dev/null | awk '{print $1, $2, $3}' | tr '\n' ' ')"
+	[[ ${got} == "${maj} main ${port} " ]] || vstacklet::postgre::fail "the package did not create the one cluster ${maj}/main on port ${port} (clusters: '${got% }')"
+	for i in {1..20}; do
+		[[ -n $(ss -Hltn "sport = :${port}" 2>/dev/null) ]] && break
+		sleep 0.5
+	done
+	# @script-note: 127.0.0.1 always; ::1 too where the loopback interface has IPv6 (PostgreSQL starts when it can open at least one of the addresses); any other address stops the install
+	got="$(ss -Hltn "sport = :${port}" 2>/dev/null | awk '{print $4}' | sort -u | tr '\n' ' ')"
+	[[ " ${got}" == *" 127.0.0.1:${port} "* ]] || vstacklet::postgre::fail "PostgreSQL does not listen on 127.0.0.1 port ${port} (listeners: '${got% }')"
+	tr ' ' '\n' <<<"${got}" | grep -v '^$' | grep -qvxF -e "127.0.0.1:${port}" -e "[::1]:${port}" && vstacklet::postgre::fail "PostgreSQL listens on '${got% }', not on the loopback address only"
+	out="$(vstacklet::pg::sql "SELECT current_user, current_setting('listen_addresses'), current_setting('password_encryption');" 2>&1)"
+	[[ ${out} == "postgres|127.0.0.1,::1|scram-sha-256" ]] || vstacklet::postgre::fail "postgres does not sign in through the socket with vStacklet's settings (got '${out}')"
+	# @script-note: the package's pg_hba.conf takes passwords over 127.0.0.1 and ::1 only, and peer through the socket; any other host line stops the install
+	out="$(awk '$1 ~ /^host/ && $4 != "127.0.0.1/32" && $4 != "::1/128" {print $4}' "${VSTACKLET_PG_CONF}/pg_hba.conf" 2>/dev/null | sort -u | tr '\n' ' ')"
+	[[ -z ${out} && -s ${VSTACKLET_PG_CONF}/pg_hba.conf ]] || vstacklet::postgre::fail "pg_hba.conf accepts sign-ins from '${out% }', not from the loopback address only"
+	if [[ -n ${php} ]]; then php -m 2>/dev/null | grep -qx pgsql || vstacklet::postgre::fail "PHP ${php} has no pgsql extension"; fi
+	if [[ -n ${postgresql_user-} ]]; then
+		if [[ -n ${postgresql_password-} ]]; then
+			pw="${postgresql_password}"
+		else
+			pw="$(LC_ALL=C tr -dc 'A-Za-z0-9' </dev/urandom 2>/dev/null | head -c 32)"
+			[[ ${pw} =~ ^[A-Za-z0-9]{32}$ ]] || vstacklet::postgre::fail "could not generate the password"
+		fi
+		# @script-note: the password's characters (letters, digits and ! # % * + , . : ; = ? @ ^ _ ~ -) hold no quote or backslash, so it is one plain SQL string; the session keeps a failed statement, password and all, out of the server's log
+		vstacklet::pg::sql "SET log_min_error_statement = panic; SET log_statement = 'none'; CREATE ROLE \"${postgresql_user}\" LOGIN SUPERUSER PASSWORD '${pw}';" >>"${vslog}" 2>&1 || vstacklet::postgre::fail "could not create the admin role ${postgresql_user}"
+		# @script-note: .pgpass reads : as a field separator, so each : in the host and the password is written \: (a password holds no backslash)
+		(umask 077 && printf '%s\n' "# vStacklet: the PostgreSQL admin role ${postgresql_user} (psql -h 127.0.0.1 -p ${port} -U ${postgresql_user} -d postgres)" "127.0.0.1:${port}:*:${postgresql_user}:${pw//:/\\:}" "\\:\\:1:${port}:*:${postgresql_user}:${pw//:/\\:}" "localhost:${port}:*:${postgresql_user}:${pw//:/\\:}" >"${VSTACKLET_PG_PASS}") || vstacklet::postgre::fail "could not write ${VSTACKLET_PG_PASS}"
+		chmod 0600 "${VSTACKLET_PG_PASS}"
+		unset pw postgresql_password
+		out="$(printf '%s\n' "SELECT current_user;" | (cd / && HOME=/root PGPASSFILE="${VSTACKLET_PG_PASS}" psql -X -q -A -t -w -h 127.0.0.1 -p "${port}" -U "${postgresql_user}" -d postgres) 2>&1)"
+		[[ ${out} == "${postgresql_user}" ]] || vstacklet::postgre::fail "the admin role ${postgresql_user} cannot sign in over 127.0.0.1 with the password in ${VSTACKLET_PG_PASS}"
+		vstacklet::shell::text::green "PostgreSQL admin role ${postgresql_user} created; its password is in ${VSTACKLET_PG_PASS} (readable by root only)."
 	fi
+	vstacklet::log systemctl enable postgresql
+	vstacklet::shell::text::green "PostgreSQL ${maj} runs on this server only (127.0.0.1 and ::1, port ${port}); postgres signs in through the socket (runuser -u postgres -- psql), settings in ${VSTACKLET_PG_CONF}."
 }

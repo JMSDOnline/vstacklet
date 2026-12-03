@@ -52,6 +52,10 @@ vstacklet::args::info() {
 # | -mysqlP | --mysql_port             | port to use for the MySQL server
 # | -mysqlU | --mysql_user             | the MySQL admin account to create<br>Avoid using 'root' as the username
 # | -mysqlPw | --mysql_password        | a file holding that account's password (owned by root, mode 600 or 400)
+# | -postgre | --postgresql             | PostgreSQL 18 from PostgreSQL's own repository, on this server only (127.0.0.1 and ::1; port 5432); postgres through the socket only
+# | -postgreP | --postgresql_port       | PostgreSQL's port on the loopback address (1024 to 65535; default 5432)
+# | -postgreU | --postgresql_user       | a PostgreSQL admin role (superuser) to create, signing in with a password over 127.0.0.1
+# | -postgrePw | --postgresql_password  | a file holding that role's password (owned by root, mode 600 or 400)
 # | -pma | --phpmyadmin                | phpMyAdmin on this server only (127.0.0.1:8306, through an SSH tunnel); needs -nginx and -mariadb or -mysql
 # | -csf | --csf                       | refused: CSF is no longer supported
 # | -csfCf | --csf_cloudflare          | refused: CSF is no longer supported
@@ -83,7 +87,7 @@ vstacklet::args::process() {
 	# it is stored. Numbers are checked as text before any integer assignment, so a value is never evaluated as
 	# arithmetic (bash evaluates the value of an integer variable, which can run commands).
 	# @script-note: the database accounts and their passwords come from the options only, never from the caller's environment
-	unset -v mariadb_user mariadb_password mariadb_password_file mariadb_port mysql_user mysql_password mysql_password_file mysql_port ftp ftp_user ftp_password ftp_password_file ftp_port redis redis_password redis_password_file redis_port varnish varnish_port sendmail sendmail_port email domain hostname phpmyadmin tls_dns tls_proxied tls_staging
+	unset -v mariadb_user mariadb_password mariadb_password_file mariadb_port mysql_user mysql_password mysql_password_file mysql_port ftp ftp_user ftp_password ftp_password_file ftp_port postgresql postgresql_user postgresql_password postgresql_password_file postgresql_port redis redis_password redis_password_file redis_port varnish varnish_port sendmail sendmail_port email domain hostname phpmyadmin tls_dns tls_proxied tls_staging
 	while [[ $# -gt 0 ]]; do
 		case "${1}" in
 		-V | --version)
@@ -221,16 +225,27 @@ vstacklet::args::process() {
 			shift
 			;;
 		-postgre | --postgresql)
-			vstacklet::args::not_yet "$1"
+			declare -gi postgresql="1"
+			shift
 			;;
 		-postgreU | --postgresql_user)
-			vstacklet::args::not_yet "$1"
+			vstacklet::args::need_value "$1" $# "${2-}"
+			vstacklet::args::pguser "$1" "$2"
+			declare -g postgresql_user="${2}"
+			shift 2
 			;;
 		-postgrePw | --postgresql_password)
-			vstacklet::args::not_yet "$1"
+			vstacklet::args::need_value "$1" $# "${2-}"
+			declare -g postgresql_password_file="${2}"
+			shift 2
 			;;
 		-postgreP | --postgresql_port)
-			vstacklet::args::not_yet "$1"
+			vstacklet::args::need_value "$1" $# "${2-}"
+			vstacklet::args::port "$1" "$2"
+			# @script-note: PostgreSQL runs as its own account (postgres), without the right to open a port below 1024
+			if ((10#$2 < 1024)); then vstacklet::shell::text::error "option '$1': PostgreSQL runs as its own account and cannot listen on a port below 1024; choose a port from 1024 to 65535 (default 5432). Nothing was changed." && exit 1; fi
+			declare -gi postgresql_port=$((10#$2))
+			shift 2
 			;;
 		-pma | --phpmyadmin)
 			declare -gi phpmyadmin="1"
@@ -331,8 +346,13 @@ vstacklet::args::process() {
 	# @script-note: sendmail (4.x): -sendmail sends mail for root to the -e address; -sendmailP only with it
 	[[ -z ${sendmail-} && -n ${sendmail_port-} ]] && vstacklet::shell::text::error "-sendmailP sets sendmail's submission port; add -sendmail, or leave it out. Nothing was changed." && exit 1
 	[[ -n ${sendmail-} && -z ${email} ]] && vstacklet::shell::text::error "-sendmail sends mail for root to the address -e names; add -e with your address (for example -e you@example.com). Nothing was changed." && exit 1
+	# @script-note: PostgreSQL (4.x): its options only with -postgre; -postgrePw names the admin role's password file, so it needs -postgreU
+	[[ -z ${postgresql-} && -n ${postgresql_user-}${postgresql_password_file-}${postgresql_port-} ]] && vstacklet::shell::text::error "-postgreU, -postgrePw and -postgreP set up PostgreSQL; add -postgre, or leave them out. Nothing was changed." && exit 1
+	[[ -n ${postgresql_password_file-} && -z ${postgresql_user-} ]] && vstacklet::shell::text::error "-postgrePw names the file holding the admin role's password; name the role with -postgreU. Nothing was changed." && exit 1
 	if [[ -n ${wordpress} ]]; then
-		[[ (-z ${mariadb}) && (-z ${mysql}) && (-z ${postgresql}) ]] && vstacklet::shell::text::error "WordPress requires a database to be installed." && exit 1
+		# @script-note: WordPress runs on MariaDB or MySQL only; PostgreSQL alongside them is fine, on its own it is refused
+		[[ -z ${mariadb} && -z ${mysql} && -n ${postgresql-} ]] && vstacklet::shell::text::error "WordPress needs MariaDB or MySQL, and does not use PostgreSQL; add -mariadb or -mysql (PostgreSQL can stay beside it). Nothing was changed." && exit 1
+		[[ (-z ${mariadb}) && (-z ${mysql}) ]] && vstacklet::shell::text::error "WordPress requires a database to be installed." && exit 1
 		[[ (-z ${nginx}) && (-z ${varnish}) ]] && vstacklet::shell::text::error "WordPress requires a webserver to be installed." && exit 1
 	fi
 	# @script-note: phpMyAdmin (4.x): served by Nginx on the loopback address, for a database on this server
@@ -376,6 +396,7 @@ vstacklet::args::process() {
 		[[ -z ${port} && ${name} == "mysql_port" && -n ${mysql} ]] && port=3306
 		[[ -z ${port} && ${name} == "sendmail_port" && -n ${sendmail-} ]] && port=587
 		[[ -z ${port} && ${name} == "redis_port" && -n ${redis-} ]] && port=6379
+		[[ -z ${port} && ${name} == "postgresql_port" && -n ${postgresql-} ]] && port=5432
 		[[ -z ${port} ]] && continue
 		if [[ -n ${port_owner[${port}]} ]]; then
 			vstacklet::shell::text::error "port ${port} is set for both ${port_owner[${port}]} and ${name}; each service needs its own port." && exit 1
@@ -411,6 +432,7 @@ vstacklet::args::process() {
 	if [[ -n ${mysql_password_file-} ]]; then vstacklet::args::password_file -mysqlPw "${mysql_password_file}" mysql_password; fi
 	if [[ -n ${ftp_password_file-} ]]; then vstacklet::args::password_file -ftpPw "${ftp_password_file}" ftp_password; fi
 	if [[ -n ${redis_password_file-} ]]; then vstacklet::args::password_file -redisPw "${redis_password_file}" redis_password; fi
+	if [[ -n ${postgresql_password_file-} ]]; then vstacklet::args::password_file -postgrePw "${postgresql_password_file}" postgresql_password; fi
 }
 
 ##################################################################################
@@ -473,7 +495,7 @@ vstacklet::args::dbuser() {
 
 ##################################################################################
 # @name: vstacklet::args::password_file (3.g)
-# @description: For an option that takes its password from a file, so the password never goes on the command line (every user on the server can read a command's arguments): exits unless the value is the absolute path of a regular file, not a symbolic link, owned by root and readable by root only (mode 600 or 400), in folders that are real folders owned by root and writable by root only (so no other account can swap the file between the checks and the read), whose first line is a password of 8 to 128 characters from letters, digits and ! # % * + , . : ; = ? @ ^ _ ~ - (quotes, backslashes, dollar signs, spaces and other shell or SQL characters are refused). Stores the password in the variable named by $3 (mariadb_password, mysql_password, ftp_password or redis_password); the file itself is left as it is.
+# @description: For an option that takes its password from a file, so the password never goes on the command line (every user on the server can read a command's arguments): exits unless the value is the absolute path of a regular file, not a symbolic link, owned by root and readable by root only (mode 600 or 400), in folders that are real folders owned by root and writable by root only (so no other account can swap the file between the checks and the read), whose first line is a password of 8 to 128 characters from letters, digits and ! # % * + , . : ; = ? @ ^ _ ~ - (quotes, backslashes, dollar signs, spaces and other shell or SQL characters are refused). Stores the password in the variable named by $3 (mariadb_password, mysql_password, ftp_password, redis_password or postgresql_password); the file itself is left as it is.
 ##################################################################################
 vstacklet::args::password_file() {
 	local f="$2" pw="" mode re='^[A-Za-z0-9!#%*+,.:;=?@^_~-]{8,128}$' ex how d
@@ -481,6 +503,7 @@ vstacklet::args::password_file() {
 	mariadb_password | mysql_password) ex="/root/${3%_password}-admin.pw" ;;
 	ftp_password) ex="/root/ftp-login.pw" ;;
 	redis_password) ex="/root/redis.pw" ;;
+	postgresql_password) ex="/root/postgresql-admin.pw" ;;
 	*) printf 'vStacklet: internal error: password_file has no variable for %s. Nothing was changed.\n' "$1" >&2 && exit 1 ;;
 	esac
 	# @script-note: the recipe keeps the password off the command line and out of the shell's history: read -s does not echo it, printf is a shell builtin
@@ -513,6 +536,17 @@ vstacklet::args::password_file() {
 }
 
 ##################################################################################
+# @name: vstacklet::args::pguser (3.k)
+# @description: Exits unless the value is a PostgreSQL role name for -postgreU: a database user name as for -mariadbU, other than postgres (the server's own superuser, which signs in through the socket only) and not starting with pg_ (PostgreSQL keeps those names for itself).
+##################################################################################
+vstacklet::args::pguser() {
+	vstacklet::args::dbuser "$1" "$2"
+	if [[ $2 == "postgres" || $2 == pg_* ]]; then
+		vstacklet::shell::text::error "option '$1': the admin role cannot be '$2' (postgres is PostgreSQL's own superuser, which signs in through the socket only, and names starting with pg_ are PostgreSQL's); choose another name. Nothing was changed." && exit 1
+	fi
+}
+
+##################################################################################
 # @name: vstacklet::args::ftpuser (3.j)
 # @description: Exits unless the value is an FTPS login name (a lowercase letter or underscore, then up to 31 lowercase letters, digits, underscores or hyphens) other than root, ftp and anonymous, which FTP servers treat as special.
 ##################################################################################
@@ -536,13 +570,4 @@ vstacklet::args::webroot() {
 	if [[ ${#2} -gt 200 || ! $2 =~ ${re} ]]; then
 		vstacklet::shell::text::error "option '$1': '$2' is not an allowed web root; use a folder under /var/www/ (for example: /var/www/html/vsapp)." && exit 1
 	fi
-}
-
-##################################################################################
-# @name: vstacklet::args::not_yet
-# @description: Refuses an option whose feature has not been rewritten for vStacklet 4 yet, before any change, so no 3.x code runs.
-##################################################################################
-vstacklet::args::not_yet() {
-	vstacklet::shell::text::error "${1} is not offered in vStacklet 4 yet; the README's What changed in 4.0 says what to use instead. Nothing was changed."
-	exit 1
 }

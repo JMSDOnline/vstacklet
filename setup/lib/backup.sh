@@ -7,15 +7,15 @@
 # @description: The backup commands of a finished vStacklet 4 install: `--backup` takes a backup now, `--backup-check` proves a backup can be restored, `--restore` puts one back, `--backup-schedule` runs `--backup` every day. They run before the release gates, after the root check, so a server whose release has left support can still be backed up, and they take only their own `--backup-` options.
 #
 # notes:
-# - a backup is one folder, /backup/vstacklet/<UTC time>, holding the databases (each dumped by root through the socket, with no password on any command line), the database accounts that hold grants on them, the chosen folders (/var/www by default) and the configuration vStacklet writes, each file encrypted with gpg (AES256) from the key in /root/vstacklet/backup.key, never the database password
+# - a backup is one folder, /backup/vstacklet/<UTC time>, holding the databases (each MariaDB or MySQL database dumped by root through the socket, each PostgreSQL database by postgres through its socket, with no password on any command line), the database accounts that hold grants on them and PostgreSQL's roles, the chosen folders (/var/www by default) and the configuration vStacklet writes, each file encrypted with gpg (AES256) from the key in /root/vstacklet/backup.key, never the database password
 # - /backup and its folders are mode 700 and every file in them 600; a backup is built in a private folder (mktemp -d) beside the others and renamed into place only when it is whole
 # - the commands change only with vStacklet itself, through its pinned modules; nothing updates itself
 # - with `--backup-remote`, each backup is also copied with rclone to a remote set up with `rclone config` (its credentials stay in rclone's own root-only file)
 # @option: `--backup` - take a backup now
-# @option: `--backup-check [time]` - check a backup (the newest by default): its checksums, every file decrypted, each database loaded into a scratch database and dropped again, each archive listed, the remote copy compared
+# @option: `--backup-check [time]` - check a backup (the newest by default): its checksums, every file decrypted, each database (MariaDB, MySQL or PostgreSQL) loaded into a scratch database and dropped again, each archive listed, the remote copy compared
 # @option: `--restore <time>` - put a backup back, after a plan and a typed yes; a backup of the same databases and folders is taken first
 # @option: `--backup-schedule <HH:MM|off>` - run `--backup` every day at that time (server time), with the options given beside it; `off` removes the schedule
-# @option: `--backup-db <name|none>` - back up this database (repeat for more); `none` for no database; by default every database
+# @option: `--backup-db <name|none>` - back up this database (repeat for more; a name on both MariaDB or MySQL and PostgreSQL takes both); `none` for no database; by default every database
 # @option: `--backup-dir <folder|none>` - back up this folder (repeat for more); `none` for no folder; by default /var/www
 # @option: `--backup-keep <1-365>` - keep the newest backups, here and at the remote, and remove older ones (the schedule keeps 7 unless told otherwise)
 # @option: `--backup-remote <remote:path>` - also copy each backup to this rclone remote
@@ -33,7 +33,7 @@ vstacklet::backup::first() {
 	((found)) || return 0
 	declare -g vsb_who="vStacklet backup"
 	[[ ${EUID} -eq 0 ]] || vstacklet::backup::die "run vstacklet as root."
-	declare -g vsb_root=/backup/vstacklet vsb_key=/root/vstacklet/backup.key vsb_rconf=/root/.config/rclone/rclone.conf vsb_unit=/etc/systemd/system/vstacklet-backup vsb_work="" vsb_scratch="" vsb_pre="" vsb_new=""
+	declare -g vsb_root=/backup/vstacklet vsb_key=/root/vstacklet/backup.key vsb_rconf=/root/.config/rclone/rclone.conf vsb_unit=/etc/systemd/system/vstacklet-backup vsb_work="" vsb_scratch="" vsb_pg_scratch="" vsb_pg="" vsb_pre="" vsb_new=""
 	vstacklet::backup::args "$@"
 	local t
 	for t in gpg gpgconf flock gzip tar findmnt; do
@@ -79,6 +79,10 @@ vstacklet::backup::cleanup() {
 		vstacklet::backup::sql "DROP DATABASE IF EXISTS \`${vsb_scratch}\`;" >/dev/null 2>&1
 		vsb_scratch=""
 	fi
+	if [[ -n ${vsb_pg_scratch-} ]]; then
+		vstacklet::backup::pgsql "DROP DATABASE IF EXISTS \"${vsb_pg_scratch}\" WITH (FORCE);" >/dev/null 2>&1
+		vsb_pg_scratch=""
+	fi
 	if [[ -n ${vsb_new} && -d ${vsb_new} ]]; then
 		rm -rf --one-file-system -- "${vsb_new}"
 		vsb_new=""
@@ -123,7 +127,7 @@ vstacklet::backup::args() {
 			;;
 		--backup-db)
 			vstacklet::backup::need "$@"
-			[[ $2 == none || $2 =~ ^[A-Za-z0-9_]{1,64}$ ]] || vstacklet::backup::die "--backup-db takes a database name of letters, digits and _ (64 at most), or none. Nothing was changed."
+			[[ $2 == none || $2 =~ ^[A-Za-z0-9_]{1,63}$ ]] || vstacklet::backup::die "--backup-db takes a database name of letters, digits and _ (63 at most), or none. Nothing was changed."
 			vsb_dbs+=("$2")
 			shift 2
 			;;
@@ -256,31 +260,66 @@ vstacklet::backup::engine() {
 	vsb_version="$(vstacklet::backup::sql 'SELECT VERSION();')" || vstacklet::backup::die "${vsb_engine} does not answer root through its socket (is it running? systemctl status ${vsb_engine}). Nothing was changed."
 }
 
+##################################################################################
+# @name: vstacklet::backup::pgengine
+# @description: Sets vsb_pg (postgresql when vStacklet's PostgreSQL is installed, or empty), the port of its one cluster (main), its version and the folder of its own pg_dump and pg_restore. Every call signs in as postgres through the socket (peer), so no password is ever used or shown.
+##################################################################################
+vstacklet::backup::pgengine() {
+	declare -g vsb_pg="" vsb_pg_port="" vsb_pg_version="" vsb_pg_bin=""
+	[[ $(dpkg-query -W -f='${db:Status-Status}' postgresql-common 2>/dev/null) == installed ]] || return 0
+	command -v pg_lsclusters >/dev/null 2>&1 || return 0
+	local ver name port st
+	read -r ver name port st _ < <(pg_lsclusters -h 2>/dev/null | awk '$2 == "main"' | head -n 1)
+	[[ ${ver} =~ ^[0-9]{1,3}$ && ${port} =~ ^[0-9]{1,5}$ ]] || return 0
+	[[ -x /usr/lib/postgresql/${ver}/bin/pg_dump && -x /usr/lib/postgresql/${ver}/bin/pg_restore ]] || vstacklet::backup::die "PostgreSQL ${ver}'s pg_dump or pg_restore is missing (/usr/lib/postgresql/${ver}/bin). Nothing was changed."
+	vsb_pg=postgresql vsb_pg_port="${port}" vsb_pg_bin="/usr/lib/postgresql/${ver}/bin"
+	[[ ${st} == online* ]] || vstacklet::backup::die "PostgreSQL ${ver}/main is ${st:-not running} (systemctl status postgresql). Nothing was changed."
+	vsb_pg_version="$(vstacklet::backup::pgsql 'SHOW server_version;')" || vstacklet::backup::die "PostgreSQL does not answer postgres through its socket (is it running? systemctl status postgresql). Nothing was changed."
+	vsb_pg_version="${vsb_pg_version%% *}"
+}
+
+# @script-note: SQL for PostgreSQL on stdin as postgres through the socket, never in arguments; rows unaligned, fields split by a tab, no column names; $2 is the database (postgres by default)
+vstacklet::backup::pgsql() {
+	printf '%s\n' "$1" | (cd / && runuser -u postgres -- psql -X -q -A -t -F $'\t' -v ON_ERROR_STOP=1 -p "${vsb_pg_port}" -d "${2:-postgres}")
+}
+
+# @script-note: loads a plain SQL script from stdin into PostgreSQL database $1, as postgres through the socket, stopping at the first error
+vstacklet::backup::pgload() {
+	(cd / && runuser -u postgres -- psql -X -q -v ON_ERROR_STOP=1 -p "${vsb_pg_port}" -d "$1")
+}
+
 # @script-note: SQL on stdin, never in arguments; prints raw rows without column names
 vstacklet::backup::sql() {
 	printf '%s\n' "$1" | "${vsb_client}" --protocol=socket --batch --skip-column-names --raw
 }
 
-# @script-note: the databases a backup takes: those named, or every database except the server's own
+# @script-note: the databases a backup takes: those named (from MariaDB or MySQL, PostgreSQL, or both where both have the name), or every database except the servers' own
 vstacklet::backup::databases() {
-	declare -ga vsb_take_dbs=()
-	local n all
+	declare -ga vsb_take_dbs=() vsb_take_pgdbs=()
+	local n all="" pgall="" found
 	[[ ${vsb_dbs[0]-} == none ]] && return 0
+	if [[ -n ${vsb_engine} ]]; then all="$(vstacklet::backup::sql 'SHOW DATABASES;')" || vstacklet::backup::die "cannot list the ${vsb_engine} databases."; fi
+	if [[ -n ${vsb_pg-} ]]; then pgall="$(vstacklet::backup::pgsql 'SELECT datname FROM pg_database WHERE datallowconn ORDER BY 1;')" || vstacklet::backup::die "cannot list the PostgreSQL databases."; fi
 	if ((${#vsb_dbs[@]})); then
-		[[ -n ${vsb_engine} ]] || vstacklet::backup::die "--backup-db names a database, but no MariaDB or MySQL server from vStacklet is installed. Nothing was changed."
-		all="$(vstacklet::backup::sql 'SHOW DATABASES;')" || vstacklet::backup::die "cannot list the databases."
+		[[ -n ${vsb_engine}${vsb_pg-} ]] || vstacklet::backup::die "--backup-db names a database, but no MariaDB, MySQL or PostgreSQL server from vStacklet is installed. Nothing was changed."
 		for n in "${vsb_dbs[@]}"; do
-			printf '%s\n' "${all}" | grep -qxF -- "${n}" || vstacklet::backup::die "there is no database named ${n}. Nothing was changed."
-			vsb_take_dbs+=("${n}")
+			found=0
+			if [[ -n ${vsb_engine} ]] && printf '%s\n' "${all}" | grep -qxF -- "${n}"; then vsb_take_dbs+=("${n}") && found=1; fi
+			if [[ -n ${vsb_pg-} ]] && printf '%s\n' "${pgall}" | grep -qxF -- "${n}"; then vsb_take_pgdbs+=("${n}") && found=1; fi
+			((found)) || vstacklet::backup::die "there is no database named ${n}. Nothing was changed."
 		done
 		return 0
 	fi
-	[[ -n ${vsb_engine} ]] || return 0
-	all="$(vstacklet::backup::sql 'SHOW DATABASES;')" || vstacklet::backup::die "cannot list the databases."
 	while IFS= read -r n; do
 		case "${n}" in information_schema | performance_schema | mysql | sys | vstacklet_check_* | "") continue ;; esac
-		if [[ ${n} =~ ^[A-Za-z0-9_]{1,64}$ ]]; then vsb_take_dbs+=("${n}"); else vstacklet::backup::say "warning: the database '${n}' is left out: its name has characters other than letters, digits and _; back it up with ${vsb_dump} yourself."; fi
+		if [[ ${n} =~ ^[A-Za-z0-9_]{1,63}$ ]]; then vsb_take_dbs+=("${n}"); else vstacklet::backup::say "warning: the database '${n}' is left out: its name has characters other than letters, digits and _ (or more than 63); back it up with ${vsb_dump} yourself."; fi
 	done <<<"${all}"
+	# @script-note: PostgreSQL's own databases (postgres, template0, template1) are left out, as MariaDB's and MySQL's are
+	while IFS= read -r n; do
+		case "${n}" in postgres | template0 | template1 | vstacklet_check_* | "") continue ;; esac
+		if [[ ${n} =~ ^[A-Za-z0-9_]{1,63}$ ]]; then vsb_take_pgdbs+=("${n}"); else vstacklet::backup::say "warning: the PostgreSQL database '${n}' is left out: its name has characters other than letters, digits and _; back it up with pg_dump yourself."; fi
+	done <<<"${pgall}"
+	return 0
 }
 
 # @script-note: the mount points inside folder $1, not $1 itself, one per line (findmnt writes a space as \x20)
@@ -346,6 +385,33 @@ vstacklet::backup::accounts() {
 	return 0
 }
 
+# @script-note: PostgreSQL's roles, other than postgres and its own pg_ roles, as statements that create a role only where it is missing (so a restore never changes an existing role's password), with its password hash and attributes, then the memberships between them; a superuser, replication or BYPASSRLS role is left out and named, as MariaDB's and MySQL's accounts with privileges on every database are
+vstacklet::backup::pgroles() {
+	local list n su rep byp inh cr cd lg cl pw vu a m r
+	local -a kept=()
+	list="$(vstacklet::backup::pgsql "SELECT rolname, rolsuper, rolreplication, rolbypassrls, rolinherit, rolcreaterole, rolcreatedb, rolcanlogin, rolconnlimit, coalesce(rolpassword, '-'), coalesce(to_char(rolvaliduntil AT TIME ZONE 'UTC', 'YYYY-MM-DD HH24:MI:SS'), '-') FROM pg_authid WHERE rolname <> 'postgres' AND rolname !~ '^pg_' ORDER BY 1;")" || return 1
+	while IFS=$'\t' read -r n su rep byp inh cr cd lg cl pw vu; do
+		[[ -n ${n} ]] || continue
+		if ! [[ ${n} =~ ^[A-Za-z0-9_]{1,63}$ ]]; then printf 'pgskipped %s: its name has characters other than letters, digits and _\n' "${n//[^A-Za-z0-9_.-]/?}" >>"${vsb_work}/skipped"; continue; fi
+		if [[ ${su} == t || ${rep} == t || ${byp} == t ]]; then printf 'pgskipped %s: it is a superuser or a replication role; recreate it by hand if a site signs in with it\n' "${n}" >>"${vsb_work}/skipped"; continue; fi
+		[[ ${cl} =~ ^-?[0-9]{1,9}$ ]] || return 1
+		# @script-note: only a SCRAM or md5 hash is copied (no quote can be in either); a role without a password stays without one
+		if [[ ${pw} != - && ! ${pw} =~ ^SCRAM-SHA-256\$[0-9]{1,7}:[A-Za-z0-9+/=]{1,200}\$[A-Za-z0-9+/=]{1,200}:[A-Za-z0-9+/=]{1,200}$ && ! ${pw} =~ ^md5[0-9a-f]{32}$ ]]; then return 1; fi
+		[[ ${vu} == - || ${vu} =~ ^[0-9]{4}-[0-9]{2}-[0-9]{2}\ [0-9]{2}:[0-9]{2}:[0-9]{2}$ ]] || return 1
+		a="$([[ ${lg} == t ]] && echo LOGIN || echo NOLOGIN) $([[ ${inh} == t ]] && echo INHERIT || echo NOINHERIT) $([[ ${cr} == t ]] && echo CREATEROLE || echo NOCREATEROLE) $([[ ${cd} == t ]] && echo CREATEDB || echo NOCREATEDB) CONNECTION LIMIT ${cl}"
+		[[ ${pw} != - ]] && a+=" PASSWORD '${pw}'"
+		[[ ${vu} != - ]] && a+=" VALID UNTIL '${vu}+00'"
+		# shellcheck disable=SC2016 # PostgreSQL's dollar quotes, not shell expansions
+		printf 'DO $vstacklet$ BEGIN IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = %s) THEN CREATE ROLE "%s" WITH %s; END IF; END $vstacklet$;\n' "'${n}'" "${n}" "${a}"
+		kept+=("${n}")
+	done <<<"${list}"
+	list="$(vstacklet::backup::pgsql "SELECT r.rolname, m.rolname FROM pg_auth_members am JOIN pg_roles r ON r.oid = am.roleid JOIN pg_roles m ON m.oid = am.member ORDER BY 1, 2;")" || return 1
+	while IFS=$'\t' read -r r m; do
+		[[ " ${kept[*]} " == *" ${r} "* && " ${kept[*]} " == *" ${m} "* ]] && printf 'GRANT "%s" TO "%s";\n' "${r}" "${m}"
+	done <<<"${list}"
+	return 0
+}
+
 ##################################################################################
 # @name: vstacklet::backup::take
 # @description: Takes one backup into a new folder /backup/vstacklet/<UTC time>: each database dumped by root through the socket (one transaction, routines, events and triggers), the accounts that hold grants on them, each folder as a tar archive with owners and modes, and the configuration vStacklet writes, every file compressed and encrypted on the way to disk, so no plain copy is ever written; then SHA256SUMS. Built in the private work folder and renamed into place only when whole. Sets vsb_stamp to the backup's name.
@@ -362,6 +428,7 @@ vstacklet::backup::take() {
 	mkdir -m 700 "${part}" || vstacklet::backup::die "cannot write to ${vsb_work}."
 	{
 		printf 'format=1\ncreated=%s\nhost=%s\nvstacklet=%s\nengine=%s %s\nnote=%s\n' "${stamp}" "$(hostname)" "$(awk '/^# @version:/ {print $3; exit}' "${vstacklet_base_path}/setup/vstacklet-server-stack.sh" 2>/dev/null)" "${vsb_engine:-none}" "${vsb_version}" "${1-}"
+		[[ -n ${vsb_pg-} ]] && printf 'pg=%s\n' "${vsb_pg_version}"
 	} >"${part}/manifest"
 	for n in "${vsb_take_dbs[@]}"; do
 		i=$((i + 1))
@@ -389,6 +456,32 @@ vstacklet::backup::take() {
 		fi
 	fi
 	i=0
+	local owner enc prov coll ctype loc info
+	for n in "${vsb_take_pgdbs[@]}"; do
+		i=$((i + 1))
+		vstacklet::backup::say "PostgreSQL database ${n} ..."
+		info="$(vstacklet::backup::pgsql "SELECT pg_get_userbyid(datdba), pg_encoding_to_char(encoding), datlocprovider, datcollate, datctype, coalesce(datlocale, '-') FROM pg_database WHERE datname = '${n}';")" || vstacklet::backup::die "cannot read the PostgreSQL database ${n}."
+		IFS=$'\t' read -r owner enc prov coll ctype loc <<<"${info}"
+		[[ ${owner} =~ ^[A-Za-z0-9_]{1,63}$ && ${enc} =~ ^[A-Z0-9_]{1,20}$ && ${prov} =~ ^[cib]$ && ${coll} =~ ^[A-Za-z0-9_.@-]{1,64}$ && ${ctype} =~ ^[A-Za-z0-9_.@-]{1,64}$ && ${loc} =~ ^[A-Za-z0-9_.@-]{1,64}$ ]] || vstacklet::backup::die "the PostgreSQL database ${n} has an owner, encoding or locale this vStacklet does not take (${info//$'\t'/ }); back it up with pg_dump yourself, or leave it out with --backup-db."
+		tables="$(vstacklet::backup::pgsql "SELECT COUNT(*) FROM pg_class c JOIN pg_namespace s ON s.oid = c.relnamespace WHERE c.relkind IN ('r', 'p') AND s.nspname NOT IN ('pg_catalog', 'information_schema') AND s.nspname NOT LIKE 'pg\_toast%';" "${n}")" || vstacklet::backup::die "cannot read the PostgreSQL database ${n}."
+		# @script-note: pg_dump's custom format (compressed by pg_dump) in one snapshot, run as postgres with its output on a pipe to gpg, so no plain copy is written
+		(cd / && runuser -u postgres -- "${vsb_pg_bin}/pg_dump" -p "${vsb_pg_port}" -Fc -d "${n}") 2>"${vsb_work}/pgdump.err" | vstacklet::backup::seal >"${part}/pg-${i}.dump.gpg"
+		st=("${PIPESTATUS[@]}")
+		[[ ${st[*]} == "0 0" ]] || vstacklet::backup::die "the dump of the PostgreSQL database ${n} failed (pg_dump and gpg ended with ${st[*]}: $(head -n 2 "${vsb_work}/pgdump.err" | tr '\n' ' ' | cut -c1-200)); nothing was kept from this run."
+		printf 'pgdb %s %s %s %s %s %s %s %s %s\n' "${i}" "${n}" "${tables}" "${owner}" "${enc}" "${prov}" "${coll}" "${ctype}" "${loc}" >>"${part}/manifest" || vstacklet::backup::die "cannot write the manifest."
+	done
+	if ((${#vsb_take_pgdbs[@]})); then
+		vstacklet::backup::say "PostgreSQL roles ..."
+		: >"${vsb_work}/skipped"
+		vstacklet::backup::pgroles | gzip -6 | vstacklet::backup::seal >"${part}/pgroles.sql.gz.gpg"
+		st=("${PIPESTATUS[@]}")
+		[[ ${st[*]} == "0 0 0" ]] || vstacklet::backup::die "the PostgreSQL roles could not be read (${st[*]}); nothing was kept from this run."
+		if [[ -s ${vsb_work}/skipped ]]; then
+			while IFS= read -r p; do p="${p#pgskipped }" && vstacklet::backup::say "note: PostgreSQL role ${p%%: *} is not in the backup: ${p#*: }."; done <"${vsb_work}/skipped"
+			cat "${vsb_work}/skipped" >>"${part}/manifest"
+		fi
+	fi
+	i=0
 	for d in "${vsb_take_dirs[@]}"; do
 		i=$((i + 1))
 		vstacklet::backup::say "folder ${d} ..."
@@ -402,7 +495,7 @@ vstacklet::backup::take() {
 		rm -f "${vsb_work}/list-${i}"
 		printf 'dir %s %s %s\n' "${i}" "${d}" "${count}" >>"${part}/manifest" || vstacklet::backup::die "cannot write the manifest."
 	done
-	for p in /etc/vstacklet /etc/nginx /etc/php /etc/mysql /etc/iptables /etc/fail2ban /etc/ssh/sshd_config "${vsb_unit}.service" "${vsb_unit}.timer" /etc/varnish /etc/mail /etc/aliases /etc/systemd/system/varnish.service.d /etc/systemd/system/redis-server.service.d /etc/systemd/system/vsftpd.service.d /etc/sysctl.d/60-vstacklet-redis.conf /etc/pam.d/vstacklet-ftp /opt/phpmyadmin/config.inc.php; do
+	for p in /etc/vstacklet /etc/nginx /etc/php /etc/mysql /etc/iptables /etc/fail2ban /etc/ssh/sshd_config "${vsb_unit}.service" "${vsb_unit}.timer" /etc/varnish /etc/mail /etc/aliases /etc/systemd/system/varnish.service.d /etc/systemd/system/redis-server.service.d /etc/systemd/system/vsftpd.service.d /etc/sysctl.d/60-vstacklet-redis.conf /etc/pam.d/vstacklet-ftp /opt/phpmyadmin/config.inc.php /etc/postgresql /etc/postgresql-common/createcluster.d/vstacklet.conf; do
 		[[ -e ${p} ]] && cfg+=("${p#/}")
 	done
 	if ((${#cfg[@]})); then
@@ -434,14 +527,14 @@ vstacklet::backup::run() {
 	vstacklet::backup::key make
 	[[ -n ${vsb_newkey} ]] && vstacklet::backup::say "a new backup key was made: ${vsb_key}. Keep a copy of it away from this server: without it no backup can be restored."
 	[[ -n ${vsb_remote} ]] && vstacklet::backup::remote_ok
-	[[ ${vsb_dbs[0]-} == none ]] || vstacklet::backup::engine
+	if [[ ${vsb_dbs[0]-} != none ]]; then vstacklet::backup::engine; vstacklet::backup::pgengine; fi
 	vstacklet::backup::databases
 	vstacklet::backup::directories
-	((${#vsb_take_dbs[@]} + ${#vsb_take_dirs[@]})) || vstacklet::backup::die "nothing to back up: no database and no folder (by default every database and /var/www). Nothing was changed."
+	((${#vsb_take_dbs[@]} + ${#vsb_take_pgdbs[@]} + ${#vsb_take_dirs[@]})) || vstacklet::backup::die "nothing to back up: no database and no folder (by default every database and /var/www). Nothing was changed."
 	vstacklet::backup::take ""
 	stamp="${vsb_stamp}"
 	size="$(du -sh -- "${vsb_root}/${stamp}" | cut -f1)"
-	vstacklet::backup::say "backup ${stamp} written to ${vsb_root}/${stamp} (${size}): ${#vsb_take_dbs[@]} databases (${vsb_take_dbs[*]:-none}), ${#vsb_take_dirs[@]} folders (${vsb_take_dirs[*]:-none}) and the configuration, encrypted with ${vsb_key}."
+	vstacklet::backup::say "backup ${stamp} written to ${vsb_root}/${stamp} (${size}): ${#vsb_take_dbs[@]} databases (${vsb_take_dbs[*]:-none})${vsb_pg:+, ${#vsb_take_pgdbs[@]} PostgreSQL databases (${vsb_take_pgdbs[*]:-none})}, ${#vsb_take_dirs[@]} folders (${vsb_take_dirs[*]:-none}) and the configuration, encrypted with ${vsb_key}."
 	# @script-note: a failed copy to the remote still lets the local rotation run, so a remote that stays down does not fill the disk; the run then ends with an error
 	local rfail=0
 	if [[ -n ${vsb_remote} ]]; then vstacklet::backup::remote_copy "${stamp}" || rfail=1; fi
@@ -529,7 +622,64 @@ vstacklet::backup::load() {
 	local x y z
 	while read -r _ x y z; do [[ ${x} =~ ^[0-9]{1,4}$ && ${y} =~ ^[A-Za-z0-9_]{1,64}$ && ${z} =~ ^[0-9]{1,6}\ [a-z0-9_]{1,64}\ [a-z0-9_]{1,64}$ ]] || vstacklet::backup::die "the manifest of ${vsb_set} has a database line this vStacklet does not accept. Nothing was changed."; done < <(grep '^db ' "${vsb_man}")
 	while read -r _ x y z; do [[ ${x} =~ ^[0-9]{1,4}$ && ${z} =~ ^[0-9]+$ ]] || vstacklet::backup::die "the manifest of ${vsb_set} has a folder line this vStacklet does not accept. Nothing was changed."; vstacklet::backup::dirok "${y}" >/dev/null; done < <(grep '^dir ' "${vsb_man}")
+	while read -r _ x y z; do [[ ${x} =~ ^[0-9]{1,4}$ && ${y} =~ ^[A-Za-z0-9_]{1,63}$ && ${z} =~ ^[0-9]{1,6}\ [A-Za-z0-9_]{1,63}\ [A-Z0-9_]{1,20}\ [cib]\ [A-Za-z0-9_.@-]{1,64}\ [A-Za-z0-9_.@-]{1,64}\ [A-Za-z0-9_.@-]{1,64}$ ]] || vstacklet::backup::die "the manifest of ${vsb_set} has a PostgreSQL database line this vStacklet does not accept. Nothing was changed."; done < <(grep '^pgdb ' "${vsb_man}")
+	declare -g vsb_set_pg
+	vsb_set_pg="$(sed -n 's/^pg=\([0-9][0-9.]*\).*/\1/p' "${vsb_man}")"
 	vsb_rhost="$(sed -n 's/^rhost //p' "${vsb_man}")"
+}
+
+# @script-note: streams one encrypted file of the backup to stdout, decrypted only (a PostgreSQL dump, which pg_dump compressed itself)
+vstacklet::backup::raw() {
+	vstacklet::backup::open <"${vsb_root}/${vsb_set}/$1"
+}
+
+# @script-note: the CREATE DATABASE options for a PostgreSQL database from the backup: encoding, locale provider and locales ($1 to $5 as in the manifest), always from template0
+vstacklet::backup::pgcreate_opts() {
+	local o="TEMPLATE template0 ENCODING '$1' LC_COLLATE '$3' LC_CTYPE '$4'"
+	case "$2" in
+	c) o+=" LOCALE_PROVIDER libc" ;;
+	i) o+=" LOCALE_PROVIDER icu ICU_LOCALE '$5'" ;;
+	b) o+=" LOCALE_PROVIDER builtin BUILTIN_LOCALE '$5'" ;;
+	esac
+	printf '%s' "${o}"
+}
+
+# @script-note: loads PostgreSQL dump number $1 into a scratch database made with the backup's encoding and locales ($3 to $7), without its owners and grants (the scratch database is postgres's), in one transaction; compares its table count with $2 and drops it; vsb_why says why on failure
+vstacklet::backup::pgtrial() {
+	local got rid rc=0
+	vsb_why=""
+	rid="$(head -c 6 /dev/urandom | od -An -tx1 | tr -d ' \n')"
+	vsb_pg_scratch="vstacklet_check_${rid}"
+	if ! vstacklet::backup::pgsql "CREATE DATABASE \"${vsb_pg_scratch}\" $(vstacklet::backup::pgcreate_opts "$3" "$4" "$5" "$6" "$7");" >/dev/null 2>"${vsb_work}/load.err"; then
+		vsb_why="this server cannot make a database with its encoding $3 and locale $5 ($(head -n 1 "${vsb_work}/load.err" | cut -c1-160))"
+		rc=1
+	elif ! vstacklet::backup::raw "pg-$1.dump.gpg" | "${vsb_pg_bin}/pg_restore" --no-owner --no-acl --single-transaction -f - 2>"${vsb_work}/restore.err" | vstacklet::backup::pgload "${vsb_pg_scratch}" >/dev/null 2>"${vsb_work}/load.err"; then
+		vsb_why="it does not load: $(cat "${vsb_work}/restore.err" "${vsb_work}/load.err" | grep -E 'ERROR|error' | head -n 2 | sed 's/: .*LINE .*//' | tr '\n' ' ' | cut -c1-200)"
+		rc=1
+	else
+		got="$(vstacklet::backup::pgsql "SELECT COUNT(*) FROM pg_class c JOIN pg_namespace s ON s.oid = c.relnamespace WHERE c.relkind IN ('r', 'p') AND s.nspname NOT IN ('pg_catalog', 'information_schema') AND s.nspname NOT LIKE 'pg\_toast%';" "${vsb_pg_scratch}")"
+		[[ ${got} == "$2" ]] || { vsb_why="it loaded with ${got} tables, the backup took $2"; rc=1; }
+	fi
+	vstacklet::backup::pgsql "DROP DATABASE IF EXISTS \"${vsb_pg_scratch}\" WITH (FORCE);" >/dev/null || rc=1
+	vsb_pg_scratch=""
+	return "${rc}"
+}
+
+# @script-note: PostgreSQL scratch databases a check stopped by a kill left behind; dropped under the lock, where no check is running
+vstacklet::backup::pgscratch_sweep() {
+	local n
+	while IFS= read -r n; do
+		[[ ${n} =~ ^vstacklet_check_[0-9a-f]{12}$ ]] && vstacklet::backup::pgsql "DROP DATABASE IF EXISTS \"${n}\" WITH (FORCE);" >/dev/null
+	done < <(vstacklet::backup::pgsql "SELECT datname FROM pg_database WHERE datname LIKE 'vstacklet\_check\_%';")
+	return 0
+}
+
+# @script-note: true when the PostgreSQL major of version $1 is newer than that of $2 (a dump from a newer major may not load into an older one)
+vstacklet::backup::pgnewer() {
+	[[ $1 =~ ^([0-9]+) ]] || return 1
+	local a="${BASH_REMATCH[1]}"
+	[[ $2 =~ ^([0-9]+) ]] || return 1
+	((a > BASH_REMATCH[1]))
 }
 
 # @script-note: streams one encrypted, compressed file of the backup to stdout
@@ -609,6 +759,27 @@ vstacklet::backup::check() {
 			fails=$((fails + 1))
 		fi
 	fi
+	if grep -q '^pgdb ' "${vsb_man}"; then
+		vstacklet::backup::pgengine
+		if [[ -z ${vsb_pg} ]]; then
+			vstacklet::backup::say "fail: the backup holds PostgreSQL databases, but no PostgreSQL server is installed to load them into."
+			fails=$((fails + 1))
+		else
+			vstacklet::backup::pgscratch_sweep
+			vstacklet::backup::pgnewer "${vsb_set_pg}" "${vsb_pg_version}" && vstacklet::backup::say "note: the backup was taken on PostgreSQL ${vsb_set_pg}, a newer major than this server's ${vsb_pg_version}; a restore here is refused."
+			local owner enc prov coll ctype loc
+			while read -r _ i n t owner enc prov coll ctype loc; do
+				if vstacklet::backup::pgtrial "${i}" "${t}" "${enc}" "${prov}" "${coll}" "${ctype}" "${loc}"; then vstacklet::backup::say "ok: PostgreSQL database ${n} loads into a scratch database with all ${t} tables."; else vstacklet::backup::say "fail: PostgreSQL database ${n}: ${vsb_why}."; fails=$((fails + 1)); fi
+			done < <(grep '^pgdb ' "${vsb_man}")
+		fi
+		if acc="$(vstacklet::backup::cat pgroles.sql.gz.gpg)"; then
+			vstacklet::backup::say "ok: the PostgreSQL roles decrypt ($(grep -c '^DO ' <<<"${acc}") roles)."
+			grep '^pgskipped ' "${vsb_man}" | while IFS= read -r x; do x="${x#pgskipped }" && vstacklet::backup::say "note: PostgreSQL role ${x%%: *} is not in the backup: ${x#*: }."; done
+		else
+			vstacklet::backup::say "fail: the PostgreSQL roles do not decrypt."
+			fails=$((fails + 1))
+		fi
+	fi
 	while read -r _ i d count; do
 		if got="$(vstacklet::backup::cat "dir-${i}.tar.gz.gpg" | tar -tf - | wc -l)" && [[ ${got} == "${count}" ]]; then vstacklet::backup::say "ok: the archive of ${d} lists all ${count} entries."; else vstacklet::backup::say "fail: the archive of ${d} lists ${got:-no} entries, the backup took ${count}."; fails=$((fails + 1)); fi
 	done < <(grep '^dir ' "${vsb_man}")
@@ -633,11 +804,11 @@ vstacklet::backup::check() {
 
 ##################################################################################
 # @name: vstacklet::backup::restore
-# @description: `vstacklet --restore <time>` puts a backup back. It runs only on that flag, after checking the backup (SHA256SUMS, the key, every file decrypted whole) and what is installed (the same database server, not older than the one the backup was taken on; no folder that is, or holds, a mount point), and stops with nothing changed when they do not match. It shows its plan and goes ahead only on the word yes. Before any change it takes a backup of the same databases and folders as they are now, and loads every dump into a scratch database; then it replaces each database (dropped and loaded, with its own character set and collation), creates the accounts that are missing (existing accounts keep their passwords; the backup's grants on these databases are added to them), and replaces each folder (unpacked beside it, then swapped in). The configuration is unpacked to /root/vstacklet/restore-<time> for comparing and is never applied; the Nginx files that differ from it are listed. A stop after the first change names the backup of the state before.
+# @description: `vstacklet --restore <time>` puts a backup back. It runs only on that flag, after checking the backup (SHA256SUMS, the key, every file decrypted whole) and what is installed (the same database server, not older than the one the backup was taken on; for PostgreSQL databases, PostgreSQL of the same or a newer major, and each database's owner on the server or in the backup; no folder that is, or holds, a mount point), and stops with nothing changed when they do not match. It shows its plan and goes ahead only on the word yes. Before any change it takes a backup of the same databases and folders as they are now, and loads every dump into a scratch database; then it replaces each database (dropped and loaded, with its own character set and collation), creates the accounts that are missing (existing accounts keep their passwords; the backup's grants on these databases are added to them), creates the PostgreSQL roles that are missing (existing roles keep their passwords) and replaces each PostgreSQL database (dropped, created with its owner, encoding and locales, and loaded with its owners and grants in one transaction), and replaces each folder (unpacked beside it, then swapped in). The configuration is unpacked to /root/vstacklet/restore-<time> for comparing and is never applied; the Nginx files that differ from it are listed. A stop after the first change names the backup of the state before.
 ##################################################################################
 vstacklet::backup::restore() {
-	local - i n t d count confirm before after parent old cfgdir have="" cs co m diffs
-	local -a dbs=() dirs=()
+	local - i n t d count confirm before after parent old cfgdir have="" cs co m diffs pghave="" pgroles="" owner enc prov coll ctype loc
+	local -a dbs=() dirs=() pgdbs=()
 	set -o pipefail
 	vstacklet::backup::folders
 	vstacklet::backup::load
@@ -648,6 +819,7 @@ vstacklet::backup::restore() {
 	done
 	while read -r _ i n t cs co; do dbs+=("${i} ${n} ${t} ${cs} ${co}"); done < <(grep '^db ' "${vsb_man}")
 	while read -r _ i d count; do dirs+=("${i} ${d}"); done < <(grep '^dir ' "${vsb_man}")
+	while read -r _ i n t owner enc prov coll ctype loc; do pgdbs+=("${i} ${n} ${t} ${owner} ${enc} ${prov} ${coll} ${ctype} ${loc}"); done < <(grep '^pgdb ' "${vsb_man}")
 	# @script-note: the outer folder first, so a folder inside it is unpacked after it
 	mapfile -t dirs < <(printf '%s\n' "${dirs[@]}" | awk 'NF {print length($2), $0}' | sort -n | cut -d' ' -f2-)
 	vstacklet::backup::engine
@@ -657,6 +829,21 @@ vstacklet::backup::restore() {
 		if vstacklet::backup::newer "${vsb_set_version}" "${vsb_version}"; then vstacklet::backup::die "${vsb_set} was taken on ${vsb_set_engine} ${vsb_set_version%%-*}, newer than this server's ${vsb_version%%-*}; its dumps may use what this version lacks (a collation, for one). Restore it on a server with the same or a newer version. Nothing was changed."; fi
 		have="$(vstacklet::backup::sql 'SHOW DATABASES;')" || vstacklet::backup::die "cannot list the databases. Nothing was changed."
 		vstacklet::backup::scratch_sweep
+	fi
+	if ((${#pgdbs[@]})); then
+		vstacklet::backup::pgengine
+		[[ -n ${vsb_pg} ]] || vstacklet::backup::die "${vsb_set} holds PostgreSQL databases, and no PostgreSQL server is installed here; install it with vStacklet (-postgre) first. Nothing was changed."
+		if vstacklet::backup::pgnewer "${vsb_set_pg}" "${vsb_pg_version}"; then vstacklet::backup::die "${vsb_set} was taken on PostgreSQL ${vsb_set_pg}, a newer major than this server's ${vsb_pg_version}; its dumps may not load into it. Restore it on a server with the same or a newer major. Nothing was changed."; fi
+		pghave="$(vstacklet::backup::pgsql 'SELECT datname FROM pg_database ORDER BY 1;')" || vstacklet::backup::die "cannot list the PostgreSQL databases. Nothing was changed."
+		pgroles="$(vstacklet::backup::cat pgroles.sql.gz.gpg)" || vstacklet::backup::die "the PostgreSQL roles of ${vsb_set} do not decrypt. Nothing was changed."
+		# @script-note: each database is created with its owner, so the owner must be a role here or one the backup brings (a superuser is never in a backup)
+		for n in "${pgdbs[@]}"; do
+			read -r _ n _ owner _ <<<"${n}"
+			[[ ${owner} == postgres ]] && continue
+			[[ $(vstacklet::backup::pgsql "SELECT count(*) FROM pg_roles WHERE rolname = '${owner}';") == 1 ]] && continue
+			grep -qF -- "WHERE rolname = '${owner}')" <<<"${pgroles}" || vstacklet::backup::die "the PostgreSQL database ${n} belongs to the role ${owner}, which is not on this server and not in the backup (a superuser or replication role is never in a backup); create it first (runuser -u postgres -- createuser ${owner}), then restore again. Nothing was changed."
+		done
+		vstacklet::backup::pgscratch_sweep
 	fi
 	# @script-note: a folder swapped by rename carries a mount inside it along, and removing the old copy would reach into the mounted disk; such a folder is never restored in place
 	for d in "${dirs[@]}"; do
@@ -676,6 +863,11 @@ vstacklet::backup::restore() {
 		if grep -qxF -- "${n}" <<<"${have}"; then vstacklet::backup::say " - replace the database ${n} (its current tables are dropped)"; else vstacklet::backup::say " - create the database ${n}"; fi
 	done
 	((${#dbs[@]})) && vstacklet::backup::say " - create the database accounts in the backup that are missing here; existing accounts keep their passwords, and the backup's grants on these databases are added to them"
+	((${#pgdbs[@]})) && vstacklet::backup::say " - create the PostgreSQL roles in the backup that are missing here; existing roles keep their passwords"
+	for n in "${pgdbs[@]}"; do
+		read -r _ n _ <<<"${n}"
+		if grep -qxF -- "${n}" <<<"${pghave}"; then vstacklet::backup::say " - replace the PostgreSQL database ${n} (it is dropped, with every connection to it, and loaded again)"; else vstacklet::backup::say " - create the PostgreSQL database ${n}"; fi
+	done
 	for d in "${dirs[@]}"; do
 		d="${d#* }"
 		if [[ -e ${d} ]]; then vstacklet::backup::say " - replace the folder ${d} ($(du -sh -- "${d}" 2>/dev/null | cut -f1)) with the one in the backup"; else vstacklet::backup::say " - create the folder ${d}"; fi
@@ -687,13 +879,14 @@ vstacklet::backup::restore() {
 	[[ ${confirm} == yes ]] || vstacklet::backup::die "restore cancelled; nothing was changed."
 	trap '' SIGHUP
 	# @script-note: the backup before the restore: the same databases and folders, where they exist now; no rotation and no remote copy, so nothing is removed
-	vsb_take_dbs=() vsb_take_dirs=()
+	vsb_take_dbs=() vsb_take_dirs=() vsb_take_pgdbs=()
 	for n in "${dbs[@]}"; do read -r _ n _ <<<"${n}"; grep -qxF -- "${n}" <<<"${have}" && vsb_take_dbs+=("${n}"); done
+	for n in "${pgdbs[@]}"; do read -r _ n _ <<<"${n}"; grep -qxF -- "${n}" <<<"${pghave}" && vsb_take_pgdbs+=("${n}"); done
 	for d in "${dirs[@]}"; do [[ -d ${d#* } ]] && vsb_take_dirs+=("${d#* }"); done
 	local keep_set="${vsb_set}" keep_man
 	keep_man="$(cat "${vsb_man}")"
 	vstacklet::backup::cleanup
-	if ((${#vsb_take_dbs[@]} + ${#vsb_take_dirs[@]})); then
+	if ((${#vsb_take_dbs[@]} + ${#vsb_take_pgdbs[@]} + ${#vsb_take_dirs[@]})); then
 		vsb_remote=""
 		vstacklet::backup::key make
 		vstacklet::backup::take "before restoring ${keep_set}"
@@ -709,6 +902,11 @@ vstacklet::backup::restore() {
 		read -r i n t cs co <<<"${n}"
 		vstacklet::backup::trial "${i}" "${t}" "${cs}" "${co}" || vstacklet::backup::die "database ${n}: ${vsb_why}; nothing was restored."
 		vstacklet::backup::say "database ${n} loads into a scratch database."
+	done
+	for n in "${pgdbs[@]}"; do
+		read -r i n t owner enc prov coll ctype loc <<<"${n}"
+		vstacklet::backup::pgtrial "${i}" "${t}" "${enc}" "${prov}" "${coll}" "${ctype}" "${loc}" || vstacklet::backup::die "PostgreSQL database ${n}: ${vsb_why}; nothing was restored."
+		vstacklet::backup::say "PostgreSQL database ${n} loads into a scratch database."
 	done
 	vsb_pre="${pre}"
 	trap 'vstacklet::backup::die "stopped by a signal."' SIGINT SIGTERM
@@ -726,6 +924,21 @@ vstacklet::backup::restore() {
 		vstacklet::backup::say "database accounts: $((after - before)) created; existing accounts kept their passwords."
 		grep '^skipped ' "${vsb_man}" | while IFS= read -r m; do m="${m#skipped }" && vstacklet::backup::say "note: account ${m%%: *} was not in the backup: ${m#*: }."; done
 	fi
+	if ((${#pgdbs[@]})); then
+		before="$(vstacklet::backup::pgsql "SELECT count(*) FROM pg_roles;")"
+		# @script-note: an error here may quote a password hash, so only its first words are shown
+		vstacklet::backup::cat pgroles.sql.gz.gpg | vstacklet::backup::pgload postgres >/dev/null 2>"${vsb_work}/load.err" || vstacklet::backup::die "the PostgreSQL roles did not load ($(grep -oE 'ERROR: +[a-z ]{1,40}' "${vsb_work}/load.err" | head -n 1)); the databases above are restored."
+		after="$(vstacklet::backup::pgsql "SELECT count(*) FROM pg_roles;")"
+		vstacklet::backup::say "PostgreSQL roles: $((after - before)) created; existing roles kept their passwords."
+		grep '^pgskipped ' "${vsb_man}" | while IFS= read -r m; do m="${m#pgskipped }" && vstacklet::backup::say "note: PostgreSQL role ${m%%: *} was not in the backup: ${m#*: }."; done
+	fi
+	for n in "${pgdbs[@]}"; do
+		read -r i n t owner enc prov coll ctype loc <<<"${n}"
+		vstacklet::backup::say "PostgreSQL database ${n} ..."
+		vstacklet::backup::pgsql "DROP DATABASE IF EXISTS \"${n}\" WITH (FORCE);" >/dev/null || vstacklet::backup::die "cannot drop the PostgreSQL database ${n}."
+		vstacklet::backup::pgsql "CREATE DATABASE \"${n}\" OWNER \"${owner}\" $(vstacklet::backup::pgcreate_opts "${enc}" "${prov}" "${coll}" "${ctype}" "${loc}");" >/dev/null 2>"${vsb_work}/load.err" || vstacklet::backup::die "cannot create the PostgreSQL database ${n}: $(head -n 1 "${vsb_work}/load.err" | cut -c1-200)."
+		vstacklet::backup::raw "pg-${i}.dump.gpg" | "${vsb_pg_bin}/pg_restore" --single-transaction -f - 2>"${vsb_work}/restore.err" | vstacklet::backup::pgload "${n}" >/dev/null 2>"${vsb_work}/load.err" || vstacklet::backup::die "the PostgreSQL database ${n} did not load: $(cat "${vsb_work}/restore.err" "${vsb_work}/load.err" | grep -E 'ERROR|error' | head -n 2 | sed 's/: .*LINE .*//' | tr '\n' ' ' | cut -c1-200)."
+	done
 	for d in "${dirs[@]}"; do
 		i="${d%% *}" d="${d#* }"
 		vstacklet::backup::say "folder ${d} ..."
@@ -760,7 +973,7 @@ vstacklet::backup::restore() {
 	fi
 	vsb_pre=""
 	vstacklet::backup::cleanup
-	vstacklet::backup::say "${vsb_set} restored: ${#dbs[@]} databases and ${#dirs[@]} folders.${pre:+ The state before the restore is backup ${pre}.}"
+	vstacklet::backup::say "${vsb_set} restored: ${#dbs[@]} databases, ${#pgdbs[@]} PostgreSQL databases and ${#dirs[@]} folders.${pre:+ The state before the restore is backup ${pre}.}"
 }
 
 ##################################################################################
@@ -781,10 +994,10 @@ vstacklet::backup::schedule() {
 	vstacklet::backup::key make
 	[[ -n ${vsb_newkey} ]] && vstacklet::backup::say "a new backup key was made: ${vsb_key}. Keep a copy of it away from this server: without it no backup can be restored."
 	[[ -n ${vsb_remote} ]] && vstacklet::backup::remote_ok
-	[[ ${vsb_dbs[0]-} == none ]] || vstacklet::backup::engine
+	if [[ ${vsb_dbs[0]-} != none ]]; then vstacklet::backup::engine; vstacklet::backup::pgengine; fi
 	vstacklet::backup::databases
 	vstacklet::backup::directories
-	((${#vsb_take_dbs[@]} + ${#vsb_take_dirs[@]})) || vstacklet::backup::die "nothing to back up: no database and no folder. Nothing was changed."
+	((${#vsb_take_dbs[@]} + ${#vsb_take_pgdbs[@]} + ${#vsb_take_dirs[@]})) || vstacklet::backup::die "nothing to back up: no database and no folder. Nothing was changed."
 	for x in "${vsb_dbs[@]}"; do a+=(--backup-db "${x}"); done
 	for x in "${vsb_dirs[@]}"; do a+=(--backup-dir "${x}"); done
 	a+=(--backup-keep "${vsb_keep:-7}")
@@ -793,7 +1006,7 @@ vstacklet::backup::schedule() {
 	# @script-note: every value in the unit was checked against a strict pattern (no spaces, quotes, % or $), so systemd reads each as one word
 	(
 		umask 022
-		printf '%s\n' "# Written by vStacklet (vstacklet --backup-schedule); remove with vstacklet --backup-schedule off" "[Unit]" "Description=vStacklet backup" "After=network-online.target mariadb.service mysql.service" "Wants=network-online.target" "" "[Service]" "Type=oneshot" "Environment=HOME=/root" "ExecStart=${cmd[*]}" "UMask=0077" "Nice=10" "IOSchedulingClass=idle" "NoNewPrivileges=yes" "PrivateTmp=yes" >"${vsb_unit}.service.new" &&
+		printf '%s\n' "# Written by vStacklet (vstacklet --backup-schedule); remove with vstacklet --backup-schedule off" "[Unit]" "Description=vStacklet backup" "After=network-online.target mariadb.service mysql.service postgresql.service" "Wants=network-online.target" "" "[Service]" "Type=oneshot" "Environment=HOME=/root" "ExecStart=${cmd[*]}" "UMask=0077" "Nice=10" "IOSchedulingClass=idle" "NoNewPrivileges=yes" "PrivateTmp=yes" >"${vsb_unit}.service.new" &&
 			printf '%s\n' "# Written by vStacklet (vstacklet --backup-schedule); remove with vstacklet --backup-schedule off" "[Unit]" "Description=vStacklet backup every day at ${vsb_time}" "" "[Timer]" "OnCalendar=*-*-* ${vsb_time}:00" "Persistent=true" "" "[Install]" "WantedBy=timers.target" >"${vsb_unit}.timer.new" &&
 			mv -f "${vsb_unit}.service.new" "${vsb_unit}.service" && mv -f "${vsb_unit}.timer.new" "${vsb_unit}.timer"
 	) || { rm -f "${vsb_unit}.service.new" "${vsb_unit}.timer.new"; vstacklet::backup::die "cannot write the backup schedule."; }

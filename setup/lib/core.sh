@@ -156,14 +156,6 @@ vstacklet::error::display() {
 		47) error="failed to write /root/.my.cnf." ;;
 		48) error="failed to create the MySQL admin account." ;;
 		49) error="failed to grant the MySQL admin account its privileges." ;;
-		# vstacklet::postgresql::install (31)
-		51) error="failed to install PostgreSQL dependencies." ;;
-		52) error="could not switch to /etc/postgresql/${postgre_version}/main directory." ;;
-		53) error="failed to set PostgreSQL password." ;;
-		54) error="failed to create PostgreSQL user." ;;
-		55) error="failed to grant PostgreSQL user privileges." ;;
-		56) error="failed to edit /etc/postgresql/${postgre_version}/main/postgresql.conf file." ;;
-		57) error="failed to edit /etc/postgresql/${postgre_version}/main/pg_hba.conf file." ;;
 		# vstacklet::wordpress::install (36)
 		96) error="failed to download WordPress." ;;
 		97) error="failed to extract WordPress." ;;

@@ -55,7 +55,7 @@ check "a release change is refused, naming both releases by number" "recorded on
 check "the refusal lists the vendor files the install added" "vstacklet-nginx.sources" "${out}"
 check "the refusal lists the install options" "the install options:  -nginx -php 8.4" "${out}"
 check "the refusal changes nothing and never runs the rollback" "rc=1" "${out}"
-# the option reader: -e without -d or -sendmail, and the TLS options without -d, are refused before any change; -sendmail needs -e, -sendmailP needs -sendmail, -redisPw and -redisP need -redis, -redisPw takes a file path, -varnishP needs -varnish, -varnish needs -nginx and keeps 8080 and the ports below 1024 from -varnishP, and -e takes single dots only
+# the option reader: -e without -d or -sendmail, and the TLS options without -d, are refused before any change; -sendmail needs -e, -sendmailP needs -sendmail, -redisPw and -redisP need -redis, -redisPw takes a file path, -varnishP needs -varnish, -varnish needs -nginx and keeps 8080 and the ports below 1024 from -varnishP, and -e takes single dots only; -postgreU, -postgrePw and -postgreP need -postgre, -postgrePw needs -postgreU and a file path, -postgreP is 1024 or more, -postgreU is not postgres or pg_, and -wp with -postgre alone is refused
 args_run() {
 	(
 		vstacklet::shell::text::error() { printf 'ERROR %s\n' "$*"; }
@@ -86,6 +86,16 @@ check "-redisP without -redis is refused" "ERROR -redisPw and -redisP set up Red
 check "-redisPw with a password, not a file path, is refused" "ERROR option '-redisPw' takes the path of a file holding the password" "$(args_run -nginx -redis -redisPw 'secretvalue1')"
 check "-redisP below 1024 is refused" "ERROR option '-redisP': Redis runs as its own account and cannot listen on a port below 1024" "$(args_run -nginx -redis -redisP 637)"
 check "-redisP on the MariaDB port is refused" "ERROR port 3306 is set for both mariadb_port and redis_port; each service needs its own port." "$(args_run -nginx -mariadb -redis -redisP 3306)"
+check "-postgreU without -postgre is refused" "ERROR -postgreU, -postgrePw and -postgreP set up PostgreSQL; add -postgre, or leave them out. Nothing was changed."$'\n'"rc=1" "$(args_run -nginx -postgreU pgadmin)"
+check "-postgreP without -postgre is refused" "ERROR -postgreU, -postgrePw and -postgreP set up PostgreSQL; add -postgre, or leave them out. Nothing was changed."$'\n'"rc=1" "$(args_run -nginx -postgreP 5433)"
+check "-postgrePw without -postgreU is refused" "ERROR -postgrePw names the file holding the admin role's password; name the role with -postgreU. Nothing was changed."$'\n'"rc=1" "$(args_run -nginx -postgre -postgrePw /root/postgresql-admin.pw)"
+check "-postgrePw with a password, not a file path, is refused" "ERROR option '-postgrePw' takes the path of a file holding the password" "$(args_run -nginx -postgre -postgreU pgadmin -postgrePw 'secretvalue1')"
+check "-postgreP below 1024 is refused" "ERROR option '-postgreP': PostgreSQL runs as its own account and cannot listen on a port below 1024; choose a port from 1024 to 65535 (default 5432). Nothing was changed."$'\n'"rc=1" "$(args_run -nginx -postgre -postgreP 543)"
+check "-postgreU postgres is refused" "ERROR option '-postgreU': the admin role cannot be 'postgres'" "$(args_run -nginx -postgre -postgreU postgres)"
+check "-postgreU with the pg_ prefix is refused" "ERROR option '-postgreU': the admin role cannot be 'pg_admin'" "$(args_run -nginx -postgre -postgreU pg_admin)"
+check "-wp with -postgre alone is refused" "ERROR WordPress needs MariaDB or MySQL, and does not use PostgreSQL; add -mariadb or -mysql (PostgreSQL can stay beside it). Nothing was changed."$'\n'"rc=1" "$(args_run -nginx -postgre -wp)"
+check "-postgreP on the MariaDB port is refused" "ERROR port 3306 is set for both mariadb_port and postgresql_port; each service needs its own port." "$(args_run -nginx -mariadb -postgre -postgreP 3306)"
+check "-redisP on PostgreSQL's default port is refused" "ERROR port 5432 is set for both postgresql_port and redis_port; each service needs its own port." "$(args_run -nginx -postgre -redis -redisP 5432)"
 check "-e with two dots in a row is refused" "ERROR option '-e': 'a..b@example.com' is not a valid email address."$'\n'"rc=1" "$(args_run -nginx -sendmail -e 'a..b@example.com')"
 # the installer's gate names a vStacklet 3.x server (its install record or log folder, no /etc/vstacklet, no 4.0 install record) instead of saying "rebuild the server"
 is_v3() {

@@ -8,7 +8,7 @@
 # @return_code: 1 - the record could not be written; nothing was changed.
 ################################################################################
 vstacklet::rollback::paths() {
-	printf '%s\n' /etc/vstacklet /etc/nginx /etc/nginx-pre-vstacklet /etc/systemd/system/nginx.service.d /etc/php /etc/mysql /var/lib/mysql /var/lib/mysql-files /var/lib/mysql-keyring /var/log/mysql /etc/varnish /var/lib/varnish /var/log/varnish /etc/systemd/system/varnish.service.d /etc/redis /var/lib/redis /var/log/redis /etc/systemd/system/redis-server.service.d /etc/sysctl.d/60-vstacklet-redis.conf /etc/postgresql /var/lib/postgresql /etc/phpmyadmin /usr/share/phpmyadmin /opt/phpmyadmin /var/lib/phpmyadmin /etc/iptables /etc/fail2ban /var/lib/fail2ban /etc/vsftpd.conf /etc/vsftpd.chroot_list /etc/vsftpd /etc/systemd/system/vsftpd.service.d /etc/pam.d/vstacklet-ftp /var/log/vsftpd.log /root/vstacklet-ftp.pw /srv/ftp /run/vsftpd /etc/mail /var/spool/mqueue /var/spool/mqueue-client /var/lib/sendmail /etc/aliases /etc/mailname /var/log/mail.log /var/log/mail.err /var/log/mail.warn /etc/aliases.vstacklet /root/.my.cnf /root/.acme.sh /root/acme.sh /usr/local/bin/wp /var/www /usr/share/keyrings/nginx-archive-keyring.gpg /usr/share/keyrings/redis-archive-keyring.gpg
+	printf '%s\n' /etc/vstacklet /etc/nginx /etc/nginx-pre-vstacklet /etc/systemd/system/nginx.service.d /etc/php /etc/mysql /var/lib/mysql /var/lib/mysql-files /var/lib/mysql-keyring /var/log/mysql /etc/varnish /var/lib/varnish /var/log/varnish /etc/systemd/system/varnish.service.d /etc/redis /var/lib/redis /var/log/redis /etc/systemd/system/redis-server.service.d /etc/sysctl.d/60-vstacklet-redis.conf /etc/postgresql /etc/postgresql-common /var/lib/postgresql /var/log/postgresql /run/postgresql /root/.pgpass /etc/phpmyadmin /usr/share/phpmyadmin /opt/phpmyadmin /var/lib/phpmyadmin /etc/iptables /etc/fail2ban /var/lib/fail2ban /etc/vsftpd.conf /etc/vsftpd.chroot_list /etc/vsftpd /etc/systemd/system/vsftpd.service.d /etc/pam.d/vstacklet-ftp /var/log/vsftpd.log /root/vstacklet-ftp.pw /srv/ftp /run/vsftpd /etc/mail /var/spool/mqueue /var/spool/mqueue-client /var/lib/sendmail /etc/aliases /etc/mailname /var/log/mail.log /var/log/mail.err /var/log/mail.warn /etc/aliases.vstacklet /root/.my.cnf /root/.acme.sh /root/acme.sh /usr/local/bin/wp /var/www /usr/share/keyrings/nginx-archive-keyring.gpg /usr/share/keyrings/redis-archive-keyring.gpg
 }
 
 vstacklet::rollback::files() {
@@ -280,6 +280,15 @@ vstacklet::rollback::plan() {
 		p="$(sed -n 's/^overcommit=//p' /etc/vstacklet/redis/state | head -n 1)"
 		[[ ${p} =~ ^[0-2]$ && -e /etc/sysctl.d/60-vstacklet-redis.conf ]] && rb_redis_oc="${p}"
 	fi
+	# @script-note: -postgre: the PostgreSQL packages add the system user and group postgres, and their purge keeps both; each counts as the package's only when -postgre's state file says it was absent before (the gate refuses them) and the user is still a system account with PostgreSQL's home
+	declare -g rb_pg_uid="" rb_pg_group=""
+	if [[ -f /etc/vstacklet/postgresql/state && ! -L /etc/vstacklet/postgresql/state ]]; then
+		if grep -qx 'postgres_user=absent' /etc/vstacklet/postgresql/state; then
+			u="$(getent passwd postgres | cut -d: -f3,6)"
+			[[ ${u%%:*} =~ ^[0-9]+$ && ${u#*:} == /var/lib/postgresql ]] && ((${u%%:*} < 1000)) && rb_pg_uid="${u%%:*}"
+		fi
+		grep -qx 'postgres_group=absent' /etc/vstacklet/postgresql/state && rb_pg_group="1"
+	fi
 	local -a cand=() need=()
 	mapfile -t added < <(comm -13 <(sort -u "${b}/packages") <(vstacklet::rollback::installed))
 	for p in "${added[@]}"; do
@@ -357,6 +366,7 @@ vstacklet::rollback::plan() {
 	[[ -n ${rb_ftp_uid} ]] && vstacklet::shell::text::white " - remove the system user ftp (and its group), which the vsftpd package added for -ftp, if removing the package leaves it"
 	((${#rb_vn_users[@]})) && vstacklet::shell::text::white " - remove the system users varnish, vcache and varnishlog and the group varnish, which the Varnish package added for -varnish and its removal keeps"
 	[[ -n ${rb_redis_uid}${rb_redis_group} ]] && vstacklet::shell::text::white " - remove the system user and group redis, which the Redis package added for -redis, if removing the package leaves them"
+	[[ -n ${rb_pg_uid}${rb_pg_group} ]] && vstacklet::shell::text::white " - remove the system user and group postgres, which the PostgreSQL packages added for -postgre, if removing the packages leaves them"
 	[[ -n ${rb_redis_oc} ]] && vstacklet::shell::text::white " - put the kernel's vm.overcommit_memory back to ${rb_redis_oc}, its value before -redis"
 	((${#rb_sm_users[@]})) && vstacklet::shell::text::white " - remove the system users smmta and smmsp (and their groups), which the sendmail package added for -sendmail, if removing the package leaves them"
 	for p in "${rb_paths[@]}"; do
@@ -386,7 +396,7 @@ vstacklet::rollback::restore() {
 	# @script-note: -pma's user and pool, taken once from the plan: the state file goes with /etc/vstacklet below, and later plans are recomputed
 	local pma_user="${rb_pma_user-}" pma_uid="${rb_pma_uid-}" pma_pool="${rb_pma_pool-}" ftp_uid="${rb_ftp_uid-}" ftp_group="${rb_ftp_group-}"
 	local -a sm_users=("${rb_sm_users[@]}")
-	local redis_uid="${rb_redis_uid-}" redis_group="${rb_redis_group-}" redis_oc="${rb_redis_oc-}"
+	local redis_uid="${rb_redis_uid-}" redis_group="${rb_redis_group-}" redis_oc="${rb_redis_oc-}" pg_uid="${rb_pg_uid-}" pg_group="${rb_pg_group-}"
 	local -a vn_users=("${rb_vn_users[@]}")
 	local vn_group="${rb_vn_group-}"
 	vstacklet::shell::text::white "finishing any interrupted package operation ..."
@@ -567,6 +577,13 @@ vstacklet::rollback::restore() {
 	fi
 	if [[ -n ${redis_group} ]] && getent group redis >/dev/null 2>&1 && [[ -z $(getent group redis | cut -d: -f4) ]]; then
 		if groupdel redis >/dev/null 2>&1; then vstacklet::shell::text::white " - the group redis removed"; else rc=1 && vstacklet::shell::text::warning "could not remove the group redis; remove it with: groupdel redis"; fi
+	fi
+	# @script-note: after the purge, which keeps the user and group postgres on the tested releases; removing the user takes it out of ssl-cert too
+	if [[ -n ${pg_uid} && $(getent passwd postgres | cut -d: -f3) == "${pg_uid}" ]]; then
+		if userdel postgres >/dev/null 2>&1; then vstacklet::shell::text::white " - the system user postgres removed"; else rc=1 && vstacklet::shell::text::warning "could not remove the system user postgres; remove it with: userdel postgres"; fi
+	fi
+	if [[ -n ${pg_group} ]] && getent group postgres >/dev/null 2>&1 && [[ -z $(getent group postgres | cut -d: -f4) ]]; then
+		if groupdel postgres >/dev/null 2>&1; then vstacklet::shell::text::white " - the group postgres removed"; else rc=1 && vstacklet::shell::text::warning "could not remove the group postgres; remove it with: groupdel postgres"; fi
 	fi
 	# @script-note: -redis's sysctl file went with the recorded paths; the running kernel keeps the value until it is set back
 	if [[ -n ${redis_oc} ]]; then

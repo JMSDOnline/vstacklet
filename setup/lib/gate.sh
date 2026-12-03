@@ -131,6 +131,8 @@ vstacklet::gate::install() {
 	[[ -n ${redis-} ]] && vstacklet::redis::gate
 	# @script-note: -varnish: Varnish, its accounts, folders or loopback ports already on the server stop the install here; then the notice, read before the owner's go
 	[[ -n ${varnish-} ]] && vstacklet::varnish::gate
+	# @script-note: -postgre: a PostgreSQL server, its account, folders or port, or vStacklet's PostgreSQL files already on the server stop the install here; then the notice, read before the owner's go
+	[[ -n ${postgresql-} ]] && vstacklet::postgre::gate
 	local t why
 	for t in gpg curl; do
 		command -v "${t}" >/dev/null 2>&1 || vstacklet::gate::refuse "${t} is not installed on this server; install it with apt-get install ${t}, then run vstacklet again."
