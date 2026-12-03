@@ -55,7 +55,7 @@ check "a release change is refused, naming both releases by number" "recorded on
 check "the refusal lists the vendor files the install added" "vstacklet-nginx.sources" "${out}"
 check "the refusal lists the install options" "the install options:  -nginx -php 8.4" "${out}"
 check "the refusal changes nothing and never runs the rollback" "rc=1" "${out}"
-# the option reader: -e and --email without -d are refused before any change (they set up the Let's Encrypt certificate -d asks for)
+# the option reader: -e without -d or -sendmail, and the TLS options without -d, are refused before any change; -sendmail needs -e, -sendmailP needs -sendmail, and -e takes single dots only
 args_run() {
 	(
 		vstacklet::shell::text::error() { printf 'ERROR %s\n' "$*"; }
@@ -72,6 +72,9 @@ args_run() {
 check "-e without -d is refused" "ERROR -e gives Let's Encrypt (with -d) and sendmail (with -sendmail) your address; add -d with the site's name or -sendmail, or leave it out. Nothing was changed."$'\n'"rc=1" "$(args_run -e 'owner@example.com' -nginx)"
 check "--email without -d is refused" "ERROR -e gives Let's Encrypt (with -d) and sendmail (with -sendmail) your address; add -d with the site's name or -sendmail, or leave it out. Nothing was changed."$'\n'"rc=1" "$(args_run --email 'owner@example.com')"
 check "--tls-staging without -d is refused" "ERROR --dns, --dns-proxied and --tls-staging set up the Let's Encrypt certificate; add -d with the site's name, or leave them out. Nothing was changed."$'\n'"rc=1" "$(args_run --tls-staging -nginx)"
+check "-sendmail without -e is refused" "ERROR -sendmail sends mail for root to the address -e names; add -e with your address (for example -e you@example.com). Nothing was changed."$'\n'"rc=1" "$(args_run -nginx -sendmail)"
+check "-sendmailP without -sendmail is refused" "ERROR -sendmailP sets sendmail's submission port; add -sendmail, or leave it out. Nothing was changed."$'\n'"rc=1" "$(args_run -nginx -sendmailP 2587)"
+check "-e with two dots in a row is refused" "ERROR option '-e': 'a..b@example.com' is not a valid email address."$'\n'"rc=1" "$(args_run -nginx -sendmail -e 'a..b@example.com')"
 # the installer's gate names a vStacklet 3.x server (its install record or log folder, no /etc/vstacklet, no 4.0 install record) instead of saying "rebuild the server"
 is_v3() {
 	# shellcheck source=/dev/null

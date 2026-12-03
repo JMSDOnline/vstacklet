@@ -80,7 +80,7 @@ vstacklet::args::process() {
 	# it is stored. Numbers are checked as text before any integer assignment, so a value is never evaluated as
 	# arithmetic (bash evaluates the value of an integer variable, which can run commands).
 	# @script-note: the database accounts and their passwords come from the options only, never from the caller's environment
-	unset -v mariadb_user mariadb_password mariadb_password_file mariadb_port mysql_user mysql_password mysql_password_file mysql_port ftp ftp_user ftp_password ftp_password_file ftp_port sendmail sendmail_port email
+	unset -v mariadb_user mariadb_password mariadb_password_file mariadb_port mysql_user mysql_password mysql_password_file mysql_port ftp ftp_user ftp_password ftp_password_file ftp_port sendmail sendmail_port email domain hostname
 	while [[ $# -gt 0 ]]; do
 		case "${1}" in
 		-V | --version)

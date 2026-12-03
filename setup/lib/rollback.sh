@@ -8,7 +8,7 @@
 # @return_code: 1 - the record could not be written; nothing was changed.
 ################################################################################
 vstacklet::rollback::paths() {
-	printf '%s\n' /etc/vstacklet /etc/nginx /etc/nginx-pre-vstacklet /etc/systemd/system/nginx.service.d /etc/php /etc/mysql /var/lib/mysql /var/lib/mysql-files /var/lib/mysql-keyring /var/log/mysql /etc/varnish /etc/redis /var/lib/redis /etc/postgresql /var/lib/postgresql /etc/phpmyadmin /usr/share/phpmyadmin /opt/phpmyadmin /var/lib/phpmyadmin /etc/iptables /etc/fail2ban /var/lib/fail2ban /etc/vsftpd.conf /etc/vsftpd.chroot_list /etc/vsftpd /etc/systemd/system/vsftpd.service.d /etc/pam.d/vstacklet-ftp /var/log/vsftpd.log /root/vstacklet-ftp.pw /srv/ftp /run/vsftpd /etc/mail /var/spool/mqueue /var/spool/mqueue-client /var/lib/sendmail /etc/aliases /etc/mailname /var/log/mail.log /var/log/mail.err /var/log/mail.warn /root/.my.cnf /root/.acme.sh /root/acme.sh /usr/local/bin/wp /var/www /usr/share/keyrings/nginx-archive-keyring.gpg /usr/share/keyrings/redis-archive-keyring.gpg
+	printf '%s\n' /etc/vstacklet /etc/nginx /etc/nginx-pre-vstacklet /etc/systemd/system/nginx.service.d /etc/php /etc/mysql /var/lib/mysql /var/lib/mysql-files /var/lib/mysql-keyring /var/log/mysql /etc/varnish /etc/redis /var/lib/redis /etc/postgresql /var/lib/postgresql /etc/phpmyadmin /usr/share/phpmyadmin /opt/phpmyadmin /var/lib/phpmyadmin /etc/iptables /etc/fail2ban /var/lib/fail2ban /etc/vsftpd.conf /etc/vsftpd.chroot_list /etc/vsftpd /etc/systemd/system/vsftpd.service.d /etc/pam.d/vstacklet-ftp /var/log/vsftpd.log /root/vstacklet-ftp.pw /srv/ftp /run/vsftpd /etc/mail /var/spool/mqueue /var/spool/mqueue-client /var/lib/sendmail /etc/aliases /etc/mailname /var/log/mail.log /var/log/mail.err /var/log/mail.warn /etc/aliases.vstacklet /root/.my.cnf /root/.acme.sh /root/acme.sh /usr/local/bin/wp /var/www /usr/share/keyrings/nginx-archive-keyring.gpg /usr/share/keyrings/redis-archive-keyring.gpg
 }
 
 vstacklet::rollback::files() {
@@ -339,7 +339,7 @@ vstacklet::rollback::plan() {
 		/var/lib/mysql | /var/lib/postgresql) vstacklet::shell::text::warning " - delete ${p} (${size:-?}): every database on this server" ;;
 		/var/www) vstacklet::shell::text::warning " - delete ${p} (${size:-?}): every site and file under it" ;;
 		/root/.acme.sh) vstacklet::shell::text::white " - delete ${p} (${size:-?}): acme.sh, its Let's Encrypt account and any Cloudflare token saved for renewals; its renewal line goes with root's crontab, and the certificate in /etc/nginx/ssl with Nginx (it stays valid until it expires)" ;;
-		/var/log/vsftpd.log) vstacklet::shell::text::white " - delete ${p} (${size:-?}) and its rotated copies" ;;
+		/var/log/vsftpd.log | /var/log/mail.log | /var/log/mail.err | /var/log/mail.warn) vstacklet::shell::text::white " - delete ${p} (${size:-?}) and its rotated copies" ;;
 		*) vstacklet::shell::text::white " - delete ${p} (${size:-?})" ;;
 		esac
 	done
