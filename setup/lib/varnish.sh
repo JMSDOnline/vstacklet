@@ -110,13 +110,16 @@ vstacklet::varnish::prepare() {
 		'' \
 		'sub vcl_backend_response {' \
 		'	# pages are kept apart by the scheme the visitor used (nginx sets X-Forwarded-Proto), so a redirect from http is never served for https; one PURGE removes both' \
-		'	# a page that varies on everything is left as it is, so the built-in rules (which run after this) still keep it out of the cache' \
-		'	if (beresp.http.Vary != "*") {' \
-		'		if (beresp.http.Vary) {' \
-		'			set beresp.http.Vary = beresp.http.Vary + ", X-Forwarded-Proto";' \
-		'		} else {' \
-		'			set beresp.http.Vary = "X-Forwarded-Proto";' \
-		'		}' \
+		'	# a page that varies on everything is never kept, also when nginx has added Accept-Encoding to its Vary (as gzip does)' \
+		'	if (beresp.http.Vary ~ "(^|,)\s*\*\s*(,|$)") {' \
+		'		set beresp.uncacheable = true;' \
+		'		set beresp.ttl = 120s;' \
+		'		return (deliver);' \
+		'	}' \
+		'	if (beresp.http.Vary) {' \
+		'		set beresp.http.Vary = beresp.http.Vary + ", X-Forwarded-Proto";' \
+		'	} else {' \
+		'		set beresp.http.Vary = "X-Forwarded-Proto";' \
 		'	}' \
 		'}' >"${VSTACKLET_VARNISH_VCL}" || vstacklet::varnish::fail "could not write ${VSTACKLET_VARNISH_VCL}"
 	chmod 0644 "${VSTACKLET_VARNISH_VCL}" || vstacklet::varnish::fail "could not set the mode of ${VSTACKLET_VARNISH_VCL}"
