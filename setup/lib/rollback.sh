@@ -288,13 +288,15 @@ vstacklet::rollback::plan() {
 		[[ ${p} =~ ^[0-2]$ ]] && { [[ -e /etc/sysctl.d/60-vstacklet-redis.conf || $(sysctl -n vm.overcommit_memory 2>/dev/null) != "${p}" ]]; } && rb_redis_oc="${p}"
 	fi
 	# @script-note: -mariadb and -mysql: their packages add the system user and group mysql, and their removal keeps both; each counts as the package's only when the database state file says it was absent before and the user is still a system account with no home (/nonexistent)
-	declare -g rb_db_uid="" rb_db_group=""
+	declare -g rb_db_uid="" rb_db_group="" rb_db_keepgid=""
 	if [[ -f /etc/vstacklet/database/state && ! -L /etc/vstacklet/database/state ]]; then
 		if grep -qx 'mysql_user=absent' /etc/vstacklet/database/state; then
 			u="$(getent passwd mysql | cut -d: -f3,6)"
 			[[ ${u%%:*} =~ ^[0-9]+$ && ${u#*:} == /nonexistent ]] && ((${u%%:*} < 1000)) && rb_db_uid="${u%%:*}"
 		fi
 		grep -qx 'mysql_group=absent' /etc/vstacklet/database/state && rb_db_group="1"
+		# @script-note: the gid of an owner's mysql group from before, to put it back if userdel takes it with the user
+		if grep -qx 'mysql_group=present' /etc/vstacklet/database/state; then p="$(getent group mysql | cut -d: -f3)"; [[ ${p} =~ ^[0-9]+$ ]] && rb_db_keepgid="${p}"; fi
 	fi
 	# @script-note: -postgre: the PostgreSQL packages add the system user and group postgres, and their purge keeps both; each counts as the package's only when -postgre's state file says it was absent before (the gate refuses them) and the user is still a system account with PostgreSQL's home
 	declare -g rb_pg_uid="" rb_pg_group=""
@@ -383,7 +385,11 @@ vstacklet::rollback::plan() {
 	[[ -n ${rb_ftp_uid} ]] && vstacklet::shell::text::white " - remove the system user ftp (and its group), which the vsftpd package added for -ftp, if removing the package leaves it"
 	((${#rb_vn_users[@]})) && vstacklet::shell::text::white " - remove the system users varnish, vcache and varnishlog and the group varnish, which the Varnish package added for -varnish and its removal keeps"
 	[[ -n ${rb_redis_uid}${rb_redis_group} ]] && vstacklet::shell::text::white " - remove the system user and group redis, which the Redis package added for -redis, if removing the package leaves them"
-	[[ -n ${rb_db_uid}${rb_db_group} ]] && vstacklet::shell::text::white " - remove the system user and group mysql, which the MariaDB or MySQL packages added and their removal keeps"
+	if [[ -n ${rb_db_keepgid} ]]; then
+		[[ -n ${rb_db_uid} ]] && vstacklet::shell::text::white " - remove the system user mysql, which the MariaDB or MySQL packages added and their removal keeps; the mysql group that was here before stays"
+	elif [[ -n ${rb_db_uid}${rb_db_group} ]]; then
+		vstacklet::shell::text::white " - remove the system user and group mysql, which the MariaDB or MySQL packages added and their removal keeps"
+	fi
 	[[ -n ${rb_pg_uid}${rb_pg_group} ]] && vstacklet::shell::text::white " - remove the system user and group postgres, which the PostgreSQL packages added for -postgre, if removing the packages leaves them"
 	[[ -n ${rb_redis_oc} ]] && vstacklet::shell::text::white " - put the kernel's vm.overcommit_memory back to ${rb_redis_oc}, its value before -redis (it is $(sysctl -n vm.overcommit_memory 2>/dev/null) now)"
 	((${#rb_sm_users[@]})) && vstacklet::shell::text::white " - remove the system users smmta and smmsp (and their groups), which the sendmail package added for -sendmail, if removing the package leaves them"
@@ -415,7 +421,7 @@ vstacklet::rollback::restore() {
 	local ic_php="${rb_ic_php-}" ic_ini="" ic_link=""
 	local pma_user="${rb_pma_user-}" pma_uid="${rb_pma_uid-}" pma_pool="${rb_pma_pool-}" ftp_uid="${rb_ftp_uid-}" ftp_group="${rb_ftp_group-}"
 	local -a sm_users=("${rb_sm_users[@]}")
-	local redis_uid="${rb_redis_uid-}" redis_group="${rb_redis_group-}" redis_oc="${rb_redis_oc-}" pg_uid="${rb_pg_uid-}" pg_group="${rb_pg_group-}" db_uid="${rb_db_uid-}" db_group="${rb_db_group-}"
+	local redis_uid="${rb_redis_uid-}" redis_group="${rb_redis_group-}" redis_oc="${rb_redis_oc-}" pg_uid="${rb_pg_uid-}" pg_group="${rb_pg_group-}" db_uid="${rb_db_uid-}" db_group="${rb_db_group-}" db_keepgid="${rb_db_keepgid-}"
 	local -a vn_users=("${rb_vn_users[@]}")
 	local vn_group="${rb_vn_group-}"
 	vstacklet::shell::text::white "finishing any interrupted package operation ..."
@@ -626,8 +632,11 @@ vstacklet::rollback::restore() {
 		fi
 		# @script-note: after the purge, which keeps the user and group mysql on the tested releases
 		if [[ -n ${db_uid} && $(getent passwd mysql | cut -d: -f3) == "${db_uid}" ]]; then
-			# @script-note: USERGROUPS_ENAB=no keeps userdel from deleting a same-named group the owner had before (the packages make an existing mysql group the user's own); the group goes below only when it was the install's
-		if userdel -K USERGROUPS_ENAB=no mysql >/dev/null 2>&1; then vstacklet::shell::text::white " - the system user mysql removed"; else rc=1 && vstacklet::shell::text::warning "could not remove the system user mysql; remove it with: userdel mysql"; fi
+			if userdel mysql >/dev/null 2>&1; then vstacklet::shell::text::white " - the system user mysql removed"; else rc=1 && vstacklet::shell::text::warning "could not remove the system user mysql; remove it with: userdel mysql"; fi
+		fi
+		# @script-note: an owner's own mysql group, which the packages made the new user's group so userdel (USERGROUPS_ENAB) took it with the user, is put back with its gid (it had no members, or userdel would have kept it)
+		if [[ -n ${db_keepgid} ]] && ! getent group mysql >/dev/null 2>&1; then
+			if groupadd -g "${db_keepgid}" mysql >/dev/null 2>&1; then vstacklet::shell::text::white " - the group mysql, which was here before, put back (gid ${db_keepgid})"; else rc=1 && vstacklet::shell::text::warning "could not put back the group mysql that was here before; add it with: groupadd -g ${db_keepgid} mysql"; fi
 		fi
 		if [[ -n ${db_group} ]] && getent group mysql >/dev/null 2>&1 && [[ -z $(getent group mysql | cut -d: -f4) ]]; then
 			if groupdel mysql >/dev/null 2>&1; then vstacklet::shell::text::white " - the group mysql removed"; else rc=1 && vstacklet::shell::text::warning "could not remove the group mysql; remove it with: groupdel mysql"; fi

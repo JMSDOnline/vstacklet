@@ -63,7 +63,7 @@ vstacklet::varnish::fail() {
 # @description: With -varnish, after the record and before the package install: writes vStacklet's state file, /etc/varnish with the admin secret (root, 600) and vStacklet's VCL, and the systemd drop-in that starts Varnish with them on the loopback address only, so the package's first start (which would otherwise listen on port 80 on every address) already uses them.
 #
 # notes:
-# - the VCL: the site block on 127.0.0.1:8080 as the backend; PURGE only on the purge listener and from the loopback address; each page varies on the scheme the visitor used (http or https), so a redirect from one is never served for the other, and one PURGE removes both; otherwise Varnish's built-in rules apply (requests with a cookie or an Authorization header, and responses that set a cookie, are not cached)
+# - the VCL: the site block on 127.0.0.1:8080 as the backend; PURGE only on the purge listener and from the loopback address, each a ban on the stored address whatever the host (a wildcard purge, X-Purge-Method: regex, from the address's start; any other on the path and its query-string copies), a bad address refused with 400; each page varies on the scheme the visitor used (http or https), so a redirect from one is never served for the other, and one PURGE removes both; otherwise Varnish's built-in rules apply (requests with a cookie or an Authorization header, and responses that set a cookie, are not cached)
 # - the secret: 48 random bytes, base64; varnishadm needs it (varnishadm -T 127.0.0.1:6082 -S /etc/varnish/secret)
 # @break
 ##################################################################################
@@ -80,6 +80,8 @@ vstacklet::varnish::prepare() {
 	tmp="$(umask 077 && mktemp "${VSTACKLET_VARNISH_DIR}/.secret.XXXXXX")" || vstacklet::varnish::fail "could not write ${VSTACKLET_VARNISH_SECRET}"
 	{ head -c 48 /dev/urandom | base64 -w0 >"${tmp}" && [[ -s ${tmp} ]] && mv -f "${tmp}" "${VSTACKLET_VARNISH_SECRET}"; } || vstacklet::varnish::fail "could not write ${VSTACKLET_VARNISH_SECRET}"
 	printf '%s\n' 'vcl 4.1;' \
+		'' \
+		'import std;' \
 		'' \
 		'# vStacklet: Varnish between nginx (which answers on the HTTP and HTTPS ports) and the site block on 127.0.0.1:8080.' \
 		'# Requests with a cookie or an Authorization header, and responses that set a cookie, are not cached (Varnish'"'"'s built-in rules, which run after these).' \
@@ -103,7 +105,18 @@ vstacklet::varnish::prepare() {
 		'		if (local.socket != "purge" || client.ip !~ purge_local) {' \
 		'			return (synth(405, "Not allowed"));' \
 		'		}' \
-		'		return (purge);' \
+		'		# each PURGE is a ban on the stored address, whatever the host (one site per server, so its every name is cleared): a wildcard purge (X-Purge-Method: regex, as the Proxy Cache Purge plugin sends) on the address from its start, any other on the path with all its query-string copies' \
+		'		if (req.url !~ "^/" || req.url ~ {"[\s"\\]"}) {' \
+		'			return (synth(400, "Bad purge address"));' \
+		'		}' \
+		'		if (req.http.X-Purge-Method == "regex") {' \
+		'			if (std.ban("obj.http.x-url ~ " + {"""} + "^" + req.url + {"""})) {' \
+		'				return (synth(200, "Purged"));' \
+		'			}' \
+		'		} else if (std.ban("obj.http.x-path == " + {"""} + regsub(req.url, "\?.*$", "") + {"""})) {' \
+		'			return (synth(200, "Purged"));' \
+		'		}' \
+		'		return (synth(400, "Bad purge address: " + std.ban_error()));' \
 		'	}' \
 		'	if (local.socket == "purge") {' \
 		'		return (synth(405, "Only PURGE here"));' \
@@ -111,6 +124,9 @@ vstacklet::varnish::prepare() {
 		'}' \
 		'' \
 		'sub vcl_backend_response {' \
+		'	# the address and its path without the query, which PURGE bans match (removed again before delivery)' \
+		'	set beresp.http.x-url = bereq.url;' \
+		'	set beresp.http.x-path = regsub(bereq.url, "\?.*$", "");' \
 		'	# a page that varies on everything is never kept, also when nginx has added Accept-Encoding to its Vary (as gzip does)' \
 		'	if (beresp.http.Vary ~ "(^|,)\s*\*\s*(,|$)") {' \
 		'		set beresp.uncacheable = true;' \
@@ -128,6 +144,8 @@ vstacklet::varnish::prepare() {
 		'sub vcl_deliver {' \
 		'	# nginx hides its version, and Varnish'"'"'s Via header would name this server and Varnish'"'"'s version (X-Varnish and Age stay, to tell a cache hit)' \
 		'	unset resp.http.Via;' \
+		'	unset resp.http.x-url;' \
+		'	unset resp.http.x-path;' \
 		'}' >"${VSTACKLET_VARNISH_VCL}" || vstacklet::varnish::fail "could not write ${VSTACKLET_VARNISH_VCL}"
 	chmod 0644 "${VSTACKLET_VARNISH_VCL}" || vstacklet::varnish::fail "could not set the mode of ${VSTACKLET_VARNISH_VCL}"
 	# @script-note: the package's ExecStart (the same on Debian 12, Debian 13 and Ubuntu 24.04, read on each) with its listen addresses replaced: the PID file and options the unit's Type=forking relies on are kept

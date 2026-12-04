@@ -232,7 +232,7 @@ vstacklet::wordpress::install() {
 					vstacklet::error::display log
 				fi
 				wp --path="${web_root:-/var/www/html/vsapp}/public" plugin activate varnish-http-purge --allow-root >>"${vslog}" 2>&1 || vstacklet::error::display 108
-				# @script-note: the plugin sends PURGE to the address in VHP_VARNISH_IP, with the host of WordPress's address as the Host header (seen on the bench); Varnish accepts PURGE only on its purge listener (127.0.0.1:6091)
+				# @script-note: the plugin sends PURGE to the address in VHP_VARNISH_IP, with the host of WordPress's address as the Host header (seen on the bench); Varnish accepts PURGE only on its purge listener (127.0.0.1:6091), where each purge bans by address whatever the host, so the plugin's purges reach pages cached under the site's name
 				wp --path="${web_root:-/var/www/html/vsapp}/public" config set VHP_VARNISH_IP '127.0.0.1:6091' --type=constant --allow-root >>"${vslog}" 2>&1 || vstacklet::error::display 108
 				vs::stat::progress::stop # stop progress status
 			fi
