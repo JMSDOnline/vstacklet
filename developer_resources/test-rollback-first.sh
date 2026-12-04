@@ -126,7 +126,7 @@ flags="$(sed -n 's/^unset -v \(rollback .*\)$/\1/p' "${here}/setup/vstacklet-ser
 for f in rollback rollback_started vstacklet_changes_started vstacklet_failed_step verbosity pg_pid; do
 	check "the entry script clears ${f} before its first step" " ${f} " " ${flags} "
 done
-check "the flags are cleared before the first step runs" "yes" "$(awk '/^unset -v rollback /{u=NR} /^vstacklet::environment::functions /{f=NR} END {print (u && f && u < f) ? "yes" : "no"}' "${here}/setup/vstacklet-server-stack.sh")"
+check "the flags are cleared before the interrupt trap is set and the first step runs" "yes" "$(awk '/^unset -v rollback /{u=NR} /^trap /{if (!t) t=NR} /^vstacklet::environment::functions /{f=NR} END {print (u && t && f && u < t && u < f) ? "yes" : "no"}' "${here}/setup/vstacklet-server-stack.sh")"
 # the installer's gate names a vStacklet 3.x server (its install record or log folder, no /etc/vstacklet, no 4.0 install record) instead of saying "rebuild the server"
 is_v3() {
 	# shellcheck source=/dev/null

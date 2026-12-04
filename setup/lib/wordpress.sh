@@ -228,7 +228,7 @@ vstacklet::wordpress::install() {
 				wp --path="${web_root:-/var/www/html/vsapp}/public" plugin install varnish-http-purge --allow-root >>"${vslog}" 2>&1 || vstacklet::error::display 108
 				# @script-note: the plugin's files are checked against the checksums wordpress.org publishes for the version installed, as WordPress's own are, before any of its code runs (it is activated only after the check)
 				if ! wp --path="${web_root:-/var/www/html/vsapp}/public" plugin verify-checksums varnish-http-purge --allow-root >>"${vslog}" 2>&1; then
-					declare -g vstacklet_failed_step="the Proxy Cache Purge plugin's files do not match the checksums wordpress.org publishes for them"
+					declare -g vstacklet_failed_step="the Proxy Cache Purge plugin's files could not be matched against the checksums wordpress.org publishes for them (a version released in the last hours may not have them yet; the log says which, and running the install again later may pass)"
 					vstacklet::error::display log
 				fi
 				wp --path="${web_root:-/var/www/html/vsapp}/public" plugin activate varnish-http-purge --allow-root >>"${vslog}" 2>&1 || vstacklet::error::display 108

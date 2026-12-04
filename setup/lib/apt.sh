@@ -172,7 +172,8 @@ vstacklet::apt::conflicts() {
 vstacklet::apt::key() {
 	local name="$1" home="${vs_apt_tmp}/gnupg-$1" raw="${vs_apt_tmp}/keys/$1.raw" out="${vs_apt_tmp}/keys/$1.gpg"
 	local -a pins valid=() seen=()
-	local rec fpr validity expires now soon p cur="" caps last="" had_s="" pcaps=""
+	local rec fpr validity expires now soon p cur="" caps last="" had_s="" pcaps="" vs_nosign="" k
+	local -a keep=()
 	read -r -a pins <<<"${VS_REPO_FPRS[${name}]}"
 	install -d -m 0700 "${home}" || "${vs_refuse:-vstacklet::gate::refuse}" "could not prepare the key check for ${name}."
 	curl -fsSL --proto '=https' --tlsv1.2 --max-time 60 -o "${raw}" "${VS_REPO_KEY_URL[${name}]}" || "${vs_refuse:-vstacklet::gate::refuse}" "could not download the ${name} repository key from ${VS_REPO_KEY_URL[${name}]}."
@@ -183,6 +184,7 @@ vstacklet::apt::key() {
 		case "${rec}" in
 		pub)
 			vstacklet::apt::subkey_soon "${name}" "${cur}" "${last}" "${now}" "${soon}" "${had_s}" "${pcaps}"
+			vstacklet::apt::drop_nosign
 			p="${validity}|${expires}" cur="" last="" had_s="" pcaps="${caps}"
 			;;
 		sub)
@@ -212,6 +214,7 @@ vstacklet::apt::key() {
 		esac
 	done < <(gpg --homedir "${home}" --batch --with-colons --fixed-list-mode --list-keys 2>/dev/null)
 	vstacklet::apt::subkey_soon "${name}" "${cur}" "${last}" "${now}" "${soon}" "${had_s}" "${pcaps}"
+	vstacklet::apt::drop_nosign
 	((${#seen[@]})) || "${vs_refuse:-vstacklet::gate::refuse}" "the ${name} repository key file holds no key."
 	((${#valid[@]})) || "${vs_refuse:-vstacklet::gate::refuse}" "the ${name} repository has no valid trusted key left; update vStacklet."
 	if ! gpg --homedir "${home}" --batch --quiet --export-options export-clean --export "${valid[@]}" >"${out}" 2>/dev/null || [[ ! -s ${out} ]]; then
@@ -222,10 +225,24 @@ vstacklet::apt::key() {
 }
 
 # @script-note: a vendor signs its Release files with a subkey, which can expire before the pinned key itself (apt then stops reading that repository): a notice and a line in the end summary when the newest valid signing subkey of pinned key $2 expires within 90 days ($3: its expiry, "never", or empty when it has none valid), on the reading that the vendor signs with its newest subkey; a refusal when every signing subkey has expired ($6 set, $3 empty); nothing when the primary key signs itself ($7, its own capabilities, hold s)
+# @script-note: takes the key subkey_soon left out (vs_nosign) off the caller's valid list
+vstacklet::apt::drop_nosign() {
+	[[ -n ${vs_nosign} ]] || return 0
+	keep=()
+	for k in "${valid[@]}"; do [[ ${k} == "${vs_nosign}" ]] || keep+=("${k}"); done
+	valid=("${keep[@]}")
+	vs_nosign=""
+}
+
 vstacklet::apt::subkey_soon() {
 	local name="$1" fpr="$2" last="$3" now="$4" soon="$5" had_s="${6-}" pcaps="${7-}"
 	[[ -n ${fpr} && ${pcaps} != *s* ]] || return 0
-	[[ -n ${had_s} && -z ${last} ]] && "${vs_refuse:-vstacklet::gate::refuse}" "the ${name} key ${fpr}'s signing subkeys have all expired, so apt cannot check that repository; once the vendor publishes a renewed key, run vstacklet --refresh-keys (or the bootstrap again for the newest vStacklet)."
+	# @script-note: a key whose signing subkeys have all expired is left out (its fingerprint in vs_nosign); the repository is refused below only when no valid pinned key is left
+	if [[ -n ${had_s} && -z ${last} ]]; then
+		"${vs_notice:-vstacklet::gate::notice}" "the ${name} key ${fpr}'s signing subkeys have all expired; it is left out (run vstacklet --refresh-keys once the vendor publishes a renewed key)."
+		vs_nosign="${fpr}"
+		return 0
+	fi
 	[[ ${last} =~ ^[0-9]+$ && ${last} -le ${soon} ]] || return 0
 	"${vs_notice:-vstacklet::gate::notice}" "the ${name} key ${fpr} signs with a subkey that expires on $(date -d "@${last}" +%F); run vstacklet --refresh-keys after the vendor renews it."
 	vs_key_expiry+=("the ${name} key ${fpr}'s signing subkey expires on $(date -d "@${last}" +%F)")

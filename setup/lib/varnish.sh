@@ -105,7 +105,7 @@ vstacklet::varnish::prepare() {
 		'		if (local.socket != "purge" || client.ip !~ purge_local) {' \
 		'			return (synth(405, "Not allowed"));' \
 		'		}' \
-		'		# the address goes into the ban unquoted (a ban compares a quoted value with its quotes), so one holding a space, a quote or a backslash is refused first' \
+		'		# the address goes into the ban unquoted (a ban compares a quoted value with its quotes), so one holding whitespace, a double quote or a backslash is refused first; over HTTP/2 (feature=+http2) nothing else stops a space in the address' \
 		'		# each PURGE is a ban on the stored address, whatever the host (one site per server, so its every name is cleared): a wildcard purge (X-Purge-Method: regex, as the Proxy Cache Purge plugin sends) on the address from its start, any other on the path with all its query-string copies' \
 		'		if (req.url !~ "^/" || req.url ~ {"[\s"\\]"}) {' \
 		'			return (synth(400, "Bad purge address"));' \

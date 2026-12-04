@@ -412,7 +412,7 @@ vstacklet::rollback::plan() {
 ################################################################################
 vstacklet::rollback::restore() {
 	local -x LC_ALL=C DEBIAN_FRONTEND=noninteractive
-	local - p u lg rc=0 left gone port purge_ok=1
+	local - p u lg rc=0 left gone port purge_ok=1 out
 	set -o pipefail
 	local b=/root/vstacklet/baseline s=/etc/apt/.vstacklet-restore
 	local -a apt_opts=(-y -o DPkg::Lock::Timeout=300 -o Dpkg::Options::=--force-confdef -o Dpkg::Options::=--force-confold) missing=()
@@ -558,7 +558,11 @@ vstacklet::rollback::restore() {
 	fi
 	vstacklet::shell::text::white "removing the ${#rb_purge[@]} packages added since the record ..."
 	if ((${#rb_purge[@]})); then
-		apt-get "${apt_opts[@]}" purge "${rb_purge[@]}" >/dev/null 2>&1 || { rc=1 && purge_ok=0 && vstacklet::shell::text::warning "apt-get purge reported a problem; the comparison below shows what is left."; }
+		if ! out="$(apt-get "${apt_opts[@]}" purge "${rb_purge[@]}" 2>&1)"; then
+			rc=1 && purge_ok=0
+			vstacklet::shell::text::warning "apt-get purge reported a problem; the comparison below shows what is left. apt said:"
+			printf '%s\n' "${out}" | grep -E '^(E:|dpkg:)' | head -n 8 | while IFS= read -r p; do vstacklet::shell::text::white "   ${p}"; done
+		fi
 	fi
 	mapfile -t missing < <(comm -23 <(sort -u "${b}/packages") <(vstacklet::rollback::installed) | comm -23 - <(printf '%s\n' "${rb_gone_ok[@]}" | sort -u))
 	if ((${#missing[@]})); then
@@ -634,7 +638,7 @@ vstacklet::rollback::restore() {
 		if [[ -n ${db_uid} && $(getent passwd mysql | cut -d: -f3) == "${db_uid}" ]]; then
 			if userdel mysql >/dev/null 2>&1; then vstacklet::shell::text::white " - the system user mysql removed"; else rc=1 && vstacklet::shell::text::warning "could not remove the system user mysql; remove it with: userdel mysql"; fi
 		fi
-		# @script-note: an owner's own mysql group, which the packages made the new user's group so userdel (USERGROUPS_ENAB) took it with the user, is put back with its gid (it had no members, or userdel would have kept it)
+		# @script-note: an owner's own mysql group, which the packages made the new user's group so userdel (USERGROUPS_ENAB) took it with the user, is put back with its name and gid, not a group password (it had no members, or userdel would have kept it)
 		if [[ -n ${db_keepgid} ]] && ! getent group mysql >/dev/null 2>&1; then
 			if groupadd -g "${db_keepgid}" mysql >/dev/null 2>&1; then vstacklet::shell::text::white " - the group mysql, which was here before, put back (gid ${db_keepgid})"; else rc=1 && vstacklet::shell::text::warning "could not put back the group mysql that was here before; add it with: groupadd -g ${db_keepgid} mysql"; fi
 		fi
@@ -649,7 +653,7 @@ vstacklet::rollback::restore() {
 			if groupdel postgres >/dev/null 2>&1; then vstacklet::shell::text::white " - the group postgres removed"; else rc=1 && vstacklet::shell::text::warning "could not remove the group postgres; remove it with: groupdel postgres"; fi
 		fi
 	else
-		vstacklet::shell::text::warning "the removal of the added packages failed (see apt's problem above), so the installer's paths and the accounts its packages added are kept for the next run; once apt can remove the packages, run vstacklet --rollback again."
+		vstacklet::shell::text::warning "the removal of the added packages failed (apt's words above), so the installer's paths and the accounts its packages added are kept for the next run; once apt can remove the packages (apt-get purge ${rb_purge[*]} shows what stops it), run vstacklet --rollback again."
 	fi
 	for p in "${rb_files[@]}"; do
 		if [[ ${p} == /etc/ssh/sshd_config ]] && ! sshd -t -f "${b}/files${p//\//_}" >/dev/null 2>&1; then
