@@ -95,7 +95,7 @@ vstacklet -hn 'server.example.com' -nginx -php '8.4' -mariadb -mariadbU 'db_user
 
 ---
 
-Not offered in vStacklet 4.1 (refused before any change): -ioncube, returning in a later 4.x release; -csf, -csfCf and -hhvm, removed. -postgre and its options are offered in this build and are back in 4.2.
+Not offered in vStacklet 4.1 (refused before any change): -csf, -csfCf and -hhvm, removed. -postgre and its options and -ioncube are offered in this build and are back in 4.2.
 
 ---
 
