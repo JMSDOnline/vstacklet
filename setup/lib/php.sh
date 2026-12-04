@@ -51,16 +51,27 @@ vstacklet::ioncube::pins() {
 
 ##################################################################################
 # @name: vstacklet::ioncube::gate
-# @description: Called by the gate, before any change: refuses -ioncube where an ionCube Loader is already set up for any PHP on the server, or where /usr/local/ioncube exists; then downloads the pinned archive for this architecture into a private folder (mktemp -d, inside the gate's own temporary folder, removed on exit) and refuses the install unless it matches the pinned SHA-256 and holds the loader for the chosen PHP. Nothing from the download is run; the install copies one file from it later.
+# @description: Called by the gate, before any change: refuses -ioncube where no download is pinned for this architecture, where /usr/local/ioncube exists, or where an ini file under /etc/php names ionCube (a loader already set up for some PHP).
 ##################################################################################
 vstacklet::ioncube::gate() {
+	vstacklet::ioncube::pins
+	local m
+	[[ -n ${VSTACKLET_IONCUBE_FILE[${vstacklet_arch-}]-} ]] || vstacklet::gate::refuse "ionCube Loader: no pinned download for the architecture '${vstacklet_arch:-unknown}'; run without -ioncube."
+	[[ -e ${VSTACKLET_IONCUBE_DIR} || -L ${VSTACKLET_IONCUBE_DIR} ]] && vstacklet::gate::refuse "${VSTACKLET_IONCUBE_DIR} already exists; -ioncube installs the ionCube Loader there, on servers without one. Nothing was changed."
+	m="$(grep -rlis --include='*.ini' -e 'ioncube' /etc/php 2>/dev/null)"
+	[[ -n ${m} ]] && vstacklet::gate::refuse "an ionCube Loader is already set up for PHP on this server (${m%%$'\n'*}); -ioncube installs it on servers without one. Nothing was changed."
+	return 0
+}
+
+##################################################################################
+# @name: vstacklet::ioncube::fetch
+# @description: Called by the gate after the package check, before any change: downloads the pinned archive for this architecture into a private folder (mktemp -d, inside the gate's own temporary folder, removed on exit) and refuses the install unless it matches the pinned SHA-256 and holds the loader for the chosen PHP. Nothing from the download is run; the install copies one file from it later.
+##################################################################################
+vstacklet::ioncube::fetch() {
 	vstacklet::ioncube::pins
 	local v="${VSTACKLET_IONCUBE_VERSION}" arch="${vstacklet_arch-}" f u d got m
 	f="${VSTACKLET_IONCUBE_FILE[${arch}]-}"
 	[[ -n ${f} ]] || vstacklet::gate::refuse "ionCube Loader: no pinned download for the architecture '${arch:-unknown}'; run without -ioncube."
-	[[ -e ${VSTACKLET_IONCUBE_DIR} || -L ${VSTACKLET_IONCUBE_DIR} ]] && vstacklet::gate::refuse "${VSTACKLET_IONCUBE_DIR} already exists; -ioncube installs the ionCube Loader there, on servers without one. Nothing was changed."
-	m="$(grep -rlis --include='*.ini' -e 'ioncube' /etc/php 2>/dev/null)"
-	[[ -n ${m} ]] && vstacklet::gate::refuse "an ionCube Loader is already set up for PHP on this server (${m%%$'\n'*}); -ioncube installs it on servers without one. Nothing was changed."
 	[[ -n ${vs_apt_tmp-} && -d ${vs_apt_tmp} ]] || vstacklet::gate::refuse "ionCube Loader: the gate's temporary folder is missing."
 	d="$(mktemp -d "${vs_apt_tmp}/ioncube.XXXXXXXX")" || vstacklet::gate::refuse "ionCube Loader: could not make a private folder for the download."
 	u="${VSTACKLET_IONCUBE_URL}/${f}"

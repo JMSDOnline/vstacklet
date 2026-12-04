@@ -132,6 +132,8 @@ vstacklet::gate::install() {
 	[[ -n ${varnish-} ]] && vstacklet::varnish::gate
 	# @script-note: -postgre: a PostgreSQL server, its account, folders or port, or vStacklet's PostgreSQL files already on the server stop the install here; then the notice, read before the owner's go
 	[[ -n ${postgresql-} ]] && vstacklet::postgre::gate
+	# @script-note: -ioncube: /usr/local/ioncube, or an ini file under /etc/php naming ionCube, stops the install here
+	[[ -n ${ioncube-} ]] && vstacklet::ioncube::gate
 	local t why
 	for t in gpg curl; do
 		command -v "${t}" >/dev/null 2>&1 || vstacklet::gate::refuse "${t} is not installed on this server; install it with apt-get install ${t}, then run vstacklet again."
@@ -145,7 +147,7 @@ vstacklet::gate::install() {
 	vstacklet::apt::gate
 	# @script-note: -pma: the release is downloaded and checked here, before any change, so a failed download or check stops the install with nothing to undo
 	[[ -n ${phpmyadmin-} ]] && vstacklet::phpmyadmin::fetch
-	# @script-note: -ioncube: an ionCube Loader already set up stops the install here; the pinned download is fetched and checked here too, before any change
-	[[ -n ${ioncube-} ]] && vstacklet::ioncube::gate
+	# @script-note: -ioncube: the pinned download is fetched and checked here, before any change, so a changed or failed download stops the install with nothing to undo
+	[[ -n ${ioncube-} ]] && vstacklet::ioncube::fetch
 	return 0
 }
