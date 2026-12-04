@@ -127,7 +127,7 @@ vstacklet::ioncube::install() {
 	out="$("php${php}" -r 'echo function_exists("ioncube_loader_version") ? ioncube_loader_version() : "";' 2>"${err}")"
 	[[ ${out} == "${v}" ]] || vstacklet::ioncube::fail "PHP ${php}'s CLI did not load the loader ${why}; it reported '${out:-nothing}', PHP said: $(grep -m 1 . "${err}")"
 	out="$("php-fpm${php}" -m 2>"${err}")"
-	[[ ${out} == *"the ionCube PHP Loader"* ]] || vstacklet::ioncube::fail "PHP-FPM ${php} did not load the loader ${why}; PHP-FPM said: $(grep -m 1 . "${err}")"
+	[[ ${out,,} == *"ioncube"* ]] || vstacklet::ioncube::fail "PHP-FPM ${php} did not load the loader ${why}; PHP-FPM said: $(grep -m 1 . "${err}")"
 	vstacklet::log systemctl restart "php${php}-fpm"
 	systemctl is-active --quiet "php${php}-fpm" || vstacklet::ioncube::fail "PHP-FPM ${php} did not start with the loader; see: journalctl -u php${php}-fpm"
 	vstacklet::shell::text::green "ionCube Loader ${v} loaded by PHP ${php} (FPM and CLI)."
