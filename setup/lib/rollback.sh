@@ -8,7 +8,7 @@
 # @return_code: 1 - the record could not be written; nothing was changed.
 ################################################################################
 vstacklet::rollback::paths() {
-	printf '%s\n' /etc/vstacklet /etc/nginx /etc/nginx-pre-vstacklet /etc/systemd/system/nginx.service.d /etc/php /etc/mysql /var/lib/mysql /var/lib/mysql-files /var/lib/mysql-keyring /var/log/mysql /run/mysqld /var/backups/sendmail.mc.bak /var/backups/sendmail.cf.bak /var/backups/submit.mc.bak /var/backups/submit.cf.bak /etc/varnish /var/lib/varnish /var/log/varnish /etc/systemd/system/varnish.service.d /etc/redis /var/lib/redis /var/log/redis /etc/systemd/system/redis-server.service.d /etc/sysctl.d/60-vstacklet-redis.conf /etc/postgresql /etc/postgresql-common /var/lib/postgresql /var/log/postgresql /run/postgresql /root/.pgpass /etc/phpmyadmin /usr/share/phpmyadmin /opt/phpmyadmin /var/lib/phpmyadmin /usr/local/ioncube /etc/iptables /etc/fail2ban /var/lib/fail2ban /etc/vsftpd.conf /etc/vsftpd.chroot_list /etc/vsftpd /etc/systemd/system/vsftpd.service.d /etc/pam.d/vstacklet-ftp /var/log/vsftpd.log /root/vstacklet-ftp.pw /srv/ftp /run/vsftpd /etc/mail /var/spool/mqueue /var/spool/mqueue-client /var/lib/sendmail /etc/aliases /etc/mailname /var/log/mail.log /var/log/mail.err /var/log/mail.warn /etc/aliases.vstacklet /root/.my.cnf /root/.acme.sh /root/acme.sh /usr/local/bin/wp /var/www /usr/share/keyrings/nginx-archive-keyring.gpg /usr/share/keyrings/redis-archive-keyring.gpg
+	printf '%s\n' /etc/vstacklet /etc/nginx /etc/nginx-pre-vstacklet /etc/systemd/system/nginx.service.d /etc/php /etc/mysql /var/lib/mysql /var/lib/mysql-files /var/lib/mysql-keyring /var/log/mysql /run/mysqld /var/backups/sendmail.mc.bak /var/backups/sendmail.cf.bak /var/backups/submit.mc.bak /var/backups/submit.cf.bak /etc/varnish /var/lib/varnish /var/log/varnish /etc/systemd/system/varnish.service.d /etc/systemd/system/varnish.service /etc/default/varnish /etc/redis /var/lib/redis /var/log/redis /etc/systemd/system/redis-server.service.d /etc/sysctl.d/60-vstacklet-redis.conf /etc/postgresql /etc/postgresql-common /var/lib/postgresql /var/log/postgresql /run/postgresql /root/.pgpass /etc/phpmyadmin /usr/share/phpmyadmin /opt/phpmyadmin /var/lib/phpmyadmin /usr/local/ioncube /etc/iptables /etc/fail2ban /var/lib/fail2ban /etc/vsftpd.conf /etc/vsftpd.chroot_list /etc/vsftpd /etc/systemd/system/vsftpd.service.d /etc/pam.d/vstacklet-ftp /var/log/vsftpd.log /root/vstacklet-ftp.pw /srv/ftp /run/vsftpd /etc/mail /var/spool/mqueue /var/spool/mqueue-client /var/lib/sendmail /etc/aliases /etc/mailname /var/log/mail.log /var/log/mail.err /var/log/mail.warn /etc/aliases.vstacklet /root/.my.cnf /root/.acme.sh /root/acme.sh /usr/local/bin/wp /var/www /usr/share/keyrings/nginx-archive-keyring.gpg /usr/share/keyrings/redis-archive-keyring.gpg
 }
 
 vstacklet::rollback::files() {
@@ -385,7 +385,7 @@ vstacklet::rollback::plan() {
 	[[ -n ${rb_redis_uid}${rb_redis_group} ]] && vstacklet::shell::text::white " - remove the system user and group redis, which the Redis package added for -redis, if removing the package leaves them"
 	[[ -n ${rb_db_uid}${rb_db_group} ]] && vstacklet::shell::text::white " - remove the system user and group mysql, which the MariaDB or MySQL packages added and their removal keeps"
 	[[ -n ${rb_pg_uid}${rb_pg_group} ]] && vstacklet::shell::text::white " - remove the system user and group postgres, which the PostgreSQL packages added for -postgre, if removing the packages leaves them"
-	[[ -n ${rb_redis_oc} ]] && vstacklet::shell::text::white " - put the kernel's vm.overcommit_memory back to ${rb_redis_oc}, its value before -redis"
+	[[ -n ${rb_redis_oc} ]] && vstacklet::shell::text::white " - put the kernel's vm.overcommit_memory back to ${rb_redis_oc}, its value before -redis (it is $(sysctl -n vm.overcommit_memory 2>/dev/null) now)"
 	((${#rb_sm_users[@]})) && vstacklet::shell::text::white " - remove the system users smmta and smmsp (and their groups), which the sendmail package added for -sendmail, if removing the package leaves them"
 	for p in "${rb_paths[@]}"; do
 		size="$(du -sh -- "${p}" 2>/dev/null | cut -f1)"
@@ -406,7 +406,7 @@ vstacklet::rollback::plan() {
 ################################################################################
 vstacklet::rollback::restore() {
 	local -x LC_ALL=C DEBIAN_FRONTEND=noninteractive
-	local - p u lg rc=0 left gone port
+	local - p u lg rc=0 left gone port purge_ok=1
 	set -o pipefail
 	local b=/root/vstacklet/baseline s=/etc/apt/.vstacklet-restore
 	local -a apt_opts=(-y -o DPkg::Lock::Timeout=300 -o Dpkg::Options::=--force-confdef -o Dpkg::Options::=--force-confold) missing=()
@@ -552,7 +552,7 @@ vstacklet::rollback::restore() {
 	fi
 	vstacklet::shell::text::white "removing the ${#rb_purge[@]} packages added since the record ..."
 	if ((${#rb_purge[@]})); then
-		apt-get "${apt_opts[@]}" purge "${rb_purge[@]}" >/dev/null 2>&1 || { rc=1 && vstacklet::shell::text::warning "apt-get purge reported a problem; the comparison below shows what is left."; }
+		apt-get "${apt_opts[@]}" purge "${rb_purge[@]}" >/dev/null 2>&1 || { rc=1 && purge_ok=0 && vstacklet::shell::text::warning "apt-get purge reported a problem; the comparison below shows what is left."; }
 	fi
 	mapfile -t missing < <(comm -23 <(sort -u "${b}/packages") <(vstacklet::rollback::installed) | comm -23 - <(printf '%s\n' "${rb_gone_ok[@]}" | sort -u))
 	if ((${#missing[@]})); then
@@ -567,85 +567,80 @@ vstacklet::rollback::restore() {
 	vstacklet::shell::text::white "restoring the manual package marks ..."
 	comm -12 <(comm -13 <(apt-mark showmanual | sort -u) <(sort -u "${b}/packages.manual")) <(dpkg-query -W -f='${Package}\n' | sort -u) | xargs -r apt-mark manual >/dev/null 2>&1 || rc=1
 	comm -23 <(apt-mark showmanual | sort -u) <(sort -u "${b}/packages.manual") | xargs -r apt-mark auto >/dev/null 2>&1 || rc=1
-	vstacklet::shell::text::white "removing installer paths that did not exist before the record ..."
-	for p in "${rb_paths[@]}"; do
-		# @script-note: while a purge that failed left redis-server or varnish installed, its drop-in stays: without it, a start would take the package's own settings (Redis with no password, Varnish on port 80 on every address); with it and vStacklet's files gone, the service cannot start
-		case "${p}" in
-		/etc/systemd/system/redis-server.service.d) u=redis-server ;;
-		/etc/systemd/system/varnish.service.d) u=varnish ;;
-		*) u="" ;;
-		esac
-		if [[ -n ${u} && $(dpkg-query -W -f='${db:Status-Status}' "${u}" 2>/dev/null) =~ ^(installed|half-installed|half-configured|unpacked|triggers-awaiting|triggers-pending)$ ]]; then
-			rc=1
-			vstacklet::shell::text::warning "left ${p}: ${u} is still installed (its removal above failed), and this keeps it from starting with the package's own settings; run vstacklet --rollback again"
-			continue
-		fi
-		rm -rf -- "${p}" || rc=1
-		vstacklet::shell::text::white " - ${p}"
-	done
-	# @script-note: -ftp: logrotate's weekly copies of vsftpd's log (client addresses and the login's name) go with it, when the log itself was the install's
-	if printf '%s\n' "${rb_paths[@]}" | grep -qx /var/log/vsftpd.log; then
-		for p in /var/log/vsftpd.log.[0-9]*; do
-			[[ -e ${p} ]] || continue
-			rm -f -- "${p}" || rc=1
+	# @script-note: when the purge failed, the packages it left may still use the installer's paths (their data and settings, the drop-ins that keep Redis and Varnish from starting with the packages' own settings) and run as the accounts below, and /etc/vstacklet holds the state the next run reads to remove those accounts: all of it stays for the run that finishes the purge
+	if ((purge_ok)); then
+		vstacklet::shell::text::white "removing installer paths that did not exist before the record ..."
+		for p in "${rb_paths[@]}"; do
+			rm -rf -- "${p}" || rc=1
 			vstacklet::shell::text::white " - ${p}"
 		done
-	fi
-	# @script-note: -sendmail: where rsyslog writes mail logs (Ubuntu), logrotate's copies of a mail log that was the install's (recipients and the -e address) go with it
-	for p in /var/log/mail.log /var/log/mail.err /var/log/mail.warn; do
-		printf '%s\n' "${rb_paths[@]}" | grep -qxF -- "${p}" || continue
-		for lg in "${p}".[0-9]*; do
-			[[ -e ${lg} ]] || continue
-			rm -f -- "${lg}" || rc=1
-			vstacklet::shell::text::white " - ${lg}"
+		# @script-note: -ftp: logrotate's weekly copies of vsftpd's log (client addresses and the login's name) go with it, when the log itself was the install's
+		if printf '%s\n' "${rb_paths[@]}" | grep -qx /var/log/vsftpd.log; then
+			for p in /var/log/vsftpd.log.[0-9]*; do
+				[[ -e ${p} ]] || continue
+				rm -f -- "${p}" || rc=1
+				vstacklet::shell::text::white " - ${p}"
+			done
+		fi
+		# @script-note: -sendmail: where rsyslog writes mail logs (Ubuntu), logrotate's copies of a mail log that was the install's (recipients and the -e address) go with it
+		for p in /var/log/mail.log /var/log/mail.err /var/log/mail.warn; do
+			printf '%s\n' "${rb_paths[@]}" | grep -qxF -- "${p}" || continue
+			for lg in "${p}".[0-9]*; do
+				[[ -e ${lg} ]] || continue
+				rm -f -- "${lg}" || rc=1
+				vstacklet::shell::text::white " - ${lg}"
+			done
 		done
-	done
-	# @script-note: after the purge has stopped PHP-FPM, so no process of the user is left
-	if [[ -n ${pma_user} && $(getent passwd "${pma_user}" | cut -d: -f3) == "${pma_uid}" ]]; then
-		if userdel "${pma_user}" >/dev/null 2>&1; then vstacklet::shell::text::white " - the system user ${pma_user} removed"; else rc=1 && vstacklet::shell::text::warning "could not remove the system user ${pma_user}; remove it with: userdel ${pma_user}"; fi
-		if getent group "${pma_user}" >/dev/null 2>&1; then groupdel "${pma_user}" >/dev/null 2>&1 || { rc=1 && vstacklet::shell::text::warning "could not remove the group ${pma_user}; remove it with: groupdel ${pma_user}"; }; fi
-	fi
-	# @script-note: after the purge: on Debian 12 and Ubuntu 24.04 the package's removal has already deleted the ftp user; on Debian 13 it is still there
-	if [[ -n ${ftp_uid} && $(getent passwd ftp | cut -d: -f3) == "${ftp_uid}" ]]; then
-		if userdel ftp >/dev/null 2>&1; then vstacklet::shell::text::white " - the system user ftp removed"; else rc=1 && vstacklet::shell::text::warning "could not remove the system user ftp; remove it with: userdel ftp"; fi
-	fi
-	if [[ -n ${ftp_uid} && -n ${ftp_group} ]] && getent group ftp >/dev/null 2>&1 && [[ -z $(getent group ftp | cut -d: -f4) ]]; then groupdel ftp >/dev/null 2>&1 || { rc=1 && vstacklet::shell::text::warning "could not remove the group ftp; remove it with: groupdel ftp"; }; fi
-	# @script-note: after the purge, which removes smmta and smmsp on the tested releases; a user is removed only while its uid is the one the plan read
-	for p in "${sm_users[@]}"; do
-		if [[ $(getent passwd "${p%%:*}" | cut -d: -f3) == "${p#*:}" ]]; then
-			if userdel "${p%%:*}" >/dev/null 2>&1; then vstacklet::shell::text::white " - the system user ${p%%:*} removed"; else rc=1 && vstacklet::shell::text::warning "could not remove the system user ${p%%:*}; remove it with: userdel ${p%%:*}"; fi
+		# @script-note: after the purge has stopped PHP-FPM, so no process of the user is left
+		if [[ -n ${pma_user} && $(getent passwd "${pma_user}" | cut -d: -f3) == "${pma_uid}" ]]; then
+			if userdel "${pma_user}" >/dev/null 2>&1; then vstacklet::shell::text::white " - the system user ${pma_user} removed"; else rc=1 && vstacklet::shell::text::warning "could not remove the system user ${pma_user}; remove it with: userdel ${pma_user}"; fi
+			if getent group "${pma_user}" >/dev/null 2>&1; then groupdel "${pma_user}" >/dev/null 2>&1 || { rc=1 && vstacklet::shell::text::warning "could not remove the group ${pma_user}; remove it with: groupdel ${pma_user}"; }; fi
 		fi
-		if getent group "${p%%:*}" >/dev/null 2>&1 && [[ -z $(getent group "${p%%:*}" | cut -d: -f4) ]]; then groupdel "${p%%:*}" >/dev/null 2>&1 || { rc=1 && vstacklet::shell::text::warning "could not remove the group ${p%%:*}; remove it with: groupdel ${p%%:*}"; }; fi
-	done
-	# @script-note: after the purge, which keeps Varnish's users and group on the tested releases; a user is removed only while its uid is the one the plan read
-	for p in "${vn_users[@]}"; do
-		if [[ $(getent passwd "${p%%:*}" | cut -d: -f3) == "${p#*:}" ]]; then
-			if userdel "${p%%:*}" >/dev/null 2>&1; then vstacklet::shell::text::white " - the system user ${p%%:*} removed"; else rc=1 && vstacklet::shell::text::warning "could not remove the system user ${p%%:*}; remove it with: userdel ${p%%:*}"; fi
+		# @script-note: after the purge: on Debian 12 and Ubuntu 24.04 the package's removal has already deleted the ftp user; on Debian 13 it is still there
+		if [[ -n ${ftp_uid} && $(getent passwd ftp | cut -d: -f3) == "${ftp_uid}" ]]; then
+			if userdel ftp >/dev/null 2>&1; then vstacklet::shell::text::white " - the system user ftp removed"; else rc=1 && vstacklet::shell::text::warning "could not remove the system user ftp; remove it with: userdel ftp"; fi
 		fi
-	done
-	if [[ -n ${vn_group} ]] && getent group varnish >/dev/null 2>&1 && [[ -z $(getent group varnish | cut -d: -f4) ]]; then
-		if groupdel varnish >/dev/null 2>&1; then vstacklet::shell::text::white " - the group varnish removed"; else rc=1 && vstacklet::shell::text::warning "could not remove the group varnish; remove it with: groupdel varnish"; fi
-	fi
-	# @script-note: after the purge, which deletes the user redis on the tested releases and keeps its group
-	if [[ -n ${redis_uid} && $(getent passwd redis | cut -d: -f3) == "${redis_uid}" ]]; then
-		if userdel redis >/dev/null 2>&1; then vstacklet::shell::text::white " - the system user redis removed"; else rc=1 && vstacklet::shell::text::warning "could not remove the system user redis; remove it with: userdel redis"; fi
-	fi
-	if [[ -n ${redis_group} ]] && getent group redis >/dev/null 2>&1 && [[ -z $(getent group redis | cut -d: -f4) ]]; then
-		if groupdel redis >/dev/null 2>&1; then vstacklet::shell::text::white " - the group redis removed"; else rc=1 && vstacklet::shell::text::warning "could not remove the group redis; remove it with: groupdel redis"; fi
-	fi
-	# @script-note: after the purge, which keeps the user and group mysql on the tested releases
-	if [[ -n ${db_uid} && $(getent passwd mysql | cut -d: -f3) == "${db_uid}" ]]; then
-		if userdel mysql >/dev/null 2>&1; then vstacklet::shell::text::white " - the system user mysql removed"; else rc=1 && vstacklet::shell::text::warning "could not remove the system user mysql; remove it with: userdel mysql"; fi
-	fi
-	if [[ -n ${db_group} ]] && getent group mysql >/dev/null 2>&1 && [[ -z $(getent group mysql | cut -d: -f4) ]]; then
-		if groupdel mysql >/dev/null 2>&1; then vstacklet::shell::text::white " - the group mysql removed"; else rc=1 && vstacklet::shell::text::warning "could not remove the group mysql; remove it with: groupdel mysql"; fi
-	fi
-	# @script-note: after the purge, which keeps the user and group postgres on the tested releases; removing the user takes it out of ssl-cert too
-	if [[ -n ${pg_uid} && $(getent passwd postgres | cut -d: -f3) == "${pg_uid}" ]]; then
-		if userdel postgres >/dev/null 2>&1; then vstacklet::shell::text::white " - the system user postgres removed"; else rc=1 && vstacklet::shell::text::warning "could not remove the system user postgres; remove it with: userdel postgres"; fi
-	fi
-	if [[ -n ${pg_group} ]] && getent group postgres >/dev/null 2>&1 && [[ -z $(getent group postgres | cut -d: -f4) ]]; then
-		if groupdel postgres >/dev/null 2>&1; then vstacklet::shell::text::white " - the group postgres removed"; else rc=1 && vstacklet::shell::text::warning "could not remove the group postgres; remove it with: groupdel postgres"; fi
+		if [[ -n ${ftp_uid} && -n ${ftp_group} ]] && getent group ftp >/dev/null 2>&1 && [[ -z $(getent group ftp | cut -d: -f4) ]]; then groupdel ftp >/dev/null 2>&1 || { rc=1 && vstacklet::shell::text::warning "could not remove the group ftp; remove it with: groupdel ftp"; }; fi
+		# @script-note: after the purge, which removes smmta and smmsp on the tested releases; a user is removed only while its uid is the one the plan read
+		for p in "${sm_users[@]}"; do
+			if [[ $(getent passwd "${p%%:*}" | cut -d: -f3) == "${p#*:}" ]]; then
+				if userdel "${p%%:*}" >/dev/null 2>&1; then vstacklet::shell::text::white " - the system user ${p%%:*} removed"; else rc=1 && vstacklet::shell::text::warning "could not remove the system user ${p%%:*}; remove it with: userdel ${p%%:*}"; fi
+			fi
+			if getent group "${p%%:*}" >/dev/null 2>&1 && [[ -z $(getent group "${p%%:*}" | cut -d: -f4) ]]; then groupdel "${p%%:*}" >/dev/null 2>&1 || { rc=1 && vstacklet::shell::text::warning "could not remove the group ${p%%:*}; remove it with: groupdel ${p%%:*}"; }; fi
+		done
+		# @script-note: after the purge, which keeps Varnish's users and group on the tested releases; a user is removed only while its uid is the one the plan read
+		for p in "${vn_users[@]}"; do
+			if [[ $(getent passwd "${p%%:*}" | cut -d: -f3) == "${p#*:}" ]]; then
+				if userdel "${p%%:*}" >/dev/null 2>&1; then vstacklet::shell::text::white " - the system user ${p%%:*} removed"; else rc=1 && vstacklet::shell::text::warning "could not remove the system user ${p%%:*}; remove it with: userdel ${p%%:*}"; fi
+			fi
+		done
+		if [[ -n ${vn_group} ]] && getent group varnish >/dev/null 2>&1 && [[ -z $(getent group varnish | cut -d: -f4) ]]; then
+			if groupdel varnish >/dev/null 2>&1; then vstacklet::shell::text::white " - the group varnish removed"; else rc=1 && vstacklet::shell::text::warning "could not remove the group varnish; remove it with: groupdel varnish"; fi
+		fi
+		# @script-note: after the purge, which deletes the user redis on the tested releases and keeps its group
+		if [[ -n ${redis_uid} && $(getent passwd redis | cut -d: -f3) == "${redis_uid}" ]]; then
+			if userdel redis >/dev/null 2>&1; then vstacklet::shell::text::white " - the system user redis removed"; else rc=1 && vstacklet::shell::text::warning "could not remove the system user redis; remove it with: userdel redis"; fi
+		fi
+		if [[ -n ${redis_group} ]] && getent group redis >/dev/null 2>&1 && [[ -z $(getent group redis | cut -d: -f4) ]]; then
+			if groupdel redis >/dev/null 2>&1; then vstacklet::shell::text::white " - the group redis removed"; else rc=1 && vstacklet::shell::text::warning "could not remove the group redis; remove it with: groupdel redis"; fi
+		fi
+		# @script-note: after the purge, which keeps the user and group mysql on the tested releases
+		if [[ -n ${db_uid} && $(getent passwd mysql | cut -d: -f3) == "${db_uid}" ]]; then
+			# @script-note: USERGROUPS_ENAB=no keeps userdel from deleting a same-named group the owner had before (the packages make an existing mysql group the user's own); the group goes below only when it was the install's
+		if userdel -K USERGROUPS_ENAB=no mysql >/dev/null 2>&1; then vstacklet::shell::text::white " - the system user mysql removed"; else rc=1 && vstacklet::shell::text::warning "could not remove the system user mysql; remove it with: userdel mysql"; fi
+		fi
+		if [[ -n ${db_group} ]] && getent group mysql >/dev/null 2>&1 && [[ -z $(getent group mysql | cut -d: -f4) ]]; then
+			if groupdel mysql >/dev/null 2>&1; then vstacklet::shell::text::white " - the group mysql removed"; else rc=1 && vstacklet::shell::text::warning "could not remove the group mysql; remove it with: groupdel mysql"; fi
+		fi
+		# @script-note: after the purge, which keeps the user and group postgres on the tested releases; removing the user takes it out of ssl-cert too
+		if [[ -n ${pg_uid} && $(getent passwd postgres | cut -d: -f3) == "${pg_uid}" ]]; then
+			if userdel postgres >/dev/null 2>&1; then vstacklet::shell::text::white " - the system user postgres removed"; else rc=1 && vstacklet::shell::text::warning "could not remove the system user postgres; remove it with: userdel postgres"; fi
+		fi
+		if [[ -n ${pg_group} ]] && getent group postgres >/dev/null 2>&1 && [[ -z $(getent group postgres | cut -d: -f4) ]]; then
+			if groupdel postgres >/dev/null 2>&1; then vstacklet::shell::text::white " - the group postgres removed"; else rc=1 && vstacklet::shell::text::warning "could not remove the group postgres; remove it with: groupdel postgres"; fi
+		fi
+	else
+		vstacklet::shell::text::warning "the removal of the added packages failed (see apt's problem above), so the installer's paths and the accounts its packages added are kept for the next run; once apt can remove the packages, run vstacklet --rollback again."
 	fi
 	for p in "${rb_files[@]}"; do
 		if [[ ${p} == /etc/ssh/sshd_config ]] && ! sshd -t -f "${b}/files${p//\//_}" >/dev/null 2>&1; then

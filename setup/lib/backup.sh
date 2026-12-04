@@ -770,7 +770,7 @@ vstacklet::backup::pgtrial() {
 		printf '%s\n' 'SET search_path = pg_catalog;' "SELECT 'vstacklet-tables', pg_catalog.count(*) FROM pg_catalog.pg_class c JOIN pg_catalog.pg_namespace s ON s.oid = c.relnamespace WHERE c.relkind IN ('r', 'p') AND c.relpersistence <> 't' AND s.nspname NOT IN ('pg_catalog', 'information_schema') AND s.nspname NOT LIKE 'pg\_toast%';" 'ROLLBACK;'
 	} | vstacklet::backup::pgload "${vsb_pg_scratch}" -A -t 2>"${vsb_work}/load.err")" || [[ -e ${vsb_work}/restore.bad ]]; then
 		if grep -q vstacklet_guard "${vsb_work}/load.err" 2>/dev/null; then
-			vsb_why="this PostgreSQL's pg_restore ends its own transaction part way, so vStacklet cannot try the backup safely; nothing of the trial was kept, and the backup itself may be good"
+			vsb_why="this PostgreSQL's pg_restore ends its own transaction part way, so vStacklet cannot try the backup safely; nothing of the trial was kept, and the backup itself may be good; restore it with pg_restore yourself"
 		else
 			vsb_why="it does not load with its roles, owners, grants and settings ($(vstacklet::backup::pgerr | grep -oE '(ERROR|error): +[A-Za-z_ "]{1,80}' | head -n 1))"
 		fi

@@ -26,7 +26,8 @@ vstacklet::varnish::pins() {
 vstacklet::varnish::gate() {
 	vstacklet::varnish::pins
 	local pkg st p u
-	for pkg in varnish varnish-dev varnish-modules varnish-plus libvarnishapi2 libvarnishapi-dev; do
+	# @script-note: the library's package name follows its soname (libvarnishapi2 for 6.x, libvarnishapi3 since 7.0), so every libvarnishapi package dpkg knows counts
+	for pkg in varnish varnish-dev varnish-modules varnish-plus $(dpkg-query -W -f='${binary:Package}\n' 'libvarnishapi*' 2>/dev/null); do
 		st="$(dpkg-query -W -f='${db:Status-Status}' "${pkg}" 2>/dev/null)"
 		[[ ${st} == "installed" ]] && vstacklet::gate::refuse "${pkg} is already installed on this server; -varnish installs Varnish on servers without it."
 		[[ -n ${st} && ${st} != "not-installed" && ${st} != "installed" ]] && vstacklet::gate::refuse "${pkg} was installed on this server and left its settings (dpkg: ${st}; apt-get purge ${pkg} removes them). -varnish installs Varnish on servers without it."

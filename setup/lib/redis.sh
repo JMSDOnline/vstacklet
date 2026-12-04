@@ -41,7 +41,7 @@ vstacklet::redis::gate() {
 	[[ -n $(ss -Hltn "sport = :${VSTACKLET_REDIS_PORT}" 2>/dev/null) ]] && vstacklet::gate::refuse "port ${VSTACKLET_REDIS_PORT}, where -redis's Redis listens (on this server only), is already in use."
 	[[ $(cat /proc/sys/vm/overcommit_memory 2>/dev/null) =~ ^[0-2]$ ]] || vstacklet::gate::refuse "the kernel's vm.overcommit_memory cannot be read (/proc/sys/vm/overcommit_memory), and -redis sets it."
 	other="$(vstacklet::redis::sysctl_others)"
-	vstacklet::gate::notice "-redis installs Redis from your release's archive, listening on this server only (127.0.0.1, and ::1 where the server has IPv6; port ${VSTACKLET_REDIS_PORT}), with a password every client must give, and PHP's redis extension. It also sets the kernel's vm.overcommit_memory to 1 for the whole server, as Redis advises, so its background saves do not fail when memory is low.${other:+ ${other% } also set vm.overcommit_memory; at boot the file read last wins, so check that none sets a value other than 1.}"
+	vstacklet::gate::notice "-redis installs Redis from your release's archive, listening on this server only (127.0.0.1, and ::1 where the server has IPv6; port ${VSTACKLET_REDIS_PORT}), with a password every client must give, and PHP's redis extension. It also sets the kernel's vm.overcommit_memory to 1 for the whole server, as Redis advises, so its background saves do not fail when memory is low.${other:+ These sysctl files also set vm.overcommit_memory: ${other% }; at boot the file read last wins, so check that none sets a value other than 1.}"
 }
 
 # @script-note: the sysctl files other than vStacklet's that set vm.overcommit_memory, in every folder sysctl.d(5) reads and in each form it accepts (a leading "-", a dot or a slash); prints them on one line, or nothing
@@ -141,7 +141,7 @@ vstacklet::redis::install() {
 	[[ $(systemctl show -P ExecStart redis-server 2>/dev/null) == *"--include \${CREDENTIALS_DIRECTORY}/vstacklet-redis.conf"* ]] || vstacklet::redis::fail "redis-server is not set to start with ${VSTACKLET_REDIS_CONF}"
 	# @script-note: the drop-in replaces the unit's ExecStart with a copy of it; a package whose unit starts Redis another way would be overridden for good, so the install stops instead
 	out="$(systemctl show -P FragmentPath redis-server 2>/dev/null)"
-	grep -qxF 'ExecStart=/usr/bin/redis-server /etc/redis/redis.conf --supervised systemd --daemonize no' "${out}" 2>/dev/null || vstacklet::redis::fail "redis-server's unit (${out:-not found}) no longer starts Redis the way this vStacklet's drop-in copies; update vStacklet"
+	grep -qxF 'ExecStart=/usr/bin/redis-server /etc/redis/redis.conf --supervised systemd --daemonize no' "${out}" 2>/dev/null || vstacklet::redis::fail "redis-server's unit (${out:-not found}) no longer starts Redis the way this vStacklet's drop-in copies; run the bootstrap again for the newest vStacklet, or run without -redis"
 	# @script-note: a restart here makes sure the running Redis is the one started with vStacklet's settings, and shows that a restart keeps the password
 	vstacklet::log::try systemctl restart redis-server || vstacklet::redis::fail "Redis did not start (journalctl -u redis-server says why)"
 	for i in {1..20}; do

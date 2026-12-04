@@ -88,6 +88,7 @@ check "-redisP below 1024 is refused" "ERROR option '-redisP': Redis runs as its
 check "-redisP below 1024 exits 1" $'\n'"rc=1" "$(args_run -nginx -redis -redisP 637)"
 check "-redisPw with a password exits 1" $'\n'"rc=1" "$(args_run -nginx -redis -redisPw 'secretvalue1')"
 check "-varnishP below 1024 (1023) is refused" "ERROR option '-varnishP': Varnish now listens on this server only, behind nginx, which keeps ports 80 and 443; choose a port from 1024 to 65535 for it (default 6081)" "$(args_run -nginx -varnish -varnishP 1023)"
+check "-varnishP 1023 exits 1" $'\n'"rc=1" "$(args_run -nginx -varnish -varnishP 1023)"
 for p in 6082 6091 8080; do
 	check "-varnishP ${p} is refused" "ERROR port ${p} is set for varnish_port, but -varnish uses it on this server (its admin port, its purge listener and the site block it fetches from take 6082, 6091 and 8080); choose another port. Nothing was changed."$'\n'"rc=1" "$(args_run -nginx -varnish -varnishP "${p}")"
 done
@@ -120,6 +121,12 @@ env_run() {
 	) 2>&1
 }
 check "exported options are not taken as options" "nginx=[1] mariadb=[] mysql=[] wordpress=[] php=[8.4] http_port=[] https_port=[] ssh_port=[] web_root=[] setup_reboot=[] phpmyadmin=[] tls_staging=[]" "$(nginx=x mariadb=1 mysql=1 wordpress=1 php=7.4 http_port=81 https_port=444 ssh_port=2222 web_root=/srv/x setup_reboot=1 phpmyadmin=1 tls_staging=1 env_run -nginx)"
+# the entry script clears the installer's own state flags (the failure messages and the interrupt trap read them) before its first step
+flags="$(sed -n 's/^unset -v \(rollback .*\)$/\1/p' "${here}/setup/vstacklet-server-stack.sh")"
+for f in rollback rollback_started vstacklet_changes_started vstacklet_failed_step verbosity pg_pid; do
+	check "the entry script clears ${f} before its first step" " ${f} " " ${flags} "
+done
+check "the flags are cleared before the first step runs" "yes" "$(awk '/^unset -v rollback /{u=NR} /^vstacklet::environment::functions /{f=NR} END {print (u && f && u < f) ? "yes" : "no"}' "${here}/setup/vstacklet-server-stack.sh")"
 # the installer's gate names a vStacklet 3.x server (its install record or log folder, no /etc/vstacklet, no 4.0 install record) instead of saying "rebuild the server"
 is_v3() {
 	# shellcheck source=/dev/null

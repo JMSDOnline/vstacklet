@@ -551,6 +551,9 @@ vstacklet::setup::pre_kept() {
 			[[ -z ${h} ]] || return 1
 		fi
 	done
+	for f in dpkg apt base-files; do
+		grep -qxE "${f}(:[a-z0-9]+)?" "${p}/packages" || return 1
+	done
 }
 
 # @script-note: after the bootstrap's own install, the same folder also records the packages, manual marks and /root/.bashrc as the bootstrap left them; the installer's record then removes only what the bootstrap added, and keeps anything installed or edited between the bootstrap and the installer. complete gains the time and a SHA-256 for each file; without these lines the installer does not use the folder
