@@ -76,6 +76,7 @@ notes:
     ```bash
     curl sudo wget git gpg lsb-release bind9-dnsutils openssl bc jq
     ```
+- Run again before any install (after one the installer refused, say), it keeps the record of the server the first bootstrap took, so a rollback still removes the tools that bootstrap installed.
 - On a fresh server, when the clone fails or the branch no longer holds vStacklet 4 after the check, it undoes its own changes before it stops: it removes the packages it installed (tools already on the server stay), puts back their manual marks and `/root/.bashrc`, and removes the `/backup` and `/root/vstacklet` folders it created and its record of the server; the package upgrades it ran first stay.
 
 ---

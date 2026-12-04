@@ -67,9 +67,9 @@ Options offered in vStacklet 4.1:
 | -redis | --redis | Redis on this server only (127.0.0.1, and ::1 where the server has IPv6; port 6379) with a password every client gives, and PHP's redis extension; off by default; sets vm.overcommit_memory to 1, as Redis advises |
 | -redisP | --redis_port | Redis's port on the loopback address (1024 to 65535; default 6379) |
 | -postgre | --postgresql | back in 4.2: PostgreSQL 18 from PostgreSQL's own repository, on this server only (127.0.0.1 and ::1, port 5432), postgres through the socket only, and PHP's pgsql extension; off by default (WordPress does not use it) |
-| -postgreP | --postgresql_port | PostgreSQL's port on the loopback address (1024 to 65535; default 5432) |
-| -postgreU | --postgresql_user | a PostgreSQL admin role (superuser) to create, signing in with a password over the loopback address; its password goes to /root/.pgpass (root only) |
-| -postgrePw | --postgresql_password | a file holding the admin role's password (owned by root, mode 600 or 400, in a folder only root can change); left out, one is generated |
+| -postgreP | --postgresql_port | back in 4.2: PostgreSQL's port on the loopback address (1024 to 65535; default 5432) |
+| -postgreU | --postgresql_user | back in 4.2: a PostgreSQL admin role (superuser) to create, signing in with a password, over the loopback address or the socket; its password goes to /root/.pgpass (root only) |
+| -postgrePw | --postgresql_password | back in 4.2: a file holding the admin role's password (owned by root, mode 600 or 400, in a folder only root can change); left out, one is generated |
 | -redisPw | --redis_password | a file holding Redis's password (owned by root, mode 600 or 400); left out, one is generated into /etc/vstacklet/redis/redis.conf (root only) |
 | -sendmail | --sendmail | sendmail on this server only (127.0.0.1, ports 25 and 587), so the server can send its own mail; mail for root goes to the -e address; off by default (needs -e, and a fully qualified hostname, from -hn or the server's own) |
 | -sendmailP | --sendmail_port | sendmail's submission port on 127.0.0.1 (default 587); the firewall opens nothing for it |
