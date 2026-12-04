@@ -35,26 +35,100 @@ vstacklet::php::install() {
 }
 
 ##################################################################################
+# @name: vstacklet::ioncube::pins
+# @description: The ionCube Loader release vStacklet installs and where it goes. ionCube serves its loaders only from unversioned "latest" URLs and publishes no checksum or signature, so vStacklet pins the SHA-256 of the archive it tested, per architecture; when ionCube publishes a newer loader the download no longer matches and -ioncube stops before any change until a later vStacklet release pins it.
+##################################################################################
+vstacklet::ioncube::pins() {
+	# @script-note: ionCube Loader 15.5.1, released 2026-09-18, the newest on 2026-12-04; each SHA-256 read on lab downloads from three servers on 2026-12-04 (the same file on all three); a new pin updates both architectures in one commit, after the lab has read both archives (the 8.3, 8.4 and 8.5 loaders present, the arm64 ones built for aarch64 and asking for no newer glibc than the oldest supported release ships)
+	declare -g VSTACKLET_IONCUBE_VERSION="15.5.1"
+	declare -gA VSTACKLET_IONCUBE_FILE=([amd64]="ioncube_loaders_lin_x86-64.tar.gz" [arm64]="ioncube_loaders_lin_aarch64.tar.gz")
+	declare -gA VSTACKLET_IONCUBE_SHA256=([amd64]="739962bd012e77ee82bf01f77a9641f050e4be057f0a5d1a95fe59ce11fd62ba" [arm64]="b091974aa80a76bd798d71fd5209797d93749b0be13eaff978a3dbe0106b9e1f")
+	declare -g VSTACKLET_IONCUBE_URL="https://downloads.ioncube.com/loader_downloads"
+	# @script-note: the folder ionCube's own README names for the loader when it is not put in PHP's extension folder, so the file is vStacklet's and never one of the PHP package's; and what the install did (read by the rollback)
+	declare -g VSTACKLET_IONCUBE_DIR="/usr/local/ioncube"
+	declare -g VSTACKLET_IONCUBE_STATE="/etc/vstacklet/ioncube"
+}
+
+##################################################################################
+# @name: vstacklet::ioncube::gate
+# @description: Called by the gate, before any change: refuses -ioncube where an ionCube Loader is already set up for any PHP on the server, or where /usr/local/ioncube exists; then downloads the pinned archive for this architecture into a private folder (mktemp -d, inside the gate's own temporary folder, removed on exit) and refuses the install unless it matches the pinned SHA-256 and holds the loader for the chosen PHP. Nothing from the download is run; the install copies one file from it later.
+##################################################################################
+vstacklet::ioncube::gate() {
+	vstacklet::ioncube::pins
+	local v="${VSTACKLET_IONCUBE_VERSION}" arch="${vstacklet_arch-}" f u d got m
+	f="${VSTACKLET_IONCUBE_FILE[${arch}]-}"
+	[[ -n ${f} ]] || vstacklet::gate::refuse "ionCube Loader: no pinned download for the architecture '${arch:-unknown}'; run without -ioncube."
+	[[ -e ${VSTACKLET_IONCUBE_DIR} || -L ${VSTACKLET_IONCUBE_DIR} ]] && vstacklet::gate::refuse "${VSTACKLET_IONCUBE_DIR} already exists; -ioncube installs the ionCube Loader there, on servers without one. Nothing was changed."
+	m="$(grep -rlis --include='*.ini' -e 'ioncube' /etc/php 2>/dev/null)"
+	[[ -n ${m} ]] && vstacklet::gate::refuse "an ionCube Loader is already set up for PHP on this server (${m%%$'\n'*}); -ioncube installs it on servers without one. Nothing was changed."
+	[[ -n ${vs_apt_tmp-} && -d ${vs_apt_tmp} ]] || vstacklet::gate::refuse "ionCube Loader: the gate's temporary folder is missing."
+	d="$(mktemp -d "${vs_apt_tmp}/ioncube.XXXXXXXX")" || vstacklet::gate::refuse "ionCube Loader: could not make a private folder for the download."
+	u="${VSTACKLET_IONCUBE_URL}/${f}"
+	curl -fsS --proto '=https' --tlsv1.2 --max-time 300 -o "${d}/${f}" "${u}" 2>"${d}/curl.err" || vstacklet::gate::refuse "the ionCube Loader could not be downloaded from ${u} ($(head -n 1 "${d}/curl.err")). Nothing was changed."
+	got="$(sha256sum "${d}/${f}" | cut -d' ' -f1)"
+	[[ ${got} == "${VSTACKLET_IONCUBE_SHA256[${arch}]}" ]] || vstacklet::gate::refuse "the ionCube Loader download does not match the SHA-256 vStacklet pins for ${v}; ionCube has probably published a newer loader. Update vStacklet (vstacklet --check_update) or run without -ioncube. Nothing from the download was used, and nothing was changed."
+	# @script-note: the listing is read whole before it is searched, so a search that stops early cannot fail the listing
+	m="$(tar -tzf "${d}/${f}" 2>/dev/null)" || vstacklet::gate::refuse "the ionCube Loader ${v} download could not be read as an archive; run without -ioncube. Nothing was changed."
+	[[ $'\n'${m}$'\n' == *$'\n'"ioncube/ioncube_loader_lin_${php}.so"$'\n'* ]] || vstacklet::gate::refuse "the ionCube Loader ${v} download holds no loader for PHP ${php}; run without -ioncube. Nothing was changed."
+	declare -g vs_ioncube_archive="${d}/${f}"
+}
+
+##################################################################################
+# @name: vstacklet::ioncube::fail
+# @description: Stops the install with the reason.
+# @arg: $1 - the reason
+##################################################################################
+vstacklet::ioncube::fail() {
+	vstacklet::apt::fail "ionCube Loader: $1"
+}
+
+##################################################################################
 # @name: vstacklet::ioncube::install (28)
-# @description: Install ionCube loader. [see function](https://github.com/JMSDOnline/vstacklet/blob/main/setup/vstacklet-server-stack.sh#L1863-L1901)
+# @description: Installs the ionCube Loader for the chosen PHP, for PHP-FPM and the CLI, from the download the gate checked.
 #
 # notes:
-# - the ioncube loader will be available for the php version specified
-#   from the `-php | --php` option.
+# - off by default; needed only to run PHP files encoded with ionCube's Encoder
+# - the release: ionCube Loader 15.5.1 from downloads.ioncube.com; ionCube publishes no checksum or signature, so before any change the download must match the SHA-256 vStacklet pins for this architecture (amd64 or arm64), or the install stops; when ionCube publishes a newer loader the pin no longer matches, and a later vStacklet release pins it
+# - the loader for the chosen PHP (8.3, 8.4 or 8.5) goes to /usr/local/ioncube with ionCube's licence, owned by root; nothing else from the download is kept, and nothing from it is run
+# - /etc/php/<version>/mods-available/ioncube.ini loads it, linked as 00-ioncube.ini into PHP-FPM's and the CLI's conf.d so it loads first, as ionCube asks, before OPcache
+# - the install checks that the CLI runs PHP code with it and that PHP-FPM loads it, and stops with the reason if not
+# - tested on amd64; on arm64 the loader has not been run by vStacklet's tests, and the same checks stop the install with the reason (the architecture, the kernel's page size and PHP's own error) if it does not load
+# - vstacklet --rollback removes /usr/local/ioncube, the ini file and its two links
 # @option: $1 - `-ioncube | --ioncube` (optional) (takes no arguments)
-# @example: vstacklet -ioncube -php 8.4
+# @example: vstacklet -nginx -php 8.4 -ioncube
 # @null
-# @return_code: 31 - failed to switch to /tmp directory.
-# @return_code: 32 - failed to download ionCube loader.
-# @return_code: 33 - failed to extract ionCube loader.
-# @return_code: 34 - failed to switch to /tmp/ioncube directory.
-# @return_code: 35 - failed to copy ionCube loader to /usr/lib/php/ directory.
 # @break
 ##################################################################################
 vstacklet::ioncube::install() {
-	if [[ -n ${ioncube} ]]; then
-		vstacklet::shell::misc::nl
-		# @script-note: the 3.x loader paths covered PHP 7.4 and 8.1 only; the vStacklet 4 loader install (pinned download, every supported PHP) is not written yet
-		vstacklet::shell::text::yellow "ionCube Loader is not offered in vStacklet 4 yet. Skipping ..."
-	fi
+	[[ -n ${ioncube-} ]] || return 0
+	vstacklet::ioncube::pins
+	local v="${VSTACKLET_IONCUBE_VERSION}" dir="${VSTACKLET_IONCUBE_DIR}" src so ini l out err why
+	vstacklet::shell::misc::nl
+	vstacklet::shell::text::white "installing the ionCube Loader ${v} for PHP ${php} (checked before the install began) ... "
+	[[ -n ${vs_ioncube_archive-} && -f ${vs_ioncube_archive} ]] || vstacklet::ioncube::fail "the checked download is missing"
+	[[ $(sha256sum "${vs_ioncube_archive}" | cut -d' ' -f1) == "${VSTACKLET_IONCUBE_SHA256[${vstacklet_arch}]}" ]] || vstacklet::ioncube::fail "the checked download changed since the gate"
+	src="${vs_ioncube_archive%/*}/src"
+	{ mkdir -m 0700 "${src}" && tar -xzf "${vs_ioncube_archive}" -C "${src}" --no-same-owner --no-same-permissions "ioncube/ioncube_loader_lin_${php}.so" ioncube/LICENSE.txt 2>>"${vslog}"; } || vstacklet::ioncube::fail "the loader could not be unpacked from the download"
+	so="${src}/ioncube/ioncube_loader_lin_${php}.so"
+	[[ -f ${so} && ! -L ${so} && -f ${src}/ioncube/LICENSE.txt && ! -L ${src}/ioncube/LICENSE.txt ]] || vstacklet::ioncube::fail "the download did not hold the loader for PHP ${php} and its licence as plain files"
+	ini="/etc/php/${php}/mods-available/ioncube.ini"
+	# @script-note: the state file comes first, so the rollback knows the ini file and its links are vStacklet's even when a later step stops the install
+	{ mkdir -p "${VSTACKLET_IONCUBE_STATE%/*}" && printf '%s\n' "version=${v}" "php=${php}" "ini=${ini}" >"${VSTACKLET_IONCUBE_STATE}"; } || vstacklet::ioncube::fail "could not write ${VSTACKLET_IONCUBE_STATE}"
+	{ install -d -m 0755 -o root -g root "${dir}" && install -m 0644 -o root -g root "${so}" "${dir}/ioncube_loader_lin_${php}.so" && install -m 0644 -o root -g root "${src}/ioncube/LICENSE.txt" "${dir}/LICENSE.txt"; } || vstacklet::ioncube::fail "could not copy the loader to ${dir}"
+	rm -rf -- "${src}"
+	printf '%s\n' "; vStacklet: the ionCube Loader ${v} for PHP ${php}, from ${dir} (vstacklet -ioncube)." "; It must be the first Zend extension PHP loads, so it is linked as 00-ioncube.ini." "; priority=00" "zend_extension=${dir}/ioncube_loader_lin_${php}.so" >"${ini}" || vstacklet::ioncube::fail "could not write ${ini}"
+	chmod 0644 "${ini}" || vstacklet::ioncube::fail "could not set the mode of ${ini}"
+	for l in "/etc/php/${php}/cli/conf.d/00-ioncube.ini" "/etc/php/${php}/fpm/conf.d/00-ioncube.ini"; do
+		ln -s "${ini}" "${l}" || vstacklet::ioncube::fail "could not link ${l}"
+	done
+	# @script-note: ioncube_loader_version() exists only while the loader is loaded, so the CLI check runs PHP code with it; PHP-FPM's own -m reads PHP-FPM's ini files; a stop names what is needed to report it (the loader file, the architecture, the kernel's page size and PHP's own first error line)
+	err="${src%/*}/php.err"
+	why="(loader ${dir}/ioncube_loader_lin_${php}.so, architecture ${vstacklet_arch}, page size $(getconf PAGESIZE 2>/dev/null || echo unknown))"
+	out="$("php${php}" -r 'echo function_exists("ioncube_loader_version") ? ioncube_loader_version() : "";' 2>"${err}")"
+	[[ ${out} == "${v}" ]] || vstacklet::ioncube::fail "PHP ${php}'s CLI did not load the loader ${why}; it reported '${out:-nothing}', PHP said: $(grep -m 1 . "${err}")"
+	out="$("php-fpm${php}" -m 2>"${err}")"
+	[[ ${out} == *"the ionCube PHP Loader"* ]] || vstacklet::ioncube::fail "PHP-FPM ${php} did not load the loader ${why}; PHP-FPM said: $(grep -m 1 . "${err}")"
+	vstacklet::log systemctl restart "php${php}-fpm"
+	systemctl is-active --quiet "php${php}-fpm" || vstacklet::ioncube::fail "PHP-FPM ${php} did not start with the loader; see: journalctl -u php${php}-fpm"
+	vstacklet::shell::text::green "ionCube Loader ${v} loaded by PHP ${php} (FPM and CLI)."
 }

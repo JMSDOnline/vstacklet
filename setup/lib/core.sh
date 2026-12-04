@@ -137,12 +137,6 @@ vstacklet::error::display() {
 		23) error="failed to generate dhparam file." ;;
 		24) error="failed to generate self-signed certificate." ;;
 		25) error="failed to create the web root's public folder." ;;
-		# vstacklet::ioncube::install (28)
-		31) error="failed to switch to /tmp directory." ;;
-		32) error="failed to download ionCube Loader." ;;
-		33) error="failed to extract ionCube Loader." ;;
-		34) error="failed to switch to /tmp/ioncube directory." ;;
-		35) error="failed to copy ionCube loader to /usr/lib/php/ directory." ;;
 		# vstacklet::mariadb::install (29)
 		36) error="failed to install MariaDB dependencies." ;;
 		37) error="failed to initialize MariaDB secure installation." ;;

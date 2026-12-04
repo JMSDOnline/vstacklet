@@ -74,7 +74,7 @@ vstacklet::gate::rollback_first() {
 
 ##################################################################################
 # @name: vstacklet::gate::install (3.i)
-# @description: Runs after the options are read and before anything on the server is changed: the PHP version's support dates, ionCube on arm64, fresh servers only (no earlier vStacklet install, no apache2, no nginx site of its own, the web ports free), then dpkg's state (nothing unfinished; packages left reinstall-required are named with the command that clears them), then the package check (vstacklet::apt::gate: the server's sources, the vendor keys, and a simulated install of the whole package list in a private apt state).
+# @description: Runs after the options are read and before anything on the server is changed: the PHP version's support dates, fresh servers only (no earlier vStacklet install, no apache2, no nginx site of its own, the web ports free), then dpkg's state (nothing unfinished; packages left reinstall-required are named with the command that clears them), then the package check (vstacklet::apt::gate: the server's sources, the vendor keys, and a simulated install of the whole package list in a private apt state).
 ##################################################################################
 # @script-note: a vStacklet 3.x install leaves its install record or its log folder, never /etc/vstacklet or a 4.0 install record (vStacklet 4 writes /etc/vstacklet before its first log), so the installer can name a 3.x server, most likely after 3.x's own --check_update
 vstacklet::gate::is_v3() {
@@ -90,7 +90,6 @@ vstacklet::gate::install() {
 		[[ ${today} > "${r_security}" ]] && vstacklet::gate::refuse "PHP ${php} reached the end of its security support on ${r_security}; choose a newer version with -php."
 		[[ ${today} > "${r_active}" ]] && vstacklet::gate::notice "PHP ${php} receives security fixes only (until ${r_security}); a newer version gets bug fixes too."
 	done
-	[[ -n ${ioncube} && ${vstacklet_arch} == "arm64" ]] && vstacklet::gate::refuse "ionCube Loader is not offered on arm64 by this installer; run without -ioncube."
 	# @script-note: Docker's published ports bypass ufw and its rules conflict with direct nftables use, so the firewall vStacklet sets up could not be trusted
 	if command -v docker >/dev/null 2>&1 || [[ $(dpkg-query -W -f='${Status}' docker-ce docker.io moby-engine 2>/dev/null) == *"ok installed"* ]]; then
 		vstacklet::gate::refuse "Docker is installed on this server. Docker's published ports bypass the host firewall rules, so vStacklet installs on servers without Docker only."
@@ -146,5 +145,7 @@ vstacklet::gate::install() {
 	vstacklet::apt::gate
 	# @script-note: -pma: the release is downloaded and checked here, before any change, so a failed download or check stops the install with nothing to undo
 	[[ -n ${phpmyadmin-} ]] && vstacklet::phpmyadmin::fetch
+	# @script-note: -ioncube: an ionCube Loader already set up stops the install here; the pinned download is fetched and checked here too, before any change
+	[[ -n ${ioncube-} ]] && vstacklet::ioncube::gate
 	return 0
 }

@@ -8,7 +8,7 @@
 # @return_code: 1 - the record could not be written; nothing was changed.
 ################################################################################
 vstacklet::rollback::paths() {
-	printf '%s\n' /etc/vstacklet /etc/nginx /etc/nginx-pre-vstacklet /etc/systemd/system/nginx.service.d /etc/php /etc/mysql /var/lib/mysql /var/lib/mysql-files /var/lib/mysql-keyring /var/log/mysql /etc/varnish /var/lib/varnish /var/log/varnish /etc/systemd/system/varnish.service.d /etc/redis /var/lib/redis /var/log/redis /etc/systemd/system/redis-server.service.d /etc/sysctl.d/60-vstacklet-redis.conf /etc/postgresql /etc/postgresql-common /var/lib/postgresql /var/log/postgresql /run/postgresql /root/.pgpass /etc/phpmyadmin /usr/share/phpmyadmin /opt/phpmyadmin /var/lib/phpmyadmin /etc/iptables /etc/fail2ban /var/lib/fail2ban /etc/vsftpd.conf /etc/vsftpd.chroot_list /etc/vsftpd /etc/systemd/system/vsftpd.service.d /etc/pam.d/vstacklet-ftp /var/log/vsftpd.log /root/vstacklet-ftp.pw /srv/ftp /run/vsftpd /etc/mail /var/spool/mqueue /var/spool/mqueue-client /var/lib/sendmail /etc/aliases /etc/mailname /var/log/mail.log /var/log/mail.err /var/log/mail.warn /etc/aliases.vstacklet /root/.my.cnf /root/.acme.sh /root/acme.sh /usr/local/bin/wp /var/www /usr/share/keyrings/nginx-archive-keyring.gpg /usr/share/keyrings/redis-archive-keyring.gpg
+	printf '%s\n' /etc/vstacklet /etc/nginx /etc/nginx-pre-vstacklet /etc/systemd/system/nginx.service.d /etc/php /etc/mysql /var/lib/mysql /var/lib/mysql-files /var/lib/mysql-keyring /var/log/mysql /etc/varnish /var/lib/varnish /var/log/varnish /etc/systemd/system/varnish.service.d /etc/redis /var/lib/redis /var/log/redis /etc/systemd/system/redis-server.service.d /etc/sysctl.d/60-vstacklet-redis.conf /etc/postgresql /etc/postgresql-common /var/lib/postgresql /var/log/postgresql /run/postgresql /root/.pgpass /etc/phpmyadmin /usr/share/phpmyadmin /opt/phpmyadmin /var/lib/phpmyadmin /usr/local/ioncube /etc/iptables /etc/fail2ban /var/lib/fail2ban /etc/vsftpd.conf /etc/vsftpd.chroot_list /etc/vsftpd /etc/systemd/system/vsftpd.service.d /etc/pam.d/vstacklet-ftp /var/log/vsftpd.log /root/vstacklet-ftp.pw /srv/ftp /run/vsftpd /etc/mail /var/spool/mqueue /var/spool/mqueue-client /var/lib/sendmail /etc/aliases /etc/mailname /var/log/mail.log /var/log/mail.err /var/log/mail.warn /etc/aliases.vstacklet /root/.my.cnf /root/.acme.sh /root/acme.sh /usr/local/bin/wp /var/www /usr/share/keyrings/nginx-archive-keyring.gpg /usr/share/keyrings/redis-archive-keyring.gpg
 }
 
 vstacklet::rollback::files() {
@@ -241,6 +241,12 @@ vstacklet::rollback::plan() {
 		p="$(sed -n 's/^pool=//p' /etc/vstacklet/phpmyadmin | head -n 1)"
 		[[ ${p} =~ ^/etc/php/[0-9]+\.[0-9]+/fpm/pool\.d/phpmyadmin\.conf$ && -f ${p} ]] && rb_pma_pool="${p}"
 	fi
+	# @script-note: -ioncube's ini file and its two conf.d links, from vStacklet's state file: removed on their own, since /etc/php stays when PHP was on the server before the record (/usr/local/ioncube is a recorded path); only paths of the form -ioncube writes, and a link only while it points at that ini file
+	declare -g rb_ic_php=""
+	if [[ -f /etc/vstacklet/ioncube && ! -L /etc/vstacklet/ioncube ]]; then
+		p="$(sed -n 's/^php=//p' /etc/vstacklet/ioncube | head -n 1)"
+		[[ ${p} =~ ^8\.[0-9]+$ ]] && rb_ic_php="${p}"
+	fi
 	# @script-note: -ftp: the vsftpd package adds the system user ftp (home /srv/ftp), and on Debian 13 its removal keeps it; the user counts as the package's only when -ftp's state file says it was absent before and its entry is still the package's (a system uid, home /srv/ftp)
 	declare -g rb_ftp_uid="" rb_ftp_group=""
 	if [[ -f /etc/vstacklet/ftp/state && ! -L /etc/vstacklet/ftp/state ]] && grep -qx 'ftp_system_user=absent' /etc/vstacklet/ftp/state; then
@@ -363,6 +369,7 @@ vstacklet::rollback::plan() {
 	vstacklet::rollback::dns_note
 	[[ -n ${rb_pma_pool} ]] && vstacklet::shell::text::white " - remove phpMyAdmin's PHP pool ${rb_pma_pool}"
 	[[ -n ${rb_pma_user} ]] && vstacklet::shell::text::white " - remove the system user ${rb_pma_user} (and its group) that -pma created for phpMyAdmin's PHP pool"
+	[[ -n ${rb_ic_php} ]] && vstacklet::shell::text::white " - remove the ionCube Loader's /etc/php/${rb_ic_php}/mods-available/ioncube.ini and its 00-ioncube.ini links for PHP-FPM and the CLI"
 	[[ -n ${rb_ftp_uid} ]] && vstacklet::shell::text::white " - remove the system user ftp (and its group), which the vsftpd package added for -ftp, if removing the package leaves it"
 	((${#rb_vn_users[@]})) && vstacklet::shell::text::white " - remove the system users varnish, vcache and varnishlog and the group varnish, which the Varnish package added for -varnish and its removal keeps"
 	[[ -n ${rb_redis_uid}${rb_redis_group} ]] && vstacklet::shell::text::white " - remove the system user and group redis, which the Redis package added for -redis, if removing the package leaves them"
@@ -394,6 +401,7 @@ vstacklet::rollback::restore() {
 	local -a apt_opts=(-y -o DPkg::Lock::Timeout=300 -o Dpkg::Options::=--force-confdef -o Dpkg::Options::=--force-confold) missing=()
 	vstacklet::rollback::check || { vstacklet::shell::text::error "the install record changed after it was checked; nothing was changed." && return 1; }
 	# @script-note: -pma's user and pool, taken once from the plan: the state file goes with /etc/vstacklet below, and later plans are recomputed
+	local ic_php="${rb_ic_php-}" ic_ini="" ic_link=""
 	local pma_user="${rb_pma_user-}" pma_uid="${rb_pma_uid-}" pma_pool="${rb_pma_pool-}" ftp_uid="${rb_ftp_uid-}" ftp_group="${rb_ftp_group-}"
 	local -a sm_users=("${rb_sm_users[@]}")
 	local redis_uid="${rb_redis_uid-}" redis_group="${rb_redis_group-}" redis_oc="${rb_redis_oc-}" pg_uid="${rb_pg_uid-}" pg_group="${rb_pg_group-}"
@@ -475,6 +483,16 @@ vstacklet::rollback::restore() {
 		vstacklet::shell::text::white " - phpMyAdmin's PHP pool ${pma_pool} removed"
 		u="${pma_pool#/etc/php/}" && u="php${u%%/*}-fpm"
 		systemctl try-restart "${u}" >/dev/null 2>&1 || { rc=1 && vstacklet::shell::text::warning "${u} did not restart without phpMyAdmin's pool, so PHP sites from before the install may be down; see: systemctl status ${u}"; }
+	fi
+	# @script-note: -ioncube's links go before its ini file; a PHP-FPM from before the record is restarted without the loader
+	if [[ -n ${ic_php} ]]; then
+		ic_ini="/etc/php/${ic_php}/mods-available/ioncube.ini"
+		for ic_link in "/etc/php/${ic_php}/cli/conf.d/00-ioncube.ini" "/etc/php/${ic_php}/fpm/conf.d/00-ioncube.ini"; do
+			if [[ -L ${ic_link} && $(readlink "${ic_link}") == "${ic_ini}" ]]; then rm -f -- "${ic_link}" || rc=1; fi
+		done
+		if [[ -f ${ic_ini} && ! -L ${ic_ini} ]]; then rm -f -- "${ic_ini}" || rc=1; fi
+		vstacklet::shell::text::white " - the ionCube Loader's ini file and links for PHP ${ic_php} removed"
+		systemctl try-restart "php${ic_php}-fpm" >/dev/null 2>&1 || { rc=1 && vstacklet::shell::text::warning "php${ic_php}-fpm did not restart without the ionCube Loader, so PHP sites from before the install may be down; see: systemctl status php${ic_php}-fpm"; }
 	fi
 	# @script-note: the backup schedule's unit files are vStacklet's own, whatever the record lists; the backups in /backup/vstacklet and their key stay
 	if [[ -e /etc/systemd/system/vstacklet-backup.timer || -e /etc/systemd/system/vstacklet-backup.service ]]; then

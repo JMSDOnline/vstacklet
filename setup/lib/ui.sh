@@ -101,6 +101,7 @@ vstacklet::message::complete() {
 	[[ -n ${varnish-} ]] && vstacklet::shell::text::white " - Varnish: between nginx and the site, on this server only (127.0.0.1, port ${varnish_port:-6081}); admin port 6082 with the secret in /etc/varnish/secret; PURGE on port 6091 only"
 	[[ -n ${redis-} ]] && vstacklet::shell::text::white " - Redis: on this server only (127.0.0.1, and ::1 where the server has IPv6; port ${redis_port:-6379}); its password is in /etc/vstacklet/redis/redis.conf (root only)"
 	[[ -n ${postgresql-} ]] && vstacklet::shell::text::white " - PostgreSQL ${VSTACKLET_PG_MAJOR}: on this server only (127.0.0.1 and ::1, port ${postgresql_port:-5432}); postgres signs in through the socket (runuser -u postgres -- psql)${postgresql_user:+; the admin role ${postgresql_user} signs in over 127.0.0.1 with its password from /root/.pgpass (root only)}"
+	[[ -n ${ioncube-} ]] && vstacklet::shell::text::white " - ionCube Loader ${VSTACKLET_IONCUBE_VERSION-}: loaded by PHP ${php} (PHP-FPM and the CLI) from /usr/local/ioncube"
 	[[ -n ${sendmail-} ]] && vstacklet::shell::text::white " - sendmail: on this server only (127.0.0.1, ports 25 and ${sendmail_port:-587}); mail for root goes to ${email}"
 	# @script-note: a vendor key that expires within 90 days, repeated from the package check so it is seen
 	if [[ ${vs_key_expiry[0]+x} ]]; then
@@ -242,7 +243,7 @@ vstacklet::help::display() {
 	vstacklet::shell::text::white "    Sets the HTTP port for the server."
 	vstacklet::shell::misc::nl
 	vstacklet::shell::text::white " -ioncube, --ioncube"
-	vstacklet::shell::text::white "    Not offered in vStacklet 4 yet; see What changed in 4.0 in the README."
+	vstacklet::shell::text::white "    Installs the ionCube Loader for the chosen PHP (PHP-FPM and the CLI), from ionCube's download checked against the SHA-256 vStacklet pins; needed only for PHP files encoded with ionCube's Encoder."
 	vstacklet::shell::misc::nl
 	vstacklet::shell::text::white " -mariadb, --mariadb"
 	vstacklet::shell::text::white "    Installs and configures MariaDB."

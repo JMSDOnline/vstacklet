@@ -586,7 +586,7 @@ vstacklet::backup::take() {
 		rm -f "${vsb_work}/list-${i}"
 		printf 'dir %s %s %s\n' "${i}" "${d}" "${count}" >>"${part}/manifest" || vstacklet::backup::die "cannot write the manifest."
 	done
-	for p in /etc/vstacklet /etc/nginx /etc/php /etc/mysql /etc/iptables /etc/fail2ban /etc/ssh/sshd_config "${vsb_unit}.service" "${vsb_unit}.timer" /etc/varnish /etc/mail /etc/aliases /etc/systemd/system/varnish.service.d /etc/systemd/system/redis-server.service.d /etc/systemd/system/vsftpd.service.d /etc/sysctl.d/60-vstacklet-redis.conf /etc/pam.d/vstacklet-ftp /opt/phpmyadmin/config.inc.php /etc/postgresql /etc/postgresql-common/createcluster.d/vstacklet.conf; do
+	for p in /etc/vstacklet /etc/nginx /etc/php /etc/mysql /etc/iptables /etc/fail2ban /etc/ssh/sshd_config "${vsb_unit}.service" "${vsb_unit}.timer" /etc/varnish /etc/mail /etc/aliases /etc/systemd/system/varnish.service.d /etc/systemd/system/redis-server.service.d /etc/systemd/system/vsftpd.service.d /etc/sysctl.d/60-vstacklet-redis.conf /etc/pam.d/vstacklet-ftp /opt/phpmyadmin/config.inc.php /usr/local/ioncube /etc/postgresql /etc/postgresql-common/createcluster.d/vstacklet.conf; do
 		[[ -e ${p} ]] && cfg+=("${p#/}")
 	done
 	if ((${#cfg[@]})); then
