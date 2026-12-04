@@ -7,8 +7,9 @@
 # @description: The vendor repositories vStacklet may add, and the primary-key fingerprints it trusts for each.
 #
 # notes:
-# - a key file holding any other primary key is refused; a pinned key that is expired or revoked is left out of the
-#   keyring with a notice, and the repository is refused when no pinned key is left
+# - a key file holding any other primary key is refused; a pinned key that is expired or revoked, or whose signing
+#   subkeys have all expired or been revoked, is left out of the keyring with a notice, and the repository is refused
+#   when no pinned key is left
 # - a vendor that moves to a new primary key needs an updated vStacklet, because the pins live here
 # @break
 ##################################################################################
@@ -224,7 +225,6 @@ vstacklet::apt::key() {
 	return 0
 }
 
-# @script-note: a vendor signs its Release files with a subkey, which can expire before the pinned key itself (apt then stops reading that repository): a notice and a line in the end summary when the newest valid signing subkey of pinned key $2 expires within 90 days ($3: its expiry, "never", or empty when it has none valid), on the reading that the vendor signs with its newest subkey; a refusal when every signing subkey has expired ($6 set, $3 empty); nothing when the primary key signs itself ($7, its own capabilities, hold s)
 # @script-note: takes the key subkey_soon left out (vs_nosign) off the caller's valid list
 vstacklet::apt::drop_nosign() {
 	[[ -n ${vs_nosign} ]] || return 0
@@ -234,12 +234,13 @@ vstacklet::apt::drop_nosign() {
 	vs_nosign=""
 }
 
+# @script-note: a vendor signs its Release files with a subkey, which can expire before the pinned key itself (apt then stops reading that repository): a notice and a line in the end summary when the newest valid signing subkey of pinned key $2 expires within 90 days ($3: its expiry, "never", or empty when it has none valid), on the reading that the vendor signs with its newest subkey; the key left out (vs_nosign, which drop_nosign reads) when every signing subkey has expired or been revoked ($6 set, $3 empty); nothing when the primary key signs itself ($7, its own capabilities, hold s)
 vstacklet::apt::subkey_soon() {
 	local name="$1" fpr="$2" last="$3" now="$4" soon="$5" had_s="${6-}" pcaps="${7-}"
 	[[ -n ${fpr} && ${pcaps} != *s* ]] || return 0
-	# @script-note: a key whose signing subkeys have all expired is left out (its fingerprint in vs_nosign); the repository is refused below only when no valid pinned key is left
+	# @script-note: a key whose signing subkeys have all expired or been revoked is left out (its fingerprint in vs_nosign); the repository is refused below only when no valid pinned key is left
 	if [[ -n ${had_s} && -z ${last} ]]; then
-		"${vs_notice:-vstacklet::gate::notice}" "the ${name} key ${fpr}'s signing subkeys have all expired; it is left out (run vstacklet --refresh-keys once the vendor publishes a renewed key)."
+		"${vs_notice:-vstacklet::gate::notice}" "the ${name} key ${fpr}'s signing subkeys have all expired or been revoked; it is left out (run vstacklet --refresh-keys once the vendor publishes a renewed key)."
 		vs_nosign="${fpr}"
 		return 0
 	fi

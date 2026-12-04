@@ -561,7 +561,9 @@ vstacklet::rollback::restore() {
 		if ! out="$(apt-get "${apt_opts[@]}" purge "${rb_purge[@]}" 2>&1)"; then
 			rc=1 && purge_ok=0
 			vstacklet::shell::text::warning "apt-get purge reported a problem; the comparison below shows what is left. apt said:"
-			printf '%s\n' "${out}" | grep -E '^(E:|dpkg:)' | head -n 8 | while IFS= read -r p; do vstacklet::shell::text::white "   ${p}"; done
+			p="$(printf '%s\n' "${out}" | grep -E '^(E:|dpkg:)' | head -n 8)"
+			[[ -n ${p} ]] || p="$(printf '%s\n' "${out}" | tail -n 3)"
+			printf '%s\n' "${p}" | while IFS= read -r lg; do vstacklet::shell::text::white "   ${lg}"; done
 		fi
 	fi
 	mapfile -t missing < <(comm -23 <(sort -u "${b}/packages") <(vstacklet::rollback::installed) | comm -23 - <(printf '%s\n' "${rb_gone_ok[@]}" | sort -u))
