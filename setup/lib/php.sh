@@ -65,7 +65,7 @@ vstacklet::ioncube::gate() {
 
 ##################################################################################
 # @name: vstacklet::ioncube::fetch
-# @description: Called by the gate after the package check, before any change: downloads the pinned archive for this architecture into a private folder (mktemp -d, inside the gate's own temporary folder, removed on exit) and refuses the install unless it matches the pinned SHA-256 and holds the loader for the chosen PHP. Nothing from the download is run; the install copies one file from it later.
+# @description: Called by the gate after the package check, before any change: downloads the pinned archive for this architecture into a private folder (mktemp -d, inside the gate's own temporary folder, removed on exit) and refuses the install unless it matches the pinned SHA-256 and holds the loader for the chosen PHP. No script from the download is run; the install copies the loader and its licence from it later, and PHP loads the loader.
 ##################################################################################
 vstacklet::ioncube::fetch() {
 	vstacklet::ioncube::pins
@@ -77,7 +77,7 @@ vstacklet::ioncube::fetch() {
 	u="${VSTACKLET_IONCUBE_URL}/${f}"
 	curl -fsS --proto '=https' --tlsv1.2 --location --max-redirs 3 --max-time 300 -o "${d}/${f}" "${u}" 2>"${d}/curl.err" || vstacklet::gate::refuse "the ionCube Loader could not be downloaded from ${u} ($(head -n 1 "${d}/curl.err")). Nothing was changed."
 	got="$(sha256sum "${d}/${f}" | cut -d' ' -f1)"
-	[[ ${got} == "${VSTACKLET_IONCUBE_SHA256[${arch}]}" ]] || vstacklet::gate::refuse "the ionCube Loader download does not match the SHA-256 vStacklet pins for ${v} (it has SHA-256 ${got}, $(stat -c %s "${d}/${f}") bytes); ionCube has probably published a newer loader. Get the newest vStacklet by running the bootstrap again (the README's Installation), or run without -ioncube. Nothing from the download was used, and nothing was changed."
+	[[ ${got} == "${VSTACKLET_IONCUBE_SHA256[${arch}]}" ]] || vstacklet::gate::refuse "the ionCube Loader download does not match the SHA-256 vStacklet pins for ${v} (it has SHA-256 ${got}, $(stat -c %s "${d}/${f}") bytes); ionCube has probably published a newer loader. Get the newest vStacklet by running the bootstrap again (the README's Installation); if it still pins ${v}, it does not have the new loader yet, so run without -ioncube. Nothing from the download was used, and nothing was changed."
 	# @script-note: the listing is read whole before it is searched, so a search that stops early cannot fail the listing
 	m="$(tar -tzf "${d}/${f}" 2>/dev/null)" || vstacklet::gate::refuse "the ionCube Loader ${v} download could not be read as an archive; run without -ioncube. Nothing was changed."
 	[[ $'\n'${m}$'\n' == *$'\n'"ioncube/ioncube_loader_lin_${php}.so"$'\n'* ]] || vstacklet::gate::refuse "the ionCube Loader ${v} download holds no loader for PHP ${php}; run without -ioncube. Nothing was changed."
@@ -100,7 +100,7 @@ vstacklet::ioncube::fail() {
 # notes:
 # - off by default; needed only to run PHP files encoded with ionCube's Encoder
 # - the release: ionCube Loader 15.5.1 from downloads.ioncube.com; ionCube publishes no checksum or signature, so before any change the download must match the SHA-256 vStacklet pins for this architecture (amd64 or arm64), or the install stops; when ionCube publishes a newer loader the pin no longer matches, and a later vStacklet release pins it
-# - the loader for the chosen PHP (8.3, 8.4 or 8.5) goes to /usr/local/ioncube with ionCube's licence, owned by root; nothing else from the download is kept, and nothing from it is run
+# - the loader for the chosen PHP (8.3, 8.4 or 8.5) goes to /usr/local/ioncube with ionCube's licence, owned by root; nothing else from the download is kept, no script from it is run, and PHP loads the loader
 # - /etc/php/<version>/mods-available/ioncube.ini loads it, linked as 00-ioncube.ini into PHP-FPM's and the CLI's conf.d so it loads before the other extensions there, as ionCube asks
 # - the install checks that the CLI runs PHP code with it and that PHP-FPM loads it, and stops with the reason if not
 # - tested on amd64; on arm64 the loader has not been run by vStacklet's tests, and the same checks stop the install with the reason (the architecture, the kernel's page size and PHP's own error) if it does not load

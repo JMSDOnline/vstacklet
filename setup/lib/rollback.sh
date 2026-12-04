@@ -369,7 +369,7 @@ vstacklet::rollback::plan() {
 	vstacklet::rollback::dns_note
 	[[ -n ${rb_pma_pool} ]] && vstacklet::shell::text::white " - remove phpMyAdmin's PHP pool ${rb_pma_pool}"
 	[[ -n ${rb_pma_user} ]] && vstacklet::shell::text::white " - remove the system user ${rb_pma_user} (and its group) that -pma created for phpMyAdmin's PHP pool"
-	[[ -n ${rb_ic_php} ]] && vstacklet::shell::text::white " - remove the ionCube Loader's /etc/php/${rb_ic_php}/mods-available/ioncube.ini and its 00-ioncube.ini links for PHP-FPM and the CLI"
+	[[ -n ${rb_ic_php} ]] && vstacklet::shell::text::white " - remove the ionCube Loader's /etc/php/${rb_ic_php}/mods-available/ioncube.ini and its 00-ioncube.ini links for PHP-FPM and the CLI (a link or ini file you replaced is named and left)"
 	[[ -n ${rb_ftp_uid} ]] && vstacklet::shell::text::white " - remove the system user ftp (and its group), which the vsftpd package added for -ftp, if removing the package leaves it"
 	((${#rb_vn_users[@]})) && vstacklet::shell::text::white " - remove the system users varnish, vcache and varnishlog and the group varnish, which the Varnish package added for -varnish and its removal keeps"
 	[[ -n ${rb_redis_uid}${rb_redis_group} ]] && vstacklet::shell::text::white " - remove the system user and group redis, which the Redis package added for -redis, if removing the package leaves them"
@@ -485,16 +485,17 @@ vstacklet::rollback::restore() {
 		systemctl try-restart "${u}" >/dev/null 2>&1 || { rc=1 && vstacklet::shell::text::warning "${u} did not restart without phpMyAdmin's pool, so PHP sites from before the install may be down; see: systemctl status ${u}"; }
 	fi
 	# @script-note: -ioncube's links go before its ini file; a PHP-FPM from before the record is restarted without the loader
+	declare -ga vs_ic_left=()
 	if [[ -n ${ic_php} ]]; then
 		ic_ini="/etc/php/${ic_php}/mods-available/ioncube.ini"
 		# @script-note: only vStacklet's own link and ini file go; one the owner replaced is named and left
 		for ic_link in "/etc/php/${ic_php}/cli/conf.d/00-ioncube.ini" "/etc/php/${ic_php}/fpm/conf.d/00-ioncube.ini"; do
 			if [[ -L ${ic_link} && $(readlink "${ic_link}") == "${ic_ini}" ]]; then rm -f -- "${ic_link}" || rc=1
-			elif [[ -e ${ic_link} || -L ${ic_link} ]]; then vstacklet::shell::text::warning "left ${ic_link}: it is no longer vStacklet's link to ${ic_ini}; remove it yourself if it still loads the ionCube Loader, whose file the rollback removes"; fi
+			elif [[ -e ${ic_link} || -L ${ic_link} ]]; then vs_ic_left+=("${ic_link}") && vstacklet::shell::text::warning "left ${ic_link}: it is no longer vStacklet's link to ${ic_ini}; remove it yourself if it still loads the ionCube Loader, whose file the rollback removes"; fi
 		done
 		if [[ -f ${ic_ini} && ! -L ${ic_ini} ]]; then rm -f -- "${ic_ini}" || rc=1
-		elif [[ -e ${ic_ini} || -L ${ic_ini} ]]; then vstacklet::shell::text::warning "left ${ic_ini}: it is no longer the file vStacklet wrote"; fi
-		vstacklet::shell::text::white " - the ionCube Loader's ini file and links for PHP ${ic_php} removed (any the owner replaced are named above)"
+		elif [[ -e ${ic_ini} || -L ${ic_ini} ]]; then vs_ic_left+=("${ic_ini}") && vstacklet::shell::text::warning "left ${ic_ini}: it is no longer the file vStacklet wrote"; fi
+		if ((${#vs_ic_left[@]} < 3)); then vstacklet::shell::text::white " - the ionCube Loader's ini file and links for PHP ${ic_php} removed$( ((${#vs_ic_left[@]})) && printf ' (%s left, named above)' "${#vs_ic_left[@]}")"; fi
 		systemctl try-restart "php${ic_php}-fpm" >/dev/null 2>&1 || { rc=1 && vstacklet::shell::text::warning "php${ic_php}-fpm did not restart without the ionCube Loader, so PHP sites from before the install may be down; see: systemctl status php${ic_php}-fpm"; }
 	fi
 	# @script-note: the backup schedule's unit files are vStacklet's own, whatever the record lists; the backups in /backup/vstacklet and their key stay
@@ -885,6 +886,8 @@ vstacklet::rollback() {
 		else
 			vstacklet::shell::text::success "Server rolled back to its recorded state. You may run the installer again."
 		fi
+		# @script-note: a file -ioncube wrote that the owner replaced stays, and may still point PHP at the loader the rollback removed
+		for confirm in "${vs_ic_left[@]}"; do vstacklet::shell::text::warning "still on the server: ${confirm} (you replaced it, so the rollback left it); if it loads the ionCube Loader, remove it and restart PHP-FPM."; done
 	else
 		rc=1
 		vstacklet::shell::text::error "The rollback stopped before the server matched its record (see above). The install markers are kept, so the installer stays closed. Run vstacklet --rollback again, or rebuild the server from a fresh image."
