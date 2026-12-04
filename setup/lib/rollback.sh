@@ -487,11 +487,14 @@ vstacklet::rollback::restore() {
 	# @script-note: -ioncube's links go before its ini file; a PHP-FPM from before the record is restarted without the loader
 	if [[ -n ${ic_php} ]]; then
 		ic_ini="/etc/php/${ic_php}/mods-available/ioncube.ini"
+		# @script-note: only vStacklet's own link and ini file go; one the owner replaced is named and left
 		for ic_link in "/etc/php/${ic_php}/cli/conf.d/00-ioncube.ini" "/etc/php/${ic_php}/fpm/conf.d/00-ioncube.ini"; do
-			if [[ -L ${ic_link} && $(readlink "${ic_link}") == "${ic_ini}" ]]; then rm -f -- "${ic_link}" || rc=1; fi
+			if [[ -L ${ic_link} && $(readlink "${ic_link}") == "${ic_ini}" ]]; then rm -f -- "${ic_link}" || rc=1
+			elif [[ -e ${ic_link} || -L ${ic_link} ]]; then vstacklet::shell::text::warning "left ${ic_link}: it is no longer vStacklet's link to ${ic_ini}; remove it yourself if it still loads the ionCube Loader, whose file the rollback removes"; fi
 		done
-		if [[ -f ${ic_ini} && ! -L ${ic_ini} ]]; then rm -f -- "${ic_ini}" || rc=1; fi
-		vstacklet::shell::text::white " - the ionCube Loader's ini file and links for PHP ${ic_php} removed"
+		if [[ -f ${ic_ini} && ! -L ${ic_ini} ]]; then rm -f -- "${ic_ini}" || rc=1
+		elif [[ -e ${ic_ini} || -L ${ic_ini} ]]; then vstacklet::shell::text::warning "left ${ic_ini}: it is no longer the file vStacklet wrote"; fi
+		vstacklet::shell::text::white " - the ionCube Loader's ini file and links for PHP ${ic_php} removed (any the owner replaced are named above)"
 		systemctl try-restart "php${ic_php}-fpm" >/dev/null 2>&1 || { rc=1 && vstacklet::shell::text::warning "php${ic_php}-fpm did not restart without the ionCube Loader, so PHP sites from before the install may be down; see: systemctl status php${ic_php}-fpm"; }
 	fi
 	# @script-note: the backup schedule's unit files are vStacklet's own, whatever the record lists; the backups in /backup/vstacklet and their key stay
