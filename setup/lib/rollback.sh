@@ -287,12 +287,12 @@ vstacklet::rollback::plan() {
 		# @script-note: also when the sysctl file is gone (a rollback stopped after deleting it, or the owner deleted it) while the running value still differs
 		[[ ${p} =~ ^[0-2]$ ]] && { [[ -e /etc/sysctl.d/60-vstacklet-redis.conf || $(sysctl -n vm.overcommit_memory 2>/dev/null) != "${p}" ]]; } && rb_redis_oc="${p}"
 	fi
-	# @script-note: -mariadb and -mysql: their packages add the system user and group mysql, and their removal keeps both; each counts as the package's only when the database state file says it was absent before and the user is still a system account with no home (/nonexistent)
+	# @script-note: -mariadb and -mysql: their packages add the system user and group mysql, and their removal keeps both; each counts as the package's only when the database state file says it was absent before and the user is still a system account with the home the packages give it (/nonexistent, or /var/lib/mysql where a mysql group was already there)
 	declare -g rb_db_uid="" rb_db_group="" rb_db_keepgid=""
 	if [[ -f /etc/vstacklet/database/state && ! -L /etc/vstacklet/database/state ]]; then
 		if grep -qx 'mysql_user=absent' /etc/vstacklet/database/state; then
 			u="$(getent passwd mysql | cut -d: -f3,6)"
-			[[ ${u%%:*} =~ ^[0-9]+$ && ${u#*:} == /nonexistent ]] && ((${u%%:*} < 1000)) && rb_db_uid="${u%%:*}"
+			[[ ${u%%:*} =~ ^[0-9]+$ && (${u#*:} == /nonexistent || ${u#*:} == /var/lib/mysql) ]] && ((${u%%:*} < 1000)) && rb_db_uid="${u%%:*}"
 		fi
 		grep -qx 'mysql_group=absent' /etc/vstacklet/database/state && rb_db_group="1"
 		# @script-note: the gid of an owner's mysql group from before, to put it back if userdel takes it with the user
