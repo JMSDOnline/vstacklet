@@ -73,6 +73,10 @@ vstacklet::sendmail::prepare() {
 	[[ -n ${sendmail-} ]] || return 0
 	vstacklet::sendmail::pins
 	{ install -d -m 0700 "${VSTACKLET_SM_DIR}" && printf '%s\n' "port=${VSTACKLET_SM_PORT}" "smmta=absent" "smmsp=absent" >"${VSTACKLET_SM_STATE}"; } || vstacklet::sendmail::fail "could not write ${VSTACKLET_SM_STATE}"
+	# @script-note: the -hn name is set after the package step, and sendmail's first start inside it waits for a fully qualified name until it gives up, so the screen would look stuck
+	if [[ $(timeout 10 hostname --fqdn 2>/dev/null) != *.* ]]; then
+		vstacklet::shell::text::white "this server's current name has no domain part, so sendmail's first start inside the package step waits about a minute before it goes on; the -hn name (${hostname-}) is set after that step."
+	fi
 }
 
 ##################################################################################

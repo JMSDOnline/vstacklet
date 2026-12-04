@@ -138,7 +138,7 @@ vstacklet::apt::prefs_text() {
 	sury) printf '%s\n' "# vStacklet: PHP ${php} comes from packages.sury.org; every other package there stays below the release's own archive." "# The order matters: apt uses the first stanza that matches a package." "Package: php${php} php${php}-* php-common${libs:+ ${libs}}" "Pin: origin packages.sury.org" "Pin-Priority: 990" "" "Package: *" "Pin: origin packages.sury.org" "Pin-Priority: 100" ;;
 	mysql) printf '%s\n' "# vStacklet: the MySQL server and client come from repo.mysql.com, never from the release's own archive; every other package there stays below the release's own archive." "# The order matters: apt uses the first stanza that matches a package." "Package: mysql-server mysql-client mysql-common mysql-community-*" "Pin: origin repo.mysql.com" "Pin-Priority: 990" "" "Package: *" "Pin: origin repo.mysql.com" "Pin-Priority: 100" ;;
 	pgdg) printf '%s\n' "# vStacklet: PostgreSQL ${VSTACKLET_PG_MAJOR}, its common tools and its client library come from apt.postgresql.org, never from the release's own archive; every other package there stays below the release's own archive (its unnumbered postgresql package points at a newer major and is never installed)." "# The order matters: apt uses the first stanza that matches a package." "Package: postgresql-${VSTACKLET_PG_MAJOR} postgresql-client-${VSTACKLET_PG_MAJOR} postgresql-common postgresql-client-common libpq5" "Pin: origin apt.postgresql.org" "Pin-Priority: 990" "" "Package: *" "Pin: origin apt.postgresql.org" "Pin-Priority: 100" ;;
-	varnish) printf '%s\n' "# vStacklet: Varnish 9.1 LTS from packages.varnish-software.com (supported until 2028-04-30); a later line in the same suite is never taken, and every other package there stays below the release's own archive." "# The order matters: apt uses the first stanza that matches a package." "Package: varnish varnish-dev varnish-modules" "Pin: version 9.1.*" "Pin-Priority: 990" "" "Package: *" "Pin: origin packages.varnish-software.com" "Pin-Priority: 100" ;;
+	varnish) printf '%s\n' "# vStacklet: Varnish 9.1 LTS from packages.varnish-software.com (supported until 2028-04-30); the release's own Varnish is never taken, a later line in the same suite is never taken, and every other package there stays below the release's own archive." "# The order matters: apt uses the first stanza that matches a package." "Package: varnish varnish-dev varnish-modules" "Pin: release o=${distro}" "Pin-Priority: -1" "" "Package: varnish varnish-dev varnish-modules" "Pin: version 9.1.*" "Pin-Priority: 990" "" "Package: *" "Pin: origin packages.varnish-software.com" "Pin-Priority: 100" ;;
 	*) return 1 ;;
 	esac
 }
@@ -172,16 +172,24 @@ vstacklet::apt::conflicts() {
 vstacklet::apt::key() {
 	local name="$1" home="${vs_apt_tmp}/gnupg-$1" raw="${vs_apt_tmp}/keys/$1.raw" out="${vs_apt_tmp}/keys/$1.gpg"
 	local -a pins valid=() seen=()
-	local rec fpr validity expires now soon p
+	local rec fpr validity expires now soon p cur="" caps last=""
 	read -r -a pins <<<"${VS_REPO_FPRS[${name}]}"
 	install -d -m 0700 "${home}" || "${vs_refuse:-vstacklet::gate::refuse}" "could not prepare the key check for ${name}."
 	curl -fsSL --proto '=https' --tlsv1.2 --max-time 60 -o "${raw}" "${VS_REPO_KEY_URL[${name}]}" || "${vs_refuse:-vstacklet::gate::refuse}" "could not download the ${name} repository key from ${VS_REPO_KEY_URL[${name}]}."
 	gpg --homedir "${home}" --batch --quiet --no-autostart --import "${raw}" >/dev/null 2>&1 || "${vs_refuse:-vstacklet::gate::refuse}" "the ${name} repository key could not be read."
 	now="$(date +%s)" soon=$(($(date +%s) + 90 * 86400))
-	# @script-note: one "pub" record per primary key, followed by its "fpr" record; the second field is its validity (e expired, r revoked)
-	while IFS=: read -r rec validity _ _ _ _ expires _ _ fpr _; do
+	# @script-note: one "pub" record per primary key, followed by its "fpr" record; the second field is its validity (e expired, r revoked); "sub" records follow with each subkey's expiry and capabilities (s signs)
+	while IFS=: read -r rec validity _ _ _ _ expires _ _ fpr _ caps _; do
 		case "${rec}" in
-		pub) p="${validity}|${expires}" ;;
+		pub)
+			vstacklet::apt::subkey_soon "${name}" "${cur}" "${last}" "${now}" "${soon}"
+			p="${validity}|${expires}" cur="" last=""
+			;;
+		sub)
+			# @script-note: a valid signing subkey of a valid pinned key; the newest expiry counts (none means it does not expire)
+			[[ -n ${cur} && ${caps} == *s* && ${validity} != "e" && ${validity} != "r" && (-z ${expires} || ${expires} -gt ${now}) ]] || continue
+			if [[ -z ${expires} ]]; then last="never"; elif [[ ${last} != "never" && (-z ${last} || ${expires} -gt ${last}) ]]; then last="${expires}"; fi
+			;;
 		fpr)
 			[[ -n ${p} ]] || continue
 			validity="${p%%|*}" expires="${p#*|}" p=""
@@ -197,9 +205,11 @@ vstacklet::apt::key() {
 				vs_key_expiry+=("the ${name} key ${fpr} expires on $(date -d "@${expires}" +%F)")
 			fi
 			valid+=("${fpr}")
+			cur="${fpr}"
 			;;
 		esac
 	done < <(gpg --homedir "${home}" --batch --with-colons --fixed-list-mode --list-keys 2>/dev/null)
+	vstacklet::apt::subkey_soon "${name}" "${cur}" "${last}" "${now}" "${soon}"
 	((${#seen[@]})) || "${vs_refuse:-vstacklet::gate::refuse}" "the ${name} repository key file holds no key."
 	((${#valid[@]})) || "${vs_refuse:-vstacklet::gate::refuse}" "the ${name} repository has no valid trusted key left; update vStacklet."
 	if ! gpg --homedir "${home}" --batch --quiet --export-options export-clean --export "${valid[@]}" >"${out}" 2>/dev/null || [[ ! -s ${out} ]]; then
@@ -207,6 +217,14 @@ vstacklet::apt::key() {
 	fi
 	gpgconf --homedir "${home}" --kill all >/dev/null 2>&1 || true
 	return 0
+}
+
+# @script-note: a vendor signs its Release files with a subkey, which can expire before the pinned key itself (apt then stops reading that repository): a notice and a line in the end summary when the newest valid signing subkey of pinned key $2 expires within 90 days ($3: its expiry, "never", or empty when the key has no signing subkey)
+vstacklet::apt::subkey_soon() {
+	local name="$1" fpr="$2" last="$3" now="$4" soon="$5"
+	[[ -n ${fpr} && ${last} =~ ^[0-9]+$ && ${last} -le ${soon} ]] || return 0
+	"${vs_notice:-vstacklet::gate::notice}" "the ${name} key ${fpr} signs with a subkey that expires on $(date -d "@${last}" +%F); run vstacklet --refresh-keys after the vendor renews it."
+	vs_key_expiry+=("the ${name} key ${fpr}'s signing subkey expires on $(date -d "@${last}" +%F)")
 }
 
 ##################################################################################

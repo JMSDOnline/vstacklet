@@ -3,6 +3,15 @@
 # shellcheck shell=bash disable=1091,2034,2068,2119,2154,2249,2312,2317
 
 ##################################################################################
+# @name: vstacklet::db::prepare (5.f)
+# @description: With -mariadb or -mysql, after the record and before the package install: writes vStacklet's state file saying whether the mysql account and group were on the server before, since the MariaDB and MySQL packages add them and their removal keeps them, so the rollback removes them only when the install added them.
+##################################################################################
+vstacklet::db::prepare() {
+	[[ -n ${mariadb-}${mysql-} ]] || return 0
+	{ install -d -m 0700 /etc/vstacklet/database && printf '%s\n' "mysql_user=$(getent passwd mysql >/dev/null 2>&1 && echo present || echo absent)" "mysql_group=$(getent group mysql >/dev/null 2>&1 && echo present || echo absent)" >/etc/vstacklet/database/state; } || vstacklet::apt::fail "could not write /etc/vstacklet/database/state"
+}
+
+##################################################################################
 # @name: vstacklet::mariadb::install (29)
 # @description: Configure MariaDB from the release's own archive (10.11 on Debian 12 and Ubuntu 24.04, 11.8 on Debian 13 and Ubuntu 26.04).
 #
@@ -130,7 +139,7 @@ vstacklet::postgre::pins() {
 	declare -g VSTACKLET_PG_STATE="/etc/vstacklet/postgresql/state"
 	declare -g VSTACKLET_PG_CCD="/etc/postgresql-common/createcluster.d"
 	declare -g VSTACKLET_PG_CCF="/etc/postgresql-common/createcluster.d/vstacklet.conf"
-	declare -g VSTACKLET_PG_CONF="/etc/postgresql/${VSTACKLET_PG_MAJOR}/main"
+	declare -g VSTACKLET_PG_CONF="/etc/postgresql/${VSTACKLET_PG_MAJOR-}/main"
 	declare -g VSTACKLET_PG_PORT="${postgresql_port:-5432}"
 	declare -g VSTACKLET_PG_PASS="/root/.pgpass"
 }
@@ -165,7 +174,7 @@ vstacklet::postgre::gate() {
 # @arg: $1 - the reason
 ##################################################################################
 vstacklet::postgre::fail() {
-	systemctl stop "postgresql@${VSTACKLET_PG_MAJOR}-main" >/dev/null 2>&1
+	systemctl stop "postgresql@${VSTACKLET_PG_MAJOR-}-main" >/dev/null 2>&1
 	systemctl disable --now postgresql >/dev/null 2>&1
 	vstacklet::apt::fail "PostgreSQL: $1"
 }

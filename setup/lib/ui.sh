@@ -285,7 +285,7 @@ vstacklet::help::display() {
 	vstacklet::shell::text::white "    Sets PostgreSQL's port on the loopback address (1024 to 65535; default 5432); the firewall opens nothing for it."
 	vstacklet::shell::misc::nl
 	vstacklet::shell::text::white " -postgreU, --postgresql_user"
-	vstacklet::shell::text::white "    Creates a PostgreSQL admin role (superuser) that signs in with a password over 127.0.0.1; its password is kept in /root/.pgpass (root only)."
+	vstacklet::shell::text::white "    Creates a PostgreSQL admin role (superuser) that signs in with a password, over 127.0.0.1 or the socket; its password is kept in /root/.pgpass (root only)."
 	vstacklet::shell::misc::nl
 	vstacklet::shell::text::white " -postgrePw, --postgresql_password"
 	vstacklet::shell::text::white "    A file holding the admin role's password (owned by root, mode 600 or 400, in a folder only root can change, such as /root); needs -postgreU; left out, one is generated."

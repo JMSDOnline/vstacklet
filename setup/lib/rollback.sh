@@ -8,7 +8,7 @@
 # @return_code: 1 - the record could not be written; nothing was changed.
 ################################################################################
 vstacklet::rollback::paths() {
-	printf '%s\n' /etc/vstacklet /etc/nginx /etc/nginx-pre-vstacklet /etc/systemd/system/nginx.service.d /etc/php /etc/mysql /var/lib/mysql /var/lib/mysql-files /var/lib/mysql-keyring /var/log/mysql /etc/varnish /var/lib/varnish /var/log/varnish /etc/systemd/system/varnish.service.d /etc/redis /var/lib/redis /var/log/redis /etc/systemd/system/redis-server.service.d /etc/sysctl.d/60-vstacklet-redis.conf /etc/postgresql /etc/postgresql-common /var/lib/postgresql /var/log/postgresql /run/postgresql /root/.pgpass /etc/phpmyadmin /usr/share/phpmyadmin /opt/phpmyadmin /var/lib/phpmyadmin /usr/local/ioncube /etc/iptables /etc/fail2ban /var/lib/fail2ban /etc/vsftpd.conf /etc/vsftpd.chroot_list /etc/vsftpd /etc/systemd/system/vsftpd.service.d /etc/pam.d/vstacklet-ftp /var/log/vsftpd.log /root/vstacklet-ftp.pw /srv/ftp /run/vsftpd /etc/mail /var/spool/mqueue /var/spool/mqueue-client /var/lib/sendmail /etc/aliases /etc/mailname /var/log/mail.log /var/log/mail.err /var/log/mail.warn /etc/aliases.vstacklet /root/.my.cnf /root/.acme.sh /root/acme.sh /usr/local/bin/wp /var/www /usr/share/keyrings/nginx-archive-keyring.gpg /usr/share/keyrings/redis-archive-keyring.gpg
+	printf '%s\n' /etc/vstacklet /etc/nginx /etc/nginx-pre-vstacklet /etc/systemd/system/nginx.service.d /etc/php /etc/mysql /var/lib/mysql /var/lib/mysql-files /var/lib/mysql-keyring /var/log/mysql /run/mysqld /var/backups/sendmail.mc.bak /var/backups/sendmail.cf.bak /var/backups/submit.mc.bak /var/backups/submit.cf.bak /etc/varnish /var/lib/varnish /var/log/varnish /etc/systemd/system/varnish.service.d /etc/redis /var/lib/redis /var/log/redis /etc/systemd/system/redis-server.service.d /etc/sysctl.d/60-vstacklet-redis.conf /etc/postgresql /etc/postgresql-common /var/lib/postgresql /var/log/postgresql /run/postgresql /root/.pgpass /etc/phpmyadmin /usr/share/phpmyadmin /opt/phpmyadmin /var/lib/phpmyadmin /usr/local/ioncube /etc/iptables /etc/fail2ban /var/lib/fail2ban /etc/vsftpd.conf /etc/vsftpd.chroot_list /etc/vsftpd /etc/systemd/system/vsftpd.service.d /etc/pam.d/vstacklet-ftp /var/log/vsftpd.log /root/vstacklet-ftp.pw /srv/ftp /run/vsftpd /etc/mail /var/spool/mqueue /var/spool/mqueue-client /var/lib/sendmail /etc/aliases /etc/mailname /var/log/mail.log /var/log/mail.err /var/log/mail.warn /etc/aliases.vstacklet /root/.my.cnf /root/.acme.sh /root/acme.sh /usr/local/bin/wp /var/www /usr/share/keyrings/nginx-archive-keyring.gpg /usr/share/keyrings/redis-archive-keyring.gpg
 }
 
 vstacklet::rollback::files() {
@@ -284,7 +284,17 @@ vstacklet::rollback::plan() {
 		fi
 		grep -qx 'redis_group=absent' /etc/vstacklet/redis/state && rb_redis_group="1"
 		p="$(sed -n 's/^overcommit=//p' /etc/vstacklet/redis/state | head -n 1)"
-		[[ ${p} =~ ^[0-2]$ && -e /etc/sysctl.d/60-vstacklet-redis.conf ]] && rb_redis_oc="${p}"
+		# @script-note: also when the sysctl file is gone (a rollback stopped after deleting it, or the owner deleted it) while the running value still differs
+		[[ ${p} =~ ^[0-2]$ ]] && { [[ -e /etc/sysctl.d/60-vstacklet-redis.conf || $(sysctl -n vm.overcommit_memory 2>/dev/null) != "${p}" ]]; } && rb_redis_oc="${p}"
+	fi
+	# @script-note: -mariadb and -mysql: their packages add the system user and group mysql, and their removal keeps both; each counts as the package's only when the database state file says it was absent before and the user is still a system account with no home (/nonexistent)
+	declare -g rb_db_uid="" rb_db_group=""
+	if [[ -f /etc/vstacklet/database/state && ! -L /etc/vstacklet/database/state ]]; then
+		if grep -qx 'mysql_user=absent' /etc/vstacklet/database/state; then
+			u="$(getent passwd mysql | cut -d: -f3,6)"
+			[[ ${u%%:*} =~ ^[0-9]+$ && ${u#*:} == /nonexistent ]] && ((${u%%:*} < 1000)) && rb_db_uid="${u%%:*}"
+		fi
+		grep -qx 'mysql_group=absent' /etc/vstacklet/database/state && rb_db_group="1"
 	fi
 	# @script-note: -postgre: the PostgreSQL packages add the system user and group postgres, and their purge keeps both; each counts as the package's only when -postgre's state file says it was absent before (the gate refuses them) and the user is still a system account with PostgreSQL's home
 	declare -g rb_pg_uid="" rb_pg_group=""
@@ -373,6 +383,7 @@ vstacklet::rollback::plan() {
 	[[ -n ${rb_ftp_uid} ]] && vstacklet::shell::text::white " - remove the system user ftp (and its group), which the vsftpd package added for -ftp, if removing the package leaves it"
 	((${#rb_vn_users[@]})) && vstacklet::shell::text::white " - remove the system users varnish, vcache and varnishlog and the group varnish, which the Varnish package added for -varnish and its removal keeps"
 	[[ -n ${rb_redis_uid}${rb_redis_group} ]] && vstacklet::shell::text::white " - remove the system user and group redis, which the Redis package added for -redis, if removing the package leaves them"
+	[[ -n ${rb_db_uid}${rb_db_group} ]] && vstacklet::shell::text::white " - remove the system user and group mysql, which the MariaDB or MySQL packages added and their removal keeps"
 	[[ -n ${rb_pg_uid}${rb_pg_group} ]] && vstacklet::shell::text::white " - remove the system user and group postgres, which the PostgreSQL packages added for -postgre, if removing the packages leaves them"
 	[[ -n ${rb_redis_oc} ]] && vstacklet::shell::text::white " - put the kernel's vm.overcommit_memory back to ${rb_redis_oc}, its value before -redis"
 	((${#rb_sm_users[@]})) && vstacklet::shell::text::white " - remove the system users smmta and smmsp (and their groups), which the sendmail package added for -sendmail, if removing the package leaves them"
@@ -404,7 +415,7 @@ vstacklet::rollback::restore() {
 	local ic_php="${rb_ic_php-}" ic_ini="" ic_link=""
 	local pma_user="${rb_pma_user-}" pma_uid="${rb_pma_uid-}" pma_pool="${rb_pma_pool-}" ftp_uid="${rb_ftp_uid-}" ftp_group="${rb_ftp_group-}"
 	local -a sm_users=("${rb_sm_users[@]}")
-	local redis_uid="${rb_redis_uid-}" redis_group="${rb_redis_group-}" redis_oc="${rb_redis_oc-}" pg_uid="${rb_pg_uid-}" pg_group="${rb_pg_group-}"
+	local redis_uid="${rb_redis_uid-}" redis_group="${rb_redis_group-}" redis_oc="${rb_redis_oc-}" pg_uid="${rb_pg_uid-}" pg_group="${rb_pg_group-}" db_uid="${rb_db_uid-}" db_group="${rb_db_group-}"
 	local -a vn_users=("${rb_vn_users[@]}")
 	local vn_group="${rb_vn_group-}"
 	vstacklet::shell::text::white "finishing any interrupted package operation ..."
@@ -479,9 +490,8 @@ vstacklet::rollback::restore() {
 	done
 	# @script-note: phpMyAdmin's pool goes before its user; a PHP-FPM from before the record is restarted without it
 	if [[ -n ${pma_pool} && -f ${pma_pool} ]]; then
-		rm -f -- "${pma_pool}" || rc=1
-		vstacklet::shell::text::white " - phpMyAdmin's PHP pool ${pma_pool} removed"
 		u="${pma_pool#/etc/php/}" && u="php${u%%/*}-fpm"
+		if rm -f -- "${pma_pool}"; then vstacklet::shell::text::white " - phpMyAdmin's PHP pool ${pma_pool} removed"; else rc=1 && vstacklet::shell::text::warning "could not remove phpMyAdmin's PHP pool ${pma_pool}; remove it with: rm ${pma_pool}, then systemctl restart ${u}"; fi
 		systemctl try-restart "${u}" >/dev/null 2>&1 || { rc=1 && vstacklet::shell::text::warning "${u} did not restart without phpMyAdmin's pool, so PHP sites from before the install may be down; see: systemctl status ${u}"; }
 	fi
 	# @script-note: -ioncube's links go before its ini file; a PHP-FPM from before the record is restarted without the loader
@@ -516,6 +526,7 @@ vstacklet::rollback::restore() {
 	fi
 	# @script-note: the installer's firewall rules come out while iptables is still installed (the purge below may remove it, and the rules would stay live until a reboot)
 	vstacklet::shell::text::white "removing the installer's firewall rules ..."
+	declare -ga vs_fw_left=()
 	while iptables -D INPUT -p udp -m udp --dport 1900 -j DROP 2>/dev/null; do :; done
 	while iptables -D INPUT -p tcp --destination-port 10090:10100 -j ACCEPT 2>/dev/null; do :; done
 	for u in iptables ip6tables; do
@@ -530,8 +541,15 @@ vstacklet::rollback::restore() {
 			while read -r p; do
 				if ! { "${u}" -F "${p}" && "${u}" -X "${p}"; } 2>/dev/null; then rc=1; fi
 			done < <("${u}" -S 2>/dev/null | awk '$1 == "-N" && $2 ~ /^f2b-/ {print $2}')
+			while read -r p; do vs_fw_left+=("${u} ${p}"); done < <("${u}" -S 2>/dev/null | awk '$1 == "-N" && $2 ~ /^f2b-/ {print $2}')
 		fi
+		# @script-note: a chain that is still there is named, with the command that shows it
+		"${u}" -S vstacklet-input >/dev/null 2>&1 && vs_fw_left+=("${u} vstacklet-input")
 	done
+	if ((${#vs_fw_left[@]})); then
+		rc=1
+		vstacklet::shell::text::warning "these firewall chains could not be removed: ${vs_fw_left[*]}; see them with: iptables -S | grep -E 'vstacklet-input|f2b-' (and ip6tables -S); a reboot clears them once iptables-persistent is gone"
+	fi
 	vstacklet::shell::text::white "removing the ${#rb_purge[@]} packages added since the record ..."
 	if ((${#rb_purge[@]})); then
 		apt-get "${apt_opts[@]}" purge "${rb_purge[@]}" >/dev/null 2>&1 || { rc=1 && vstacklet::shell::text::warning "apt-get purge reported a problem; the comparison below shows what is left."; }
@@ -542,11 +560,26 @@ vstacklet::rollback::restore() {
 		apt-get "${apt_opts[@]}" --no-install-recommends install "${missing[@]}" >/dev/null 2>&1 || rc=1
 	fi
 	vstacklet::rollback::versions_restore || rc=1
+	# @script-note: -redis's value goes back right after the purge, before the paths: the recorded value lives in the state file under /etc/vstacklet, which goes with them
+	if [[ -n ${redis_oc} ]]; then
+		if sysctl -q -w "vm.overcommit_memory=${redis_oc}" >/dev/null 2>&1; then vstacklet::shell::text::white " - vm.overcommit_memory back to ${redis_oc}"; else rc=1 && vstacklet::shell::text::warning "could not set vm.overcommit_memory back; set it with: sysctl -w vm.overcommit_memory=${redis_oc}"; fi
+	fi
 	vstacklet::shell::text::white "restoring the manual package marks ..."
 	comm -12 <(comm -13 <(apt-mark showmanual | sort -u) <(sort -u "${b}/packages.manual")) <(dpkg-query -W -f='${Package}\n' | sort -u) | xargs -r apt-mark manual >/dev/null 2>&1 || rc=1
 	comm -23 <(apt-mark showmanual | sort -u) <(sort -u "${b}/packages.manual") | xargs -r apt-mark auto >/dev/null 2>&1 || rc=1
 	vstacklet::shell::text::white "removing installer paths that did not exist before the record ..."
 	for p in "${rb_paths[@]}"; do
+		# @script-note: while a purge that failed left redis-server or varnish installed, its drop-in stays: without it, a start would take the package's own settings (Redis with no password, Varnish on port 80 on every address); with it and vStacklet's files gone, the service cannot start
+		case "${p}" in
+		/etc/systemd/system/redis-server.service.d) u=redis-server ;;
+		/etc/systemd/system/varnish.service.d) u=varnish ;;
+		*) u="" ;;
+		esac
+		if [[ -n ${u} && $(dpkg-query -W -f='${db:Status-Status}' "${u}" 2>/dev/null) =~ ^(installed|half-installed|half-configured|unpacked|triggers-awaiting|triggers-pending)$ ]]; then
+			rc=1
+			vstacklet::shell::text::warning "left ${p}: ${u} is still installed (its removal above failed), and this keeps it from starting with the package's own settings; run vstacklet --rollback again"
+			continue
+		fi
 		rm -rf -- "${p}" || rc=1
 		vstacklet::shell::text::white " - ${p}"
 	done
@@ -600,16 +633,19 @@ vstacklet::rollback::restore() {
 	if [[ -n ${redis_group} ]] && getent group redis >/dev/null 2>&1 && [[ -z $(getent group redis | cut -d: -f4) ]]; then
 		if groupdel redis >/dev/null 2>&1; then vstacklet::shell::text::white " - the group redis removed"; else rc=1 && vstacklet::shell::text::warning "could not remove the group redis; remove it with: groupdel redis"; fi
 	fi
+	# @script-note: after the purge, which keeps the user and group mysql on the tested releases
+	if [[ -n ${db_uid} && $(getent passwd mysql | cut -d: -f3) == "${db_uid}" ]]; then
+		if userdel mysql >/dev/null 2>&1; then vstacklet::shell::text::white " - the system user mysql removed"; else rc=1 && vstacklet::shell::text::warning "could not remove the system user mysql; remove it with: userdel mysql"; fi
+	fi
+	if [[ -n ${db_group} ]] && getent group mysql >/dev/null 2>&1 && [[ -z $(getent group mysql | cut -d: -f4) ]]; then
+		if groupdel mysql >/dev/null 2>&1; then vstacklet::shell::text::white " - the group mysql removed"; else rc=1 && vstacklet::shell::text::warning "could not remove the group mysql; remove it with: groupdel mysql"; fi
+	fi
 	# @script-note: after the purge, which keeps the user and group postgres on the tested releases; removing the user takes it out of ssl-cert too
 	if [[ -n ${pg_uid} && $(getent passwd postgres | cut -d: -f3) == "${pg_uid}" ]]; then
 		if userdel postgres >/dev/null 2>&1; then vstacklet::shell::text::white " - the system user postgres removed"; else rc=1 && vstacklet::shell::text::warning "could not remove the system user postgres; remove it with: userdel postgres"; fi
 	fi
 	if [[ -n ${pg_group} ]] && getent group postgres >/dev/null 2>&1 && [[ -z $(getent group postgres | cut -d: -f4) ]]; then
 		if groupdel postgres >/dev/null 2>&1; then vstacklet::shell::text::white " - the group postgres removed"; else rc=1 && vstacklet::shell::text::warning "could not remove the group postgres; remove it with: groupdel postgres"; fi
-	fi
-	# @script-note: -redis's sysctl file went with the recorded paths; the running kernel keeps the value until it is set back
-	if [[ -n ${redis_oc} ]]; then
-		if sysctl -q -w "vm.overcommit_memory=${redis_oc}" >/dev/null 2>&1; then vstacklet::shell::text::white " - vm.overcommit_memory back to ${redis_oc}"; else rc=1 && vstacklet::shell::text::warning "could not set vm.overcommit_memory back; set it with: sysctl -w vm.overcommit_memory=${redis_oc}"; fi
 	fi
 	for p in "${rb_files[@]}"; do
 		if [[ ${p} == /etc/ssh/sshd_config ]] && ! sshd -t -f "${b}/files${p//\//_}" >/dev/null 2>&1; then
@@ -638,10 +674,10 @@ vstacklet::rollback::restore() {
 		while read -r p _ now; do vstacklet::rollback::offered "${p}" "${now}" || orphaned=$((orphaned + 1)); done < <(printf '%s\n' "${rb_versions[@]}")
 	fi
 	gone=$(comm -23 <(sort -u "${b}/packages") <(vstacklet::rollback::installed) | comm -23 - <(printf '%s\n' "${rb_gone_ok[@]}" | sort -u) | grep -c . || true)
-	vstacklet::shell::text::white "differences from the record: packages ${left} added and ${gone} missing (${#rb_kept[@]} boot or system and ${#rb_needed[@]} needed by packages from before left in place on purpose; ${#rb_gone_ok[@]} old kernels the system removed accepted), ${orphaned} at a version no restored source offers, services ${#rb_units_off[@]} added and ${#rb_units_on[@]} missing, installer paths ${#rb_paths[@]}, package sources ${#rb_apt[@]}, files ${#rb_files[@]}"
+	vstacklet::shell::text::white "differences from the record: packages ${left} added and ${gone} missing (${#rb_kept[@]} boot or system and ${#rb_needed[@]} needed by packages from before left in place on purpose; ${#rb_gone_ok[@]} old kernels the system removed accepted), ${orphaned} at a version no restored source offers, services ${#rb_units_off[@]} added and ${#rb_units_on[@]} missing, installer paths ${#rb_paths[@]}, package sources ${#rb_apt[@]}, files ${#rb_files[@]}, firewall chains ${#vs_fw_left[@]}"
 	port="$(sshd -T 2>/dev/null | awk '$1 == "port" {print $2; exit}')"
 	vstacklet::shell::text::white "SSH is configured on port ${port:-unknown}; open a new session to check it before you close this one."
-	[[ ${rc} -eq 0 && $((left - ${#rb_kept[@]} - ${#rb_needed[@]})) -eq 0 && ${gone} -eq 0 && ${orphaned} -eq 0 && ${#rb_units_off[@]} -eq 0 && ${#rb_units_on[@]} -eq 0 && ${#rb_paths[@]} -eq 0 && ${#rb_apt[@]} -eq 0 && ${#rb_files[@]} -eq 0 ]]
+	[[ ${rc} -eq 0 && $((left - ${#rb_kept[@]} - ${#rb_needed[@]})) -eq 0 && ${gone} -eq 0 && ${orphaned} -eq 0 && ${#rb_units_off[@]} -eq 0 && ${#rb_units_on[@]} -eq 0 && ${#rb_paths[@]} -eq 0 && ${#rb_apt[@]} -eq 0 && ${#rb_files[@]} -eq 0 && ${#vs_fw_left[@]} -eq 0 ]]
 }
 
 ################################################################################

@@ -72,6 +72,8 @@ vstacklet::environment::store_flags_args() {
 # @break
 ##################################################################################
 vstacklet::environment::functions() {
+	# @script-note: tput reads the terminal type; without a terminal (no TERM, as under cron or ssh running a command) it warns on every colour, so its warnings are dropped and the text prints without colour
+	tput() { command tput "$@" 2>/dev/null; }
 	vstacklet::array::contains() {
 		if [[ $# -lt 2 ]]; then
 			_result=2

@@ -135,6 +135,8 @@ vstacklet::environment::checkroot() {
 # @break
 ##################################################################################
 vstacklet::environment::functions() {
+	# @script-note: tput reads the terminal type; without a terminal (no TERM, as under cron or ssh running a command) it warns on every colour, so its warnings are dropped and the text prints without colour
+	tput() { command tput "$@" 2>/dev/null; }
 	vstacklet::array::contains() {
 		if [[ $# -lt 2 ]]; then
 			_result=2
@@ -528,6 +530,29 @@ vstacklet::setup::pre_record() {
 	{ sync && rm -rf "${p}" && mv "${t}" "${p}" && sync; } || return 1
 }
 
+# @script-note: true when /root/vstacklet/pre-bootstrap is a whole record an earlier bootstrap took on this machine and finished (a root-only folder, this machine's id, its after= line, every file's SHA-256 as recorded); a bootstrap run again before any install, such as after a refused one, keeps it, since a new record would count the first bootstrap's tools and its .bashrc line as the owner's (the same checks as the installer's vstacklet::rollback::pre_intact)
+vstacklet::setup::pre_kept() {
+	local -x LC_ALL=C
+	local p=/root/vstacklet/pre-bootstrap mid rec aft f h
+	[[ -d ${p} && ! -L ${p} && -f ${p}/complete && ! -L ${p}/complete && $(stat -c '%u %a' "${p}") == "0 700" ]] || return 1
+	for f in packages packages.manual packages.after packages.manual.after; do
+		[[ -f ${p}/${f} && ! -L ${p}/${f} && -s ${p}/${f} ]] || return 1
+	done
+	mid="$(sed -n 's/^machine-id=//p' "${p}/complete")"
+	rec="$(sed -n 's/^recorded=//p' "${p}/complete")"
+	aft="$(sed -n 's/^after=//p' "${p}/complete")"
+	[[ -n ${mid} && ${mid} == "$(cat /etc/machine-id 2>/dev/null)" && ${rec} =~ ^[0-9]+$ && ${aft} =~ ^[0-9]+$ ]] || return 1
+	((aft >= rec)) || return 1
+	for f in packages packages.manual packages.after packages.manual.after files_root_.bashrc files_root_.bashrc.after; do
+		h="$(sed -n "s/^sha256=\\([0-9a-f]\\{64\\}\\) ${f}\$/\\1/p" "${p}/complete")"
+		if [[ -e ${p}/${f} ]]; then
+			[[ -n ${h} && ! -L ${p}/${f} && ${h} == "$(sha256sum <"${p}/${f}" | cut -d' ' -f1)" ]] || return 1
+		else
+			[[ -z ${h} ]] || return 1
+		fi
+	done
+}
+
 # @script-note: after the bootstrap's own install, the same folder also records the packages, manual marks and /root/.bashrc as the bootstrap left them; the installer's record then removes only what the bootstrap added, and keeps anything installed or edited between the bootstrap and the installer. complete gains the time and a SHA-256 for each file; without these lines the installer does not use the folder
 vstacklet::setup::pre_record_after() {
 	local -x LC_ALL=C
@@ -565,6 +590,7 @@ vstacklet::setup::pre_record_after() {
 #     ```bash
 #     curl sudo wget git gpg lsb-release bind9-dnsutils openssl bc jq
 #     ```
+# - Run again before any install (after one the installer refused, say), it keeps the record of the server the first bootstrap took, so a rollback still removes the tools that bootstrap installed.
 # - On a fresh server, when the clone fails or the branch no longer holds vStacklet 4 after the check, it undoes its own changes before it stops: it removes the packages it installed (tools already on the server stay), puts back their manual marks and `/root/.bashrc`, and removes the `/backup` and `/root/vstacklet` folders it created and its record of the server; the package upgrades it ran first stay.
 #
 # @break
@@ -584,9 +610,13 @@ vstacklet::setup::download() {
 	# @script-note: the folders this run creates, so the bootstrap can remove them again when it undoes itself (vstacklet::setup::undo)
 	local -a vs_made=()
 	if [[ ! -e /root/vstacklet/baseline/complete && ! -e /etc/vstacklet ]]; then
-		[[ -e /root/vstacklet || -L /root/vstacklet ]] || vs_made+=(/root/vstacklet)
-		vstacklet::setup::pre_record || { printf -- "%s\n" "Error: Unable to record this server's packages in /root/vstacklet/pre-bootstrap before adding the bootstrap's tools; nothing was installed" && exit 1; }
-		vs_pre_taken=1
+		if vstacklet::setup::pre_kept; then
+			printf -- "%s\n" "Kept this server's record from the first bootstrap ($(date -d "@$(sed -n 's/^recorded=//p' /root/vstacklet/pre-bootstrap/complete)" '+%F %H:%M %Z')), so a rollback still removes the tools that bootstrap installed"
+		else
+			[[ -e /root/vstacklet || -L /root/vstacklet ]] || vs_made+=(/root/vstacklet)
+			vstacklet::setup::pre_record || { printf -- "%s\n" "Error: Unable to record this server's packages in /root/vstacklet/pre-bootstrap before adding the bootstrap's tools; nothing was installed" && exit 1; }
+			vs_pre_taken=1
+		fi
 	fi
 	# @script-note: install the essential dependencies
 	# @script-note: on a server vStacklet already changed, only missing tools are added; present ones keep their versions, so the rollback's record still matches

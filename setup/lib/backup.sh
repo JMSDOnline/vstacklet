@@ -743,7 +743,13 @@ vstacklet::backup::pgquiet() {
 	printf 'SET log_min_error_statement = panic;\nSET log_error_verbosity = terse;\nSET log_statement = none;\nSET log_min_duration_statement = -1;\nSET log_min_duration_sample = -1;\nSET log_transaction_sample_rate = 0;\nSET track_activities = off;\nSET pg_stat_statements.track = none;\n'
 }
 
-# @script-note: tries a PostgreSQL database of the backup the way the restore loads it, in one session on a scratch database made with the backup's encoding and locales ($3 to $7), and rolls it all back: the backup's roles, dump number $1 with its owners and grants, then the database's own settings, comment and grants; the table count read inside the transaction must be $2; then the scratch database is dropped. pg_restore wraps each large object's data in its own BEGIN and COMMIT unless it runs with --single-transaction, which would commit the trial part way, so those lines are taken out (never inside COPY data), and a deferred foreign key violated at the start makes any COMMIT that still reached the server fail, so nothing of the trial can outlive it. vsb_why says why on failure (the error's first words only, since the roles file holds password hashes)
+# @script-note: pg_restore's and psql's errors from the last load, pg_restore's first; its "could not write to output file" (a pipe psql closed when it stopped, where SIGPIPE is ignored, as under systemd) is left out, so psql's own reason shows
+vstacklet::backup::pgerr() {
+	grep -hv 'could not write to output file' "${vsb_work}/restore.err" 2>/dev/null
+	cat "${vsb_work}/load.err" 2>/dev/null
+}
+
+# @script-note: tries a PostgreSQL database of the backup the way the restore loads it, in one session on a scratch database made with the backup's encoding and locales ($3 to $7), and rolls it all back: the backup's roles, dump number $1 with its owners and grants, then the database's own settings, comment and grants; the table count read inside the transaction must be $2; then the scratch database is dropped. pg_restore wraps the large objects' data in BEGIN and COMMIT unless it runs with --single-transaction, which would commit the trial part way, so those lines are taken out (never inside COPY data), and a deferred foreign key violated at the start makes any COMMIT that still reached the server fail, so nothing of the trial can outlive it. vsb_why says why on failure (the error's first words only, since the roles file holds password hashes)
 vstacklet::backup::pgtrial() {
 	local got rid rc=0
 	vsb_why=""
@@ -757,12 +763,17 @@ vstacklet::backup::pgtrial() {
 		vstacklet::backup::pgquiet
 		printf '%s\n' 'BEGIN;' 'CREATE TEMP TABLE vstacklet_guard_p (id int PRIMARY KEY);' 'CREATE TEMP TABLE vstacklet_guard_c (p int REFERENCES vstacklet_guard_p DEFERRABLE INITIALLY DEFERRED);' 'INSERT INTO vstacklet_guard_c VALUES (1);'
 		vstacklet::backup::cat pgroles.sql.gz.gpg
-		{ vstacklet::backup::raw "pg-$1.dump.gpg" | "${vsb_pg_bin}/pg_restore" --no-subscriptions -f - 2>"${vsb_work}/restore.err" || : >"${vsb_work}/restore.bad"; } | awk 'c {print; if ($0 == "\\.") c = 0; next} /^COPY .* FROM stdin;$/ {c = 1; print; next} $0 == "BEGIN;" || $0 == "COMMIT;" {next} {print}'
+		{ vstacklet::backup::raw "pg-$1.dump.gpg" | "${vsb_pg_bin}/pg_restore" --no-subscriptions -f - 2>"${vsb_work}/restore.err" || : >"${vsb_work}/restore.bad"; } | awk 'c {print; if ($0 == "\\.") c = 0; next} /^COPY .* FROM stdin;$/ {c = 1; print; next} $0 == "BEGIN;" || $0 == "COMMIT;" {next} {print}' 2>/dev/null
 		printf '\\set vsdb %s\n' "${vsb_pg_scratch}"
 		vstacklet::backup::cat "pgdb-$1.sql.gz.gpg"
-		printf '%s\n' "SELECT 'vstacklet-tables', pg_catalog.count(*) FROM pg_catalog.pg_class c JOIN pg_catalog.pg_namespace s ON s.oid = c.relnamespace WHERE c.relkind IN ('r', 'p') AND c.relpersistence <> 't' AND s.nspname NOT IN ('pg_catalog', 'information_schema') AND s.nspname NOT LIKE 'pg\_toast%';" 'ROLLBACK;'
+		# @script-note: search_path set first, so the count's operators are pg_catalog's whatever code the dump ran during the load
+		printf '%s\n' 'SET search_path = pg_catalog;' "SELECT 'vstacklet-tables', pg_catalog.count(*) FROM pg_catalog.pg_class c JOIN pg_catalog.pg_namespace s ON s.oid = c.relnamespace WHERE c.relkind IN ('r', 'p') AND c.relpersistence <> 't' AND s.nspname NOT IN ('pg_catalog', 'information_schema') AND s.nspname NOT LIKE 'pg\_toast%';" 'ROLLBACK;'
 	} | vstacklet::backup::pgload "${vsb_pg_scratch}" -A -t 2>"${vsb_work}/load.err")" || [[ -e ${vsb_work}/restore.bad ]]; then
-		vsb_why="it does not load with its roles, owners, grants and settings ($(cat "${vsb_work}/restore.err" "${vsb_work}/load.err" | grep -oE '(ERROR|error): +[A-Za-z_ "]{1,80}' | head -n 1))"
+		if grep -q vstacklet_guard "${vsb_work}/load.err" 2>/dev/null; then
+			vsb_why="this PostgreSQL's pg_restore ends its own transaction part way, so vStacklet cannot try the backup safely; nothing of the trial was kept, and the backup itself may be good"
+		else
+			vsb_why="it does not load with its roles, owners, grants and settings ($(vstacklet::backup::pgerr | grep -oE '(ERROR|error): +[A-Za-z_ "]{1,80}' | head -n 1))"
+		fi
 		rc=1
 	else
 		got="$(sed -n 's/^vstacklet-tables|//p' <<<"${got}" | tail -n 1)"
@@ -1047,7 +1058,7 @@ vstacklet::backup::restore() {
 		vstacklet::backup::say "PostgreSQL database ${n} ..."
 		vstacklet::backup::pgsql "DROP DATABASE IF EXISTS \"${n}\" WITH (FORCE);" >/dev/null || vstacklet::backup::die "cannot drop the PostgreSQL database ${n}."
 		vstacklet::backup::pgsql "CREATE DATABASE \"${n}\" OWNER \"${owner}\" $(vstacklet::backup::pgcreate_opts "${enc}" "${prov}" "${coll}" "${ctype}" "${loc}");" >/dev/null 2>"${vsb_work}/load.err" || vstacklet::backup::die "cannot create the PostgreSQL database ${n}: $(head -n 1 "${vsb_work}/load.err" | cut -c1-200)."
-		vstacklet::backup::raw "pg-${i}.dump.gpg" | "${vsb_pg_bin}/pg_restore" --no-subscriptions --single-transaction -f - 2>"${vsb_work}/restore.err" | vstacklet::backup::pgload "${n}" >/dev/null 2>"${vsb_work}/load.err" || vstacklet::backup::die "the PostgreSQL database ${n} did not load: $(cat "${vsb_work}/restore.err" "${vsb_work}/load.err" | grep -E 'ERROR|error' | head -n 2 | sed 's/: .*LINE .*//' | tr '\n' ' ' | cut -c1-200)."
+		vstacklet::backup::raw "pg-${i}.dump.gpg" | "${vsb_pg_bin}/pg_restore" --no-subscriptions --single-transaction -f - 2>"${vsb_work}/restore.err" | vstacklet::backup::pgload "${n}" >/dev/null 2>"${vsb_work}/load.err" || vstacklet::backup::die "the PostgreSQL database ${n} did not load: $(vstacklet::backup::pgerr | grep -E 'ERROR|error' | head -n 2 | sed 's/: .*LINE .*//' | tr '\n' ' ' | cut -c1-200)."
 		{ printf 'BEGIN;\nSET log_min_error_statement = panic;\n'; vstacklet::backup::cat "pgdb-${i}.sql.gz.gpg"; printf 'COMMIT;\n'; } | vstacklet::backup::pgload postgres -v "vsdb=${n}" >/dev/null 2>"${vsb_work}/load.err" || vstacklet::backup::die "the settings and grants of the PostgreSQL database ${n} did not load: $(grep -E 'ERROR' "${vsb_work}/load.err" | head -n 1 | cut -c1-200); its tables are restored."
 	done
 	for d in "${dirs[@]}"; do

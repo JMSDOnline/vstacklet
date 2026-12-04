@@ -36,7 +36,7 @@ vstacklet::php::install() {
 
 ##################################################################################
 # @name: vstacklet::ioncube::pins
-# @description: The ionCube Loader release vStacklet installs and where it goes. ionCube serves its loaders only from unversioned "latest" URLs and publishes no checksum or signature, so vStacklet pins the SHA-256 of the archive it tested, per architecture; when ionCube publishes a newer loader the download no longer matches and -ioncube stops before any change until a later vStacklet release pins it.
+# @description: The ionCube Loader release vStacklet installs and where it goes. ionCube's download links serve its newest loader, and ionCube publishes no checksum or signature on its download pages, so vStacklet pins the SHA-256 of the archive it tested, per architecture; when ionCube publishes a newer loader the download no longer matches and -ioncube stops before any change until a later vStacklet release pins it.
 ##################################################################################
 vstacklet::ioncube::pins() {
 	# @script-note: ionCube Loader 15.5.1, released 2026-09-18, the newest on 2026-12-04; each SHA-256 read on lab downloads from three servers on 2026-12-04 (the same file on all three); a new pin updates both architectures in one commit, after the lab has read both archives (the 8.3, 8.4 and 8.5 loaders present, the arm64 ones built for aarch64 with 64 KB LOAD alignment, so they map on 4, 16 and 64 KB page kernels, and asking for no newer glibc than the oldest supported release ships)
@@ -51,15 +51,19 @@ vstacklet::ioncube::pins() {
 
 ##################################################################################
 # @name: vstacklet::ioncube::gate
-# @description: Called by the gate, before any change: refuses -ioncube where no download is pinned for this architecture, where /usr/local/ioncube exists, or where an ini file under /etc/php names ionCube (a loader already set up for some PHP).
+# @description: Called by the gate, before any change: refuses -ioncube where no download is pinned for this architecture, where /usr/local/ioncube exists, where an ini file under /etc/php names ionCube (a loader already set up for some PHP), or where the ini file or a 00-ioncube.ini link the install writes already exists.
 ##################################################################################
 vstacklet::ioncube::gate() {
 	vstacklet::ioncube::pins
 	local m
 	[[ -n ${VSTACKLET_IONCUBE_FILE[${vstacklet_arch-}]-} ]] || vstacklet::gate::refuse "ionCube Loader: no pinned download for the architecture '${vstacklet_arch:-unknown}'; run without -ioncube."
 	[[ -e ${VSTACKLET_IONCUBE_DIR} || -L ${VSTACKLET_IONCUBE_DIR} ]] && vstacklet::gate::refuse "${VSTACKLET_IONCUBE_DIR} already exists; -ioncube installs the ionCube Loader there, on servers without one. Nothing was changed."
-	m="$(grep -rlis --include='*.ini' -e 'ioncube' /etc/php 2>/dev/null)"
+	# @script-note: -R follows conf.d links that point outside /etc/php; the paths the install writes are refused whatever they hold, so the rollback removes only vStacklet's own files
+	m="$(grep -Rlis --include='*.ini' -e 'ioncube' /etc/php 2>/dev/null)"
 	[[ -n ${m} ]] && vstacklet::gate::refuse "an ionCube Loader is already set up for PHP on this server (${m%%$'\n'*}); -ioncube installs it on servers without one. Nothing was changed."
+	for m in "/etc/php/${php}/mods-available/ioncube.ini" "/etc/php/${php}/cli/conf.d/00-ioncube.ini" "/etc/php/${php}/fpm/conf.d/00-ioncube.ini"; do
+		[[ -e ${m} || -L ${m} ]] && vstacklet::gate::refuse "${m} already exists; -ioncube writes that file itself, so it installs only where the file is absent. Nothing was changed."
+	done
 	return 0
 }
 
@@ -99,7 +103,7 @@ vstacklet::ioncube::fail() {
 #
 # notes:
 # - off by default; needed only to run PHP files encoded with ionCube's Encoder
-# - the release: ionCube Loader 15.5.1 from downloads.ioncube.com; ionCube publishes no checksum or signature, so before any change the download must match the SHA-256 vStacklet pins for this architecture (amd64 or arm64), or the install stops; when ionCube publishes a newer loader the pin no longer matches, and a later vStacklet release pins it
+# - the release: ionCube Loader 15.5.1 from downloads.ioncube.com; ionCube publishes no checksum or signature on its download pages, so before any change the download must match the SHA-256 vStacklet pins for this architecture (amd64 or arm64), or the install stops; when ionCube publishes a newer loader the pin no longer matches, and a later vStacklet release pins it
 # - the loader for the chosen PHP (8.3, 8.4 or 8.5) goes to /usr/local/ioncube with ionCube's licence, owned by root; nothing else from the download is kept, no script from it is run, and PHP loads the loader
 # - /etc/php/<version>/mods-available/ioncube.ini loads it, linked as 00-ioncube.ini into PHP-FPM's and the CLI's conf.d so it loads before the other extensions there, as ionCube asks
 # - the install checks that the CLI runs PHP code with it and that PHP-FPM loads it, and stops with the reason if not

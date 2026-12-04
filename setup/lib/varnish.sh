@@ -26,7 +26,7 @@ vstacklet::varnish::pins() {
 vstacklet::varnish::gate() {
 	vstacklet::varnish::pins
 	local pkg st p u
-	for pkg in varnish varnish-dev varnish-modules varnish-plus; do
+	for pkg in varnish varnish-dev varnish-modules varnish-plus libvarnishapi2 libvarnishapi-dev; do
 		st="$(dpkg-query -W -f='${db:Status-Status}' "${pkg}" 2>/dev/null)"
 		[[ ${st} == "installed" ]] && vstacklet::gate::refuse "${pkg} is already installed on this server; -varnish installs Varnish on servers without it."
 		[[ -n ${st} && ${st} != "not-installed" && ${st} != "installed" ]] && vstacklet::gate::refuse "${pkg} was installed on this server and left its settings (dpkg: ${st}; apt-get purge ${pkg} removes them). -varnish installs Varnish on servers without it."
@@ -36,7 +36,8 @@ vstacklet::varnish::gate() {
 		getent passwd "${u}" >/dev/null 2>&1 && vstacklet::gate::refuse "a user named ${u} already exists; the Varnish package creates it, and -varnish installs on fresh servers only."
 	done
 	getent group varnish >/dev/null 2>&1 && vstacklet::gate::refuse "a group named varnish already exists; the Varnish package creates it, and -varnish installs on fresh servers only."
-	for p in "${VSTACKLET_VARNISH_DIR}" /var/lib/varnish /var/log/varnish "${VSTACKLET_VARNISH_DROPIN}" /etc/vstacklet/varnish; do
+	# @script-note: a unit file in /etc/systemd/system (3.x copied one there, and no package removes it) would sit under vStacklet's drop-in
+	for p in "${VSTACKLET_VARNISH_DIR}" /var/lib/varnish /var/log/varnish "${VSTACKLET_VARNISH_DROPIN}" /etc/systemd/system/varnish.service /etc/default/varnish /etc/vstacklet/varnish; do
 		[[ -e ${p} || -L ${p} ]] && vstacklet::gate::refuse "${p} already exists; -varnish installs Varnish on servers without it."
 	done
 	command -v ss >/dev/null 2>&1 || vstacklet::gate::refuse "the ss command (iproute2) is missing, so the Varnish ports cannot be checked."
@@ -109,18 +110,23 @@ vstacklet::varnish::prepare() {
 		'}' \
 		'' \
 		'sub vcl_backend_response {' \
-		'	# pages are kept apart by the scheme the visitor used (nginx sets X-Forwarded-Proto), so a redirect from http is never served for https; one PURGE removes both' \
 		'	# a page that varies on everything is never kept, also when nginx has added Accept-Encoding to its Vary (as gzip does)' \
 		'	if (beresp.http.Vary ~ "(^|,)\s*\*\s*(,|$)") {' \
 		'		set beresp.uncacheable = true;' \
 		'		set beresp.ttl = 120s;' \
 		'		return (deliver);' \
 		'	}' \
+		'	# pages are kept apart by the scheme the visitor used (nginx sets X-Forwarded-Proto), so a redirect from http is never served for https; one PURGE removes both' \
 		'	if (beresp.http.Vary) {' \
 		'		set beresp.http.Vary = beresp.http.Vary + ", X-Forwarded-Proto";' \
 		'	} else {' \
 		'		set beresp.http.Vary = "X-Forwarded-Proto";' \
 		'	}' \
+		'}' \
+		'' \
+		'sub vcl_deliver {' \
+		'	# nginx hides its version, and Varnish'"'"'s Via header would name this server and Varnish'"'"'s version (X-Varnish and Age stay, to tell a cache hit)' \
+		'	unset resp.http.Via;' \
 		'}' >"${VSTACKLET_VARNISH_VCL}" || vstacklet::varnish::fail "could not write ${VSTACKLET_VARNISH_VCL}"
 	chmod 0644 "${VSTACKLET_VARNISH_VCL}" || vstacklet::varnish::fail "could not set the mode of ${VSTACKLET_VARNISH_VCL}"
 	# @script-note: the package's ExecStart (the same on Debian 12, Debian 13 and Ubuntu 24.04, read on each) with its listen addresses replaced: the PID file and options the unit's Type=forking relies on are kept
@@ -158,8 +164,13 @@ vstacklet::varnish::install() {
 	out="$(timeout 20 varnishadm -T "127.0.0.1:${VSTACKLET_VARNISH_ADMIN}" ping 2>&1)"
 	[[ ${out} == *"Authentication required"* ]] || vstacklet::varnish::fail "the admin port answered without the secret"
 	# @script-note: a request through Varnish to the site block shows the whole path works (any HTTP status from the site counts; 503 is Varnish's own when it cannot reach it)
-	out="$(curl -s -o /dev/null -w '%{http_code}' --max-time 20 -H "Host: ${domain:-${hostname:-vs-site1}}" -H 'X-Forwarded-Proto: http' -H 'X-Forwarded-Port: 80' "http://127.0.0.1:${port}/" 2>/dev/null)"
+	out="$(curl -s -o /dev/null -w '%{http_code}' --max-time 20 -H "Host: ${domain:-${hostname:-vs-site1}}" -H 'X-Forwarded-Proto: http' -H "X-Forwarded-Port: ${http_port:-80}" "http://127.0.0.1:${port}/" 2>/dev/null)"
 	[[ ${out} =~ ^[1-4][0-9][0-9]$ ]] || vstacklet::varnish::fail "Varnish could not fetch the site from 127.0.0.1:${VSTACKLET_VARNISH_BACKEND} (HTTP ${out:-no answer})"
+	# @script-note: the other two halves of the layout: the site block Varnish fetches from listens on 127.0.0.1 only, and nginx's front passes requests to Varnish (its answer carries X-Varnish)
+	got="$(ss -Hltn "sport = :${VSTACKLET_VARNISH_BACKEND}" 2>/dev/null | awk '{print $4}' | sort -u | tr '\n' ' ')"
+	[[ ${got} == "127.0.0.1:${VSTACKLET_VARNISH_BACKEND} " ]] || vstacklet::varnish::fail "the site block listens on '${got% }', not on 127.0.0.1:${VSTACKLET_VARNISH_BACKEND} only"
+	out="$(curl -s -o /dev/null -D - --max-time 20 --resolve "${domain:-${hostname:-vs-site1}}:${http_port:-80}:127.0.0.1" "http://${domain:-${hostname:-vs-site1}}:${http_port:-80}/" 2>/dev/null)"
+	[[ ${out,,} == *$'\n'"x-varnish:"* ]] || vstacklet::varnish::fail "nginx on port ${http_port:-80} does not pass requests to Varnish (no X-Varnish in its answer)"
 	vstacklet::log systemctl enable varnish
 	vstacklet::shell::text::green "Varnish runs on this server only (127.0.0.1, port ${port}) between nginx and the site; its admin port (${VSTACKLET_VARNISH_ADMIN}) asks for the secret in ${VSTACKLET_VARNISH_SECRET}, and PURGE is accepted only on port ${VSTACKLET_VARNISH_PURGE}."
 }

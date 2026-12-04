@@ -54,7 +54,7 @@ vstacklet::args::info() {
 # | -mysqlPw | --mysql_password        | a file holding that account's password (owned by root, mode 600 or 400)
 # | -postgre | --postgresql             | PostgreSQL 18 from PostgreSQL's own repository, on this server only (127.0.0.1 and ::1; port 5432); postgres through the socket only
 # | -postgreP | --postgresql_port       | PostgreSQL's port on the loopback address (1024 to 65535; default 5432)
-# | -postgreU | --postgresql_user       | a PostgreSQL admin role (superuser) to create, signing in with a password over 127.0.0.1
+# | -postgreU | --postgresql_user       | a PostgreSQL admin role (superuser) to create, signing in with a password, over 127.0.0.1 or the socket
 # | -postgrePw | --postgresql_password  | a file holding that role's password (owned by root, mode 600 or 400)
 # | -pma | --phpmyadmin                | phpMyAdmin on this server only (127.0.0.1:8306, through an SSH tunnel); needs -nginx and -mariadb or -mysql
 # | -csf | --csf                       | refused: CSF is no longer supported
@@ -86,8 +86,8 @@ vstacklet::args::process() {
 	# value that is present and is not another option, and every value is checked against a strict pattern before
 	# it is stored. Numbers are checked as text before any integer assignment, so a value is never evaluated as
 	# arithmetic (bash evaluates the value of an integer variable, which can run commands).
-	# @script-note: the database accounts and their passwords come from the options only, never from the caller's environment
-	unset -v mariadb_user mariadb_password mariadb_password_file mariadb_port mysql_user mysql_password mysql_password_file mysql_port ftp ftp_user ftp_password ftp_password_file ftp_port postgresql postgresql_user postgresql_password postgresql_password_file postgresql_port ioncube redis redis_password redis_password_file redis_port varnish varnish_port sendmail sendmail_port email domain hostname phpmyadmin tls_dns tls_proxied tls_staging
+	# @script-note: every option's value comes from the command line only, never from the caller's environment (an exported nginx, wordpress, php, port or web_root would otherwise act as its option)
+	unset -v nginx mariadb mysql wordpress php http_port https_port ssh_port web_root setup_reboot mariadb_user mariadb_password mariadb_password_file mariadb_port mysql_user mysql_password mysql_password_file mysql_port ftp ftp_user ftp_password ftp_password_file ftp_port postgresql postgresql_user postgresql_password postgresql_password_file postgresql_port ioncube redis redis_password redis_password_file redis_port varnish varnish_port sendmail sendmail_port email domain hostname phpmyadmin tls_dns tls_proxied tls_staging
 	while [[ $# -gt 0 ]]; do
 		case "${1}" in
 		-V | --version)
