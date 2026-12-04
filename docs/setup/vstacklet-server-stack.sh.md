@@ -19,6 +19,7 @@ vStacklet 4.1 installs and configures the following:
 - with -sendmail, sendmail from the release's archive, listening on this server only (127.0.0.1), so the server can send its own mail; mail for root goes to the -e address
 - with -varnish, Varnish 9.1 LTS from the vendor's repository (its key pinned by fingerprint, the 9.1 line pinned) between nginx and the site, on this server only: nginx keeps the public ports and passes every request to Varnish on the loopback address; off by default
 - with -redis, Redis from the release's archive, listening on this server only (127.0.0.1, and ::1 where the server has IPv6) with a password kept in a root-only file, and PHP's redis extension; off by default
+- with -ioncube (back in 4.2), the ionCube Loader for the chosen PHP (PHP-FPM and the CLI), from ionCube's download checked against the SHA-256 vStacklet pins for each architecture, kept in /usr/local/ioncube
 - with -postgre (back in 4.2), PostgreSQL 18 from PostgreSQL's own repository (its key pinned by fingerprint, the 18 line pinned), listening on this server only (127.0.0.1 and ::1) from its first start, postgres signing in through the socket only, and PHP's pgsql extension; off by default
 
 ---
@@ -55,6 +56,7 @@ Options offered in vStacklet 4.1:
 | | --tls-token | on a finished install: replace the Cloudflare API token acme.sh renews with |
 | | --tls-update | on a finished install: install the acme.sh release this vStacklet pins over the one on the server |
 | -wp | --wordpress | install WordPress (needs -nginx, and -mariadb or -mysql) |
+| -ioncube | --ioncube | the ionCube Loader for the chosen PHP (PHP-FPM and the CLI), from ionCube's download checked against the SHA-256 vStacklet pins; off by default |
 | -pma | --phpmyadmin | install phpMyAdmin on this server only (127.0.0.1:8306), reached through an SSH tunnel (needs -nginx, and -mariadb or -mysql) |
 | -ftp | --ftp | an FTPS server (vsftpd): FTP with TLS required for every login and transfer, one login kept to the web root, writing as the site's owner; off by default, with a warning (needs -nginx and -ftpU) |
 | -ftpU | --ftp_user | the FTPS login's name (not a server account: no SSH or shell) |
