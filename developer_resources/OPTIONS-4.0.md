@@ -30,7 +30,7 @@ What each installer option and each always-run step does in this build. Every ro
 | `--rollback` | Rewritten for 4.0 | [details](#--rollback) |
 | `--refresh-keys` | Rewritten for 4.0 | [details](#--refresh-keys) |
 | `--check_update` | Rewritten for 4.0 | compares 4.x tags |
-| `--backup`, `--backup-db`, `--backup-dir`, `--backup-keep`, `--backup-remote` | New in 4.1 | [details](#--backup---backup-db---backup-dir---backup-keep---backup-remote) |
+| `--backup`, `--backup-db`, `--backup-dir`, `--backup-keep`, `--backup-remote` | New in 4.1 (setup/lib/backup.sh) | [details](#--backup---backup-db---backup-dir---backup-keep---backup-remote) |
 | `--backup-check` | New in 4.1 | [details](#--backup-check) |
 | `--restore` | New in 4.1 | [details](#--restore) |
 | `--backup-schedule` | New in 4.1 | [details](#--backup-schedule) |
@@ -97,13 +97,18 @@ What each installer option and each always-run step does in this build. Every ro
 - by HTTP a test file fetched through the site's challenge location first
 - ECDSA P-256, no `--days`
 - the full chain in `ssl_certificate` (/etc/nginx/ssl/<site>/fullchain.pem, key 600), nginx -t before the reload and the site file put back on a failure
-- a failed order removed so cron never retries it. `--dns cloudflare` reads an API token from stdin without echo (never an option or the environment), passes it to curl on stdin only, plans the A and AAAA records with a typed yes for any create or change (CNAMEs, several records of a type and a record of a family the server has no address in refused), creates new records before the certificate when the plan changes no record, and otherwise makes every create and change only after the certificate is installed (no split by address family), saves the token as SAVED_CF_Token in /root/.acme.sh/account.conf (600) with no zone ID, and issues and renews through vStacklet's hook dns_vstacklet_cf (acme.sh's dns_cf passes the token as a curl argument)
+- a failed order removed so cron never retries it.
+- `--dns cloudflare` reads an API token from stdin without echo (never an option or the environment), passes it to curl on stdin only, plans the A and AAAA records with a typed yes for any create or change (CNAMEs, several records of a type and a record of a family the server has no address in refused), creates new records before the certificate when the plan changes no record, and otherwise makes every create and change only after the certificate is installed (no split by address family), saves the token as SAVED_CF_Token in /root/.acme.sh/account.conf (600) with no zone ID, and issues and renews through vStacklet's hook dns_vstacklet_cf (acme.sh's dns_cf passes the token as a curl argument)
 - a run that installs no certificate removes the saved token
 - the state file's site, method and CA lines change only after the site is switched
 - the issued chain is checked on acme.sh's copy before it is installed
-- `--tls-update` does not move a newer acme.sh back to the pin. `-tls` on a finished install only, for the site named in the marker (site=) or the one site file, refused when a production certificate from vStacklet or another certificate is in place
+- `--tls-update` does not move a newer acme.sh back to the pin.
+- `-tls` on a finished install only, for the site named in the marker (site=) or the one site file, refused when a production certificate from vStacklet or another certificate is in place
 - `--tls-token` replaces the saved token after checking it can read the zone and edit a TXT record
-- `--tls-update` installs the pinned acme.sh over the server's one with the same checks. The rollback deletes /root/.acme.sh and restores root's crontab, and lists the DNS records it leaves at Cloudflare, created and changed, in its plan and its log. HSTS without includeSubDomains and preload. The 3.x acme template is removed
+- `--tls-update` installs the pinned acme.sh over the server's one with the same checks.
+- The rollback deletes /root/.acme.sh and restores root's crontab, and lists the DNS records it leaves at Cloudflare, created and changed, in its plan and its log.
+- HSTS without includeSubDomains and preload.
+- The 3.x acme template is removed
 
 ### `-ftp`, `-ftpU`, `-ftpPw`, `-ftpP`
 
@@ -111,12 +116,17 @@ What each installer option and each always-run step does in this build. Every ro
 
 - off by default
 - `-ftp` needs `-nginx` and `-ftpU`, and the other three are refused without `-ftp`
-- 3.x's `-ftp PORT` is refused with the `-ftpP` form. The gate refuses an FTP server package in any dpkg state but not-installed (config-files included), an ftp user or group, a listener on the FTPS port or on 40000 to 40099, and the paths -ftp writes, then shows the warning before the owner's go
+- 3.x's `-ftp PORT` is refused with the `-ftpP` form.
+- The gate refuses an FTP server package in any dpkg state but not-installed (config-files included), an ftp user or group, a listener on the FTPS port or on 40000 to 40099, and the paths -ftp writes, then shows the warning before the owner's go
 - the database ports count at 3306 when -mariadb or -mysql names none, so -ftpP cannot take them. vsftpd and libpam-pwdfile from the release's archive in the one apt call
 - before it, vStacklet writes /etc/vstacklet/ftp (700: vsftpd.conf, a self-signed RSA 3072 certificate for the hostname and the -d name, an empty login list and password file, the state file), the PAM service /etc/pam.d/vstacklet-ftp (pam_pwdfile only) and the drop-in /etc/systemd/system/vsftpd.service.d/vstacklet.conf (TZ=UTC, so the log and fail2ban's logtimezone agree), so the package's first start already uses vStacklet's settings and accepts no login
-- /etc/vsftpd.conf is never used. Settings: one IPv6 socket that takes IPv4 too, or IPv4 only where IPv6 is off or bindv6only is set
-- TLS required for logins and transfers, anonymous off, SSL 2 and 3 and TLS 1.0 off, TLS 1.2 ECDHE-RSA AEAD ciphers only, require_ssl_reuse on, no client certificate asked, passive only on 40000 to 40099 (pasv_address the public IPv4 when it is on no interface), active mode off, one login (pam_pwdfile, SHA-512 crypt) mapped to www-data and kept to the web root, max 10 connections per address, failed logins in /var/log/vsftpd.log. After the site is in place the login is written (password from `-ftpPw`, or generated into /root/vstacklet-ftp.pw, 600; it reaches openssl on stdin only) and the certificate's SHA-256 fingerprint shown. The firewall opens the FTPS port and 40000 to 40099 only with `-ftp`
-- fail2ban's vsftpd jail reads the log. The rollback removes the package, /etc/vstacklet, the drop-in, the PAM service, the log and its rotated copies, the generated password, /srv/ftp and /run/vsftpd, and the ftp system user and group the package added where its removal leaves them (Debian 13)
+- /etc/vsftpd.conf is never used.
+- Settings: one IPv6 socket that takes IPv4 too, or IPv4 only where IPv6 is off or bindv6only is set
+- TLS required for logins and transfers, anonymous off, SSL 2 and 3 and TLS 1.0 off, TLS 1.2 ECDHE-RSA AEAD ciphers only, require_ssl_reuse on, no client certificate asked, passive only on 40000 to 40099 (pasv_address the public IPv4 when it is on no interface), active mode off, one login (pam_pwdfile, SHA-512 crypt) mapped to www-data and kept to the web root, max 10 connections per address, failed logins in /var/log/vsftpd.log.
+- After the site is in place the login is written (password from `-ftpPw`, or generated into /root/vstacklet-ftp.pw, 600; it reaches openssl on stdin only) and the certificate's SHA-256 fingerprint shown.
+- The firewall opens the FTPS port and 40000 to 40099 only with `-ftp`
+- fail2ban's vsftpd jail reads the log.
+- The rollback removes the package, /etc/vstacklet, the drop-in, the PAM service, the log and its rotated copies, the generated password, /srv/ftp and /run/vsftpd, and the ftp system user and group the package added where its removal leaves them (Debian 13)
 
 ### `-varnish`, `-varnishP`
 
@@ -236,14 +246,15 @@ What each installer option and each always-run step does in this build. Every ro
 
 ### `--backup`, `--backup-db`, `--backup-dir`, `--backup-keep`, `--backup-remote`
 
-**New in 4.1**
+**New in 4.1 (setup/lib/backup.sh)**
 
-- (setup/lib/backup.sh), on a finished install only (the 4.x install marker), before the release gates, with only the `--backup-` options: each database dumped by root through the socket (no password in any argument) with the accounts holding grants on it, the chosen folders (/var/www by default) and vStacklet's configuration, each file gzip-compressed and gpg-encrypted (AES256) on the way to disk from the key /root/vstacklet/backup.key (root, 600, random, never the database password)
+- on a finished install only (the 4.x install marker), before the release gates, with only the `--backup-` options: each database dumped by root through the socket (no password in any argument) with the accounts holding grants on it, the chosen folders (/var/www by default) and vStacklet's configuration, each file gzip-compressed and gpg-encrypted (AES256) on the way to disk from the key /root/vstacklet/backup.key (root, 600, random, never the database password)
 - one folder per run in /backup/vstacklet (700, files 600), built in a mktemp -d folder and renamed into place, with SHA256SUMS
 - a folder holding another mounted file system is refused
 - `--backup-keep` removes older backups here and at the remote, never the one just taken
 - `--backup-remote` copies with rclone (no password prompt) to this server's own folder (remote:path/<hostname>) at a remote from `rclone config` (its config root-only) and compares the copy
-- one command at a time through a lock in /run/vstacklet (700). The 3.x bin/backup/vs-backup stays frozen for 3.x servers and is never installed
+- one command at a time through a lock in /run/vstacklet (700).
+- The 3.x bin/backup/vs-backup stays frozen for 3.x servers and is never installed
 
 ### `--backup-check`
 

@@ -4,7 +4,7 @@
 
 | Version | Supported |
 | ------- | --------- |
-| 4.2 (latest release) | Yes |
+| The latest 4.x release | Yes |
 | Earlier 4.x releases | Update to the latest release: `vstacklet --check_update` |
 | 3.x | No. A 3.x server cannot be upgraded in place; see the README's [3.x question](https://github.com/JMSDOnline/vstacklet/blob/main/README.md#faq-back-to-top) |
 
@@ -12,7 +12,7 @@ Fixes are made on the `devops` branch and reach `main` in the next release.
 
 ## Reporting a vulnerability
 
-Please report it privately, through the repository's [private vulnerability reporting form](https://github.com/JMSDOnline/vstacklet/security/advisories/new), not in a public issue. Only the maintainer sees the report.
+Please report it privately, through the repository's [private vulnerability reporting form](https://github.com/JMSDOnline/vstacklet/security/advisories/new), not in a public issue. The form needs a GitHub account; only I see the report.
 
 Please include:
 

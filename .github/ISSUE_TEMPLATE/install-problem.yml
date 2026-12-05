@@ -4,7 +4,7 @@ labels: ["bug"]
 body:
   - type: markdown
     attributes:
-      value: "Thanks for reporting it. Never paste a password, token or key: the log can hold the site's name and your options, so read it before you paste it. A security problem goes in a private report instead (see SECURITY.md)."
+      value: "Thanks for reporting it. Never paste a password, token or key: the log can hold the site's name and your options, so read it before you paste it. A security problem goes in a private report instead (see [SECURITY.md](https://github.com/JMSDOnline/vstacklet/blob/main/SECURITY.md))."
   - type: input
     id: version
     attributes:
@@ -67,4 +67,4 @@ body:
     id: rollback
     attributes:
       label: Did you run vstacklet --rollback?
-      description: If you did, paste its closing line (the one that counts the differences from the record).
+      description: If you did, paste its line that starts "differences from the record".
