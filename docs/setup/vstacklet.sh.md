@@ -17,7 +17,7 @@ vStacklet 4.2 installs and configures the following:
 - Nginx from nginx.org (HTTP server)
 - PHP 8.3, 8.4 (default) or 8.5 (FPM)
 - MariaDB from the release's own archive (10.11 on Debian 12 and Ubuntu 24.04, 11.8 on Debian 13 and Ubuntu 26.04), or MySQL 8.4 LTS from MySQL's own signed repository
-- WordPress
+- with -wp, WordPress
 - A firewall for IPv4 and IPv6 that drops inbound traffic except SSH, HTTP and HTTPS (and with -ftp the FTPS port and ports 40000 to 40099)
 - fail2ban for SSH, and with -ftp for FTPS
 - on request, each off by default: phpMyAdmin (-pma), an FTPS server (-ftp), sendmail (-sendmail), Varnish (-varnish), Redis (-redis), PostgreSQL 18 (-postgre) and the ionCube Loader (-ioncube)
