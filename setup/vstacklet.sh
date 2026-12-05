@@ -107,12 +107,12 @@ vstacklet::gate::system() {
 		[[ ${r_id} == "ubuntu" ]] && distro="Ubuntu"
 		return 0
 	done
-	vstacklet::gate::refuse "${os_id:-unknown} ${os_version:-unknown} is not supported. Supported: Debian 12 and 13 and Ubuntu 24.04 (Ubuntu 26.04 not yet). For Debian 11 or Ubuntu 20.04 and 22.04, the last 3.x release is the tag v3.1.2239, which is no longer maintained."
+	vstacklet::gate::refuse "${os_id:-unknown} ${os_version:-unknown} is not supported. Supported: Debian 12 and 13 and Ubuntu 24.04 and 26.04. For Debian 11 or Ubuntu 20.04 and 22.04, the last 3.x release is the tag v3.1.2239, which is no longer maintained."
 }
 # <<< vstacklet gate
-# @script-note: interim, until the Ubuntu 26.04 pairs are proven: Debian 12 and 13 and Ubuntu 24.04 are open; Ubuntu 26.04 stops here before any change
+# @script-note: the releases whose pairs are proven on the bench: Debian 12 and 13 and Ubuntu 24.04 and 26.04; a release added to the release table stays refused here, before any change, until its pairs are proven
 vstacklet::gate::interim() {
-	[[ ${1-} == "bookworm" || ${1-} == "trixie" || ${1-} == "noble" ]] || vstacklet::gate::refuse "vStacklet installs on Debian 12 and 13 and Ubuntu 24.04. Ubuntu 26.04 is not supported yet; vStacklet refuses it before making any change."
+	[[ ${1-} == "bookworm" || ${1-} == "trixie" || ${1-} == "noble" || ${1-} == "resolute" ]] || vstacklet::gate::refuse "vStacklet installs on Debian 12 and 13 and Ubuntu 24.04 and 26.04; this release is not supported yet, and vStacklet refuses it before making any change."
 }
 
 ##################################################################################

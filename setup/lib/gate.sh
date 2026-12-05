@@ -2,9 +2,9 @@
 # vStacklet installer module: gate. Sourced by setup/vstacklet-server-stack.sh through its loader; defines functions only, nothing runs at load time.
 # shellcheck shell=bash disable=1091,2034,2068,2119,2154,2249,2312,2317
 
-# @script-note: interim, until the Ubuntu 26.04 pairs are proven: Debian 12 and 13 and Ubuntu 24.04 are open; Ubuntu 26.04 stops here before any change
+# @script-note: the releases whose pairs are proven on the bench: Debian 12 and 13 and Ubuntu 24.04 and 26.04; a release added to the release table stays refused here, before any change, until its pairs are proven
 vstacklet::gate::interim() {
-	[[ ${1-} == "bookworm" || ${1-} == "trixie" || ${1-} == "noble" ]] || vstacklet::gate::refuse "vStacklet installs on Debian 12 and 13 and Ubuntu 24.04. Ubuntu 26.04 is not supported yet; vStacklet refuses it before making any change."
+	[[ ${1-} == "bookworm" || ${1-} == "trixie" || ${1-} == "noble" || ${1-} == "resolute" ]] || vstacklet::gate::refuse "vStacklet installs on Debian 12 and 13 and Ubuntu 24.04 and 26.04; this release is not supported yet, and vStacklet refuses it before making any change."
 }
 
 ##################################################################################
