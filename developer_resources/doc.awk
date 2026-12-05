@@ -2,7 +2,7 @@
 ################################################################################
 # <START METADATA>
 # @file_name: doc.awk
-# @version: 1.0.124
+# @version: 1.0.125
 # @description: automated documentation
 # @project_name: vstacklet
 #
@@ -308,11 +308,8 @@ in_example {
     if (is_internal) {
         is_internal = 0
     } else {
-        func_name = gensub(\
-            /^[ \t]*(function([ \t])+)?([a-zA-Z0-9_:-]+)[ \t]*\(.*/, \
-            "\\3()", \
-            "g" \
-        )
+        # the name up to its first space or (, so a function written without () is named as one written with them
+        func_name = gensub(/^[ \t]*(function[ \t]+)?([a-zA-Z0-9_:-]+).*/, "\\2()", 1)
         # a block documents the function right below it: one whose @name names another function is reported, and doc.awk exits 2
         if (doc_name != "" && doc_name "()" != func_name) {
             print "doc.awk: the block for " doc_name " sits above " func_name "; move it above its own function" > "/dev/stderr"
@@ -320,10 +317,14 @@ in_example {
         }
         doc = doc "\n" render("h3", func_name) "\n" docblock
     }
-    doc_name = ""
 
     docblock = ""
     reset()
+}
+
+# every function line ends the @name a block gave, whether or not the block printed anything
+/^[ \t]*(function([ \t])+)?([a-zA-Z0-9_:-]+)([ \t]*)(\(([ \t]*)\))?[ \t]*\{/ && !in_example {
+    doc_name = ""
 }
 
 END {
