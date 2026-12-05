@@ -337,7 +337,7 @@ vstacklet::args::process() {
 	done
 	[[ ${#invalid_option[@]} -gt 0 ]] && vstacklet::shell::text::error "invalid option(s): ${invalid_option[*]}" && exit 1
 	# @script-note: run sanity checks on the options provided
-	[[ -n ${mariadb} && -n ${mysql} ]] && vstacklet::shell::text::error "-mariadb and -mysql cannot be installed together: they share one data folder (/var/lib/mysql), socket and port, and MySQL's packages conflict with MariaDB's. Choose one. Nothing was changed." && exit 1
+	[[ -n ${mariadb} && -n ${mysql} ]] && vstacklet::shell::text::error "-mariadb and -mysql cannot be installed together: they share one socket and port, and MySQL's packages conflict with MariaDB's. Choose one. Nothing was changed." && exit 1
 	[[ -z ${mariadb} && -z ${mysql} && -n ${mariadb_user-}${mariadb_password_file-}${mariadb_port-} ]] && vstacklet::shell::text::error "-mariadbU, -mariadbPw and -mariadbP set up MariaDB; add -mariadb, or leave them out. Nothing was changed." && exit 1
 	[[ -n ${mysql} && -n ${mariadb_user-}${mariadb_password_file-}${mariadb_port-} ]] && vstacklet::shell::text::error "with -mysql, use -mysqlU, -mysqlPw and -mysqlP; the -mariadb options set up MariaDB. Nothing was changed." && exit 1
 	[[ -n ${mariadb} && -n ${mysql_user-}${mysql_password_file-}${mysql_port-} ]] && vstacklet::shell::text::error "with -mariadb, use -mariadbU, -mariadbPw and -mariadbP; the -mysql options set up MySQL. Nothing was changed." && exit 1

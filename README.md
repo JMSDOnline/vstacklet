@@ -4,7 +4,7 @@
 
 **A hardened LEMP web server on a fresh Debian or Ubuntu server, in two commands.**
 
-[![MIT License](https://img.shields.io/badge/license-MIT%20License-blue.svg?style=flat-square)](https://github.com/JMSDOnline/vstacklet/blob/main/LICENSE) [![Debian 12 Supported](https://img.shields.io/badge/Debian%2012-supported-green.svg?style=flat-square)](#getting-started-back-to-top) [![Debian 13 Supported](https://img.shields.io/badge/Debian%2013-supported-green.svg?style=flat-square)](#getting-started-back-to-top) [![Ubuntu 24.04 Supported](https://img.shields.io/badge/Ubuntu%2024.04-supported-green.svg?style=flat-square)](#getting-started-back-to-top)
+[![MIT License](https://img.shields.io/badge/license-MIT%20License-blue.svg?style=flat-square)](https://github.com/JMSDOnline/vstacklet/blob/main/LICENSE) [![Debian 12 Supported](https://img.shields.io/badge/Debian%2012-supported-green.svg?style=flat-square)](#getting-started-back-to-top) [![Debian 13 Supported](https://img.shields.io/badge/Debian%2013-supported-green.svg?style=flat-square)](#getting-started-back-to-top) [![Ubuntu 24.04 Supported](https://img.shields.io/badge/Ubuntu%2024.04-supported-green.svg?style=flat-square)](#getting-started-back-to-top) [![Ubuntu 26.04 Supported](https://img.shields.io/badge/Ubuntu%2026.04-supported-green.svg?style=flat-square)](#getting-started-back-to-top)
 
   Version: v4.1.0.1019
   Build: 1019
@@ -13,7 +13,7 @@ Nginx, PHP 8.3, 8.4 or 8.5 and MariaDB or MySQL, set up to work together for you
 
 WordPress is optional: add `-wp` to the install command and it goes on with the stack, checked and hardened.
 
-Runs on fresh installs of Debian 12, Debian 13 and Ubuntu 24.04; the installer refuses any other release before it changes anything. Tested on amd64; arm64 has not had the same test run yet.
+Runs on fresh installs of Debian 12, Debian 13, Ubuntu 24.04 and Ubuntu 26.04; the installer refuses any other release before it changes anything. Tested on amd64; arm64 has not had the same test run yet.
 
 **[Get started in two commands](#getting-started-back-to-top)** · [What it sets up](#script-features-back-to-top) · Coming from 3.x? [What changed in 4.0](#what-changed-in-40-back-to-top)
 
@@ -33,7 +33,6 @@ Runs on fresh installs of Debian 12, Debian 13 and Ubuntu 24.04; the installer r
     <li><a href="#what-changed-in-40-back-to-top">What changed in 4.0</a></li>
     <li><a href="#working-with-your-server-back-to-top">Working with your server</a></li>
     <li><a href="#faq-back-to-top">F.A.Q.</a></li>
-    <li><a href="#roadmap-back-to-top">Roadmap</a></li>
     <li><a href="#credits-back-to-top">Credits</a></li>
     <li><a href="#contributing-back-to-top">Contributing</a></li>
   </ol>
@@ -51,7 +50,7 @@ Nginx and PHP-FPM serve everything, set up to work together with MariaDB or MySQ
 |---|---|
 | **Nginx** | From nginx.org, with HTTP/2 and IPv6. HTTPS with a Let's Encrypt certificate when you name the site with `-d`, renewed automatically; otherwise a temporary certificate until you add one, with `vstacklet -tls` or your own tool. |
 | **PHP 8.3, 8.4 or 8.5** | Your choice, 8.4 by default, on PHP-FPM with OPcache and the extensions PHP sites commonly need, where the release offers them. |
-| **MariaDB** | From your release's own archive: 10.11 on Debian 12 and Ubuntu 24.04, 11.8 on Debian 13. |
+| **MariaDB** | From your release's own archive: 10.11 on Debian 12 and Ubuntu 24.04, 11.8 on Debian 13 and Ubuntu 26.04. |
 | **or MySQL** | With `-mysql` instead of `-mariadb`: MySQL 8.4 LTS from MySQL's own repository, listening on the server itself only. |
 | **PostgreSQL, when you ask** | With `-postgre`: PostgreSQL 18 from PostgreSQL's own repository, listening on the server itself only, on its own or beside MariaDB or MySQL. |
 
@@ -95,7 +94,7 @@ Ready? [Getting Started](#getting-started-back-to-top) takes two commands. How e
 
 *You should read these scripts before running them so you know what they're doing.* `vstacklet -h` lists every option, and the [setup script documentation](https://github.com/JMSDOnline/vstacklet/blob/main/docs/setup/vstacklet-server-stack.sh.md) explains each one.
 
-Run vStacklet as **root** on a fresh **Debian 12**, **Debian 13** or **Ubuntu 24.04** server with no existing LEMP or LAMP components.
+Run vStacklet as **root** on a fresh **Debian 12**, **Debian 13**, **Ubuntu 24.04** or **Ubuntu 26.04** server with no existing LEMP or LAMP components.
 
 ---
 
@@ -175,7 +174,7 @@ vStacklet 4.0 is a rewrite for current Debian and Ubuntu. Some 3.x options were 
 - Why: the Varnish versions in Debian and Ubuntu are end-of-life upstream; 3.x left Varnish's admin port open on every address, put Varnish on a public port, and served plain HTTP straight from the site without it.
 
 **Redis** (`-redis`, `-redisPw`, `-redisP`) · *back, on the server itself only*
-- Now: off by default. `-redis` installs Redis from your release's archive (7.0 on Debian 12; 7.0 on Ubuntu 24.04, from its universe component; 8.0 on Debian 13) and PHP's redis extension for the PHP you choose. Redis listens on the server itself only (127.0.0.1, and ::1 where the server has IPv6; port 6379, or a `-redisP` port from 1024 up), and every client must give its password, from its first start on. `-redisPw` now takes the path of a root-only file holding the password, made as for `-mariadbPw` above, not the password itself; vStacklet copies the password from it into `/etc/vstacklet/redis/redis.conf`, readable by root only, and leaves your file as it is. Leave `-redisPw` out and vStacklet generates the password into that file. It is never on a command line. `-redis` also sets the kernel's `vm.overcommit_memory` to 1 for the whole server, as Redis advises. See Redis under [Working with your server](#working-with-your-server-back-to-top).
+- Now: off by default. `-redis` installs Redis from your release's archive (7.0 on Debian 12 and 8.0 on Debian 13; on Ubuntu from its universe component, 7.0 on 24.04 and 8.0 on 26.04) and PHP's redis extension for the PHP you choose. Redis listens on the server itself only (127.0.0.1, and ::1 where the server has IPv6; port 6379, or a `-redisP` port from 1024 up), and every client must give its password, from its first start on. `-redisPw` now takes the path of a root-only file holding the password, made as for `-mariadbPw` above, not the password itself; vStacklet copies the password from it into `/etc/vstacklet/redis/redis.conf`, readable by root only, and leaves your file as it is. Leave `-redisPw` out and vStacklet generates the password into that file. It is never on a command line. `-redis` also sets the kernel's `vm.overcommit_memory` to 1 for the whole server, as Redis advises. See Redis under [Working with your server](#working-with-your-server-back-to-top).
 - Why: 3.x set Redis's password only while Redis was running, so a restart left it with none; it put the password on the command line and showed it on screen, and it added Redis's own repository without pinning its key.
 
 **ionCube Loader** (`-ioncube`) · *back in 4.2*
@@ -280,7 +279,7 @@ vsftpd has a flaw (CVE-2026-119568, open in Debian's and Ubuntu's security track
 <details>
 <summary><b>Sendmail: mail from the server</b></summary>
 
-With `-sendmail`, sendmail (from your release's archive; on Ubuntu 24.04 from its universe component) listens on the server itself only: 127.0.0.1 port 25, where the server's own programs hand it mail, and the submission port, 587 or the `-sendmailP` port. Nothing outside can reach either, and the firewall opens nothing for them. Programs on the server send through `/usr/sbin/sendmail` (PHP's `mail()` does); the submission port asks for a login, which vStacklet does not set up.
+With `-sendmail`, sendmail (from your release's archive; on Ubuntu from its universe component) listens on the server itself only: 127.0.0.1 port 25, where the server's own programs hand it mail, and the submission port, 587 or the `-sendmailP` port. Nothing outside can reach either, and the firewall opens nothing for them. Programs on the server send through `/usr/sbin/sendmail` (PHP's `mail()` does); the submission port asks for a login, which vStacklet does not set up.
 
 Mail for root goes to the `-e` address, through `/etc/aliases`, where the usual system names (postmaster, webmaster, abuse and others) go to root. To change the address, edit root's line there and run `newaliases`. `sendmail -bv root` shows where mail for root goes, without sending anything; sendmail's log is in the journal (`journalctl -t sm-mta`). The settings are built from `/etc/mail/sendmail.mc`: after editing it, run `make -C /etc/mail` and `systemctl restart sendmail`.
 
@@ -348,7 +347,7 @@ The jail is `/etc/fail2ban/jail.d/vstacklet.local`; to change the ban time or re
 <details>
 <summary><b>Moving SSH to another port</b></summary>
 
-With `-ssh`, the installer sets the `Port` line in `/etc/ssh/sshd_config` and restarts SSH; where sshd starts from ssh.socket, as on Ubuntu 24.04, it reloads systemd so the socket listens on the new port. Open sessions stay, the firewall and fail2ban follow the new port and close the old one, and the installer stops, with the previous `sshd_config` put back and SSH restarted on it, when sshd does not listen on the new port. Open a new session on the new port before you close the one you installed from. `vstacklet --rollback` puts the previous `sshd_config` and port back.
+With `-ssh`, the installer sets the `Port` line in `/etc/ssh/sshd_config` and restarts SSH; where sshd starts from ssh.socket, as on Ubuntu 24.04 and 26.04, it reloads systemd so the socket listens on the new port. Open sessions stay, the firewall and fail2ban follow the new port and close the old one, and the installer stops, with the previous `sshd_config` put back and SSH restarted on it, when sshd does not listen on the new port. Open a new session on the new port before you close the one you installed from. `vstacklet --rollback` puts the previous `sshd_config` and port back.
 
 </details>
 
@@ -450,15 +449,15 @@ If the bootstrap's download from GitHub fails, or the branch changes after its v
 ## F.A.Q. <sup><sub>([Back to top](#vstacklet))</sub></sup>
 
 **Q:** Which releases does vStacklet 4 support?<br>
-**A:** Debian 12 (bookworm), Debian 13 (trixie) and Ubuntu 24.04 (noble). Ubuntu 26.04 is not supported yet; the installer refuses it before making any change. Older releases (Ubuntu 16.04 to 22.04, Debian 8 to 11) are not supported.
+**A:** Debian 12 (bookworm), Debian 13 (trixie), Ubuntu 24.04 (noble) and Ubuntu 26.04 (resolute); the installer refuses any other release before making any change. Older releases (Ubuntu 16.04 to 22.04, Debian 8 to 11) are not supported.
 
-Debian 12 left Debian's regular security support on 2026-07-11 and is covered by Debian LTS until 2028-06-30. For a new server, Debian 13 or Ubuntu 24.04 gives you longer support.
+Debian 12 left Debian's regular security support on 2026-07-11 and is covered by Debian LTS until 2028-06-30. For a new server, Ubuntu 26.04 or Debian 13 gives you longer support.
 
 **Q:** MariaDB or MySQL?<br>
 **A:** Either; WordPress runs on both. `-mariadb` installs MariaDB from your release's own archive; `-mysql` installs MySQL 8.4 LTS from MySQL's own repository. Pick the one your sites or tools ask for; one server takes one of them. phpMyAdmin, the FTP server and the other 3.x options are covered in [What changed in 4.0](#what-changed-in-40-back-to-top), with what to use instead and why each changed.
 
 **Q:** Which PHP versions can I choose?<br>
-**A:** PHP 8.3, 8.4 or 8.5 on Debian 12, Debian 13 and Ubuntu 24.04. The installer refuses any other version before making any change.
+**A:** PHP 8.3, 8.4 or 8.5 on Debian 12, Debian 13, Ubuntu 24.04 and Ubuntu 26.04. The installer refuses any other version before making any change.
 
 **Q:** What happens when a vendor's repository key (nginx.org, Sury PHP, MySQL, Varnish) expires or changes?<br>
 **A:** vStacklet 4 installs vendor packages only with keys whose fingerprints it pins. When a pinned key, or the subkey it signs the vendor's packages with, is within 90 days of expiring (Varnish's signing subkey expires on 2027-12-18), the installer says so during the package check and again in the end summary; after the vendor renews it, run `vstacklet --refresh-keys` to fetch the renewed key, which is accepted only if its fingerprint still matches. When a vendor replaces its key with a new one, vStacklet refuses it on purpose: update vStacklet to a version that pins the new key, then run `vstacklet --refresh-keys`.
@@ -482,18 +481,10 @@ The last 3.x release is the tag v3.1.2239, which is no longer maintained.
 **A:** vStacklet is built on Nginx with PHP-FPM, set up to work together. New to Nginx? Try it on a test server first; vStacklet sets up the configuration for you, and `vstacklet --rollback` removes what the installer added.
 
 **Q:** Is vStacklet actively maintained?<br>
-**A:** Yes. vStacklet 4.1 is tested on Debian 12, Debian 13 and Ubuntu 24.04 amd64 lab servers; arm64 has not had the same test run yet. I maintain it on my own; report issues and suggestions as described under [Contributing](#contributing-back-to-top).
+**A:** Yes. vStacklet is tested on Debian 12, Debian 13, Ubuntu 24.04 and Ubuntu 26.04 amd64 lab servers; arm64 has not had the same test run yet. I maintain it on my own; report issues and suggestions as described under [Contributing](#contributing-back-to-top).
 
 **Q:** Do you take donations?<br>
 **A:** No. vStacklet is free. If you want to give back, donate to a charity or an open-source project you use, or contribute to the code.
-
----
-
-## Roadmap <sup><sub>([Back to top](#vstacklet))</sub></sup>
-
-Coming in a later 4.x release:
-
-- Ubuntu 26.04
 
 ---
 

@@ -40,9 +40,9 @@ vstacklet::mariadb::install() {
 	vstacklet::shell::text::white "configuring MariaDB ... "
 	# @script-note: MariaDB comes from the release's own archive (installed by vstacklet::packages::install); root signs in through the unix socket as the packages set it, so there is nothing for mysql_secure_installation to do
 	command -v mariadb >/dev/null 2>&1 || vstacklet::apt::fail "the mariadb client is missing after the install"
-	# @script-note: server settings only; no account or password is ever written to /etc/mysql
+	# @script-note: server settings only; no account or password is ever written to /etc/mysql. No datadir: MariaDB keeps its release's own data folder (/var/lib/mysql; on Ubuntu 26.04 /var/lib/mariadb, built into its server and named in no config file, read on the bench 2026-12-04)
 	{
-		printf '%s\n' "[mysqld]" "port = ${mariadb_port:-3306}" "socket = /run/mysqld/mysqld.sock" "bind-address = 127.0.0.1" "datadir = /var/lib/mysql" "log-error = /var/log/mysql/error.log" "pid-file = /run/mysqld/mysqld.pid" "max_allowed_packet = 16M" "max_heap_table_size = 16M" "max_sp_recursion_depth = 255" "max_sort_length = 1024" "max_join_size = 1000000" "max_length_for_sort_data = 1024" "max_seeks_for_key = 4294967295" "max_write_lock_count = 4294967295" "max_prepared_stmt_count = 16382" "max_delayed_threads = 20"
+		printf '%s\n' "[mysqld]" "port = ${mariadb_port:-3306}" "socket = /run/mysqld/mysqld.sock" "bind-address = 127.0.0.1" "log-error = /var/log/mysql/error.log" "pid-file = /run/mysqld/mysqld.pid" "max_allowed_packet = 16M" "max_heap_table_size = 16M" "max_sp_recursion_depth = 255" "max_sort_length = 1024" "max_join_size = 1000000" "max_length_for_sort_data = 1024" "max_seeks_for_key = 4294967295" "max_write_lock_count = 4294967295" "max_prepared_stmt_count = 16382" "max_delayed_threads = 20"
 	} >/etc/mysql/conf.d/vstacklet.cnf || vstacklet::error::display 38
 	chmod 0644 /etc/mysql/conf.d/vstacklet.cnf
 	vstacklet::log systemctl restart mariadb

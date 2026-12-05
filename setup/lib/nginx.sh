@@ -62,7 +62,7 @@ vstacklet::nginx::install() {
 		chmod -R 755 /etc/nginx/cache
 		sh -c 'find /etc/nginx -type f -exec chmod 644 {} \;'
 		chmod -R g+rw /etc/nginx/cache
-		sh -c 'find /etc/nginx/cache -type d -print0 | sudo xargs -0 chmod g+s'
+		find /etc/nginx/cache -type d -exec chmod g+s {} +
 		# @script-note: import nginx reverse config files from vStacklet
 		if [[ ${php} == *"8"* ]]; then
 			[[ -z ${varnish} ]] && cp -f "${local_php8_dir}/nginx/default.php8.conf" "/etc/nginx/sites-available/${domain:-${hostname:-vs-site1}}.conf"
@@ -97,7 +97,7 @@ vstacklet::nginx::install() {
 		chown -R www-data:www-data "${web_root:-/var/www/html/vsapp}"
 		chmod -R 755 "${web_root:-/var/www/html/vsapp}"
 		chmod -R g+rw "${web_root:-/var/www/html/vsapp}"
-		sh -c "find ${web_root:-/var/www/html/vsapp} -type d -print0 | sudo xargs -0 chmod g+s"
+		find "${web_root:-/var/www/html/vsapp}" -type d -exec chmod g+s {} +
 		# @script-note: if wordpress option is enabled, edit nginx config file to include wordpress specific directives
 		# no need to log this one as it's not a critical step (helpful, but not critical)
 		[[ -n ${wordpress} ]] && sed -i -e '/# include wordpress.conf;/s/#//' -e '/# include restrictions.conf;/s/#//' "/etc/nginx/sites-available/${domain:-${hostname:-vs-site1}}.conf"

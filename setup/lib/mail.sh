@@ -53,7 +53,7 @@ vstacklet::sendmail::gate() {
 	if [[ ${p} == "${name,,}" || ${p} == localhost.* ]]; then
 		vstacklet::gate::refuse "-e ${email} is at this server's own name (${name}) or at localhost, and sendmail keeps mail for those names on the server, so it would never reach you. Use an address at another domain, or give the server another name with -hn."
 	fi
-	vstacklet::gate::notice "-sendmail installs sendmail from your release's archive (on Ubuntu 24.04 from universe), listening on this server only (127.0.0.1, ports 25 and ${VSTACKLET_SM_PORT}): the server can send its own mail, and mail for root goes to ${email}. Nothing outside can send mail through it. Many hosting providers block outgoing port 25, and mail sent straight from a server may be refused or marked as spam; your mail provider's SMTP service (for WordPress, an SMTP plugin) is the usual route for a site's mail."
+	vstacklet::gate::notice "-sendmail installs sendmail from your release's archive (on Ubuntu from universe), listening on this server only (127.0.0.1, ports 25 and ${VSTACKLET_SM_PORT}): the server can send its own mail, and mail for root goes to ${email}. Nothing outside can send mail through it. Many hosting providers block outgoing port 25, and mail sent straight from a server may be refused or marked as spam; your mail provider's SMTP service (for WordPress, an SMTP plugin) is the usual route for a site's mail."
 }
 
 ##################################################################################

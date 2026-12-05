@@ -273,9 +273,9 @@ vstacklet::permissions::adjust() {
 	vstacklet::shell::text::white "adjusting permissions ... "
 	chown -R www-data:www-data "${web_root:-/var/www/html/vsapp}"
 	chmod -R 755 "${web_root:-/var/www/html/vsapp}"
-	sh -c "find ${web_root:-/var/www/html/vsapp} -type f -print0 | sudo xargs -0 chmod 644"
+	find "${web_root:-/var/www/html/vsapp}" -type f -exec chmod 644 {} +
 	chmod -R g+rw "${web_root:-/var/www/html/vsapp}"
-	sh -c "find ${web_root:-/var/www/html/vsapp} -type d -print0 | sudo xargs -0 chmod g+s"
+	find "${web_root:-/var/www/html/vsapp}" -type d -exec chmod g+s {} +
 	if [[ -f "${web_root:-/var/www/html/vsapp}/public/wp-config.php" ]]; then
 		chmod 600 "${web_root:-/var/www/html/vsapp}/public/wp-config.php"
 	fi

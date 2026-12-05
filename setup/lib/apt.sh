@@ -23,7 +23,7 @@ vstacklet::apt::pins() {
 	)
 	# @script-note: nginx: read from the vendor's key file on 2026-11-24. 573BFD6B... is the fingerprint nginx.org publishes; 8540A6F1... and 9E9BE90E... carry its certification, and 8540A6F1... signs the repository's Release files.
 	# @script-note: sury: read from the vendor's key file on 2026-11-24 (no fingerprint is published); the same key ships in the vendor's debsuryorg-archive-keyring 2025.11.18 package.
-	# @script-note: mysql: BCA43417... is the fingerprint MySQL's 8.4 manual prints (Signature Checking Using GnuPG; key ID B7B3B788A8D3785C for 8.4.7 and later); read from the vendor's 2025 key file on 2026-12-01, valid to 2027-10-23, and it signs the Release files of bookworm, trixie and noble.
+	# @script-note: mysql: BCA43417... is the fingerprint MySQL's 8.4 manual prints (Signature Checking Using GnuPG; key ID B7B3B788A8D3785C for 8.4.7 and later); read from the vendor's 2025 key file on 2026-12-01, valid to 2027-10-23, and it signs the Release files of bookworm, trixie and noble, and of resolute (read 2026-12-04).
 	declare -gA VS_REPO_FPRS=(
 		[nginx]="573BFD6B3D8FBC641079A6ABABF5BD827BD9BF62 8540A6F18833A80E9C1653A42FD21310B49F6B46 9E9BE90EACBCDE69FE9B204CBCDCD8A38D88A2B3"
 		[sury]="15058500A0235D97F5D10063B188E2B695BD4743"
@@ -32,8 +32,8 @@ vstacklet::apt::pins() {
 		[pgdg]="B97B0AFCAA1A47F044F244A07FCC7D46ACCC4CF8"
 	)
 	# @script-note: the Origin field of each vendor's Release file, as apt reports it (o=)
-	# @script-note: varnish: 694566269779... is the primary key of the vendor's key file (no fingerprint is published), read from the file on 2026-12-03 on Debian 12, Debian 13 and Ubuntu 24.04 (valid to 2050-12-12); its signing subkey 27D2BF21..., valid to 2027-12-18, signs the Release files of bookworm, trixie and noble.
-	# @script-note: pgdg: B97B0AFC... is the fingerprint postgresql.org's Debian and Ubuntu download pages publish (rsa4096, created 2011-10-13, no expiry), read from the key file on 2026-12-03 on Debian 12, Debian 13 and Ubuntu 24.04; it signs the Release files of bookworm-pgdg, trixie-pgdg and noble-pgdg.
+	# @script-note: varnish: 694566269779... is the primary key of the vendor's key file (no fingerprint is published), read from the file on 2026-12-03 on Debian 12, Debian 13 and Ubuntu 24.04 (valid to 2050-12-12); its signing subkey 27D2BF21..., valid to 2027-12-18, signs the Release files of bookworm, trixie and noble, and of resolute (read 2026-12-04).
+	# @script-note: pgdg: B97B0AFC... is the fingerprint postgresql.org's Debian and Ubuntu download pages publish (rsa4096, created 2011-10-13, no expiry), read from the key file on 2026-12-03 on Debian 12, Debian 13 and Ubuntu 24.04; it signs the Release files of bookworm-pgdg, trixie-pgdg and noble-pgdg, and of resolute-pgdg (read 2026-12-04).
 	declare -gA VS_REPO_ORIGIN=([nginx]="nginx" [sury]="deb.sury.org" [mysql]="MySQL" [varnish]="Varnish" [pgdg]="apt.postgresql.org")
 	# @script-note: vendor libraries that may replace an installed release package, per release and PHP, read from the vendor's package index; none is needed for bookworm with PHP 8.4 (read 2026-11-24), and none for bookworm with 8.3 or 8.5 (lab install and rollback, 2026-11-24), none for trixie with PHP 8.4 (lab install and rollback, 2026-11-25), and none for trixie with 8.3 or 8.5 (read 2026-11-29: their library needs are met by Debian 13's own versions). A pair whose plan replaces any other installed package from a vendor is refused.
 	declare -gA VS_PHP_LIBS=()
@@ -109,11 +109,11 @@ vstacklet::apt::sources_text() {
 	case "$1" in
 	nginx) uri="https://nginx.org/packages/${distro,,}" comp="nginx" ;;
 	sury) uri="https://packages.sury.org/php" comp="main" ;;
-	# @script-note: MySQL 8.4 LTS, the one series MySQL publishes for all three releases (8.0 left support on 2026-04-21 and has no trixie build)
+	# @script-note: MySQL 8.4 LTS, the one series MySQL publishes for all four releases (8.0 left support on 2026-04-21 and has no trixie build)
 	mysql) uri="https://repo.mysql.com/apt/${distro,,}" comp="mysql-8.4-lts" ;;
 	# @script-note: one suite per release holds every Varnish line (6.0 to 9.1); the preferences keep the 9.1 LTS line
 	varnish) uri="https://packages.varnish-software.com/varnish/${distro,,}" comp="main" ;;
-	# @script-note: PostgreSQL's own repository has one suite per release (bookworm-pgdg, trixie-pgdg, noble-pgdg) holding every supported major; the preferences keep PostgreSQL 18
+	# @script-note: PostgreSQL's own repository has one suite per release (bookworm-pgdg, trixie-pgdg, noble-pgdg, resolute-pgdg) holding every supported major; the preferences keep PostgreSQL 18
 	pgdg) uri="https://apt.postgresql.org/pub/repos/apt" comp="main" suite="$(vstacklet::apt::suite pgdg)" ;;
 	*) return 1 ;;
 	esac
