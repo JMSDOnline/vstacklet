@@ -19,7 +19,7 @@
 # - Nginx from nginx.org (HTTP server)
 # - PHP 8.3, 8.4 (default) or 8.5 (FPM)
 # - MariaDB from the release's own archive (10.11 on Debian 12 and Ubuntu 24.04, 11.8 on Debian 13 and Ubuntu 26.04), or MySQL 8.4 LTS from MySQL's own signed repository
-# - WordPress
+# - with -wp, WordPress
 # - A firewall for IPv4 and IPv6 that drops inbound traffic except SSH, HTTP and HTTPS (and with -ftp the FTPS port and ports 40000 to 40099)
 # - fail2ban for SSH, and with -ftp for FTPS
 # - on request, each off by default: phpMyAdmin (-pma), an FTPS server (-ftp), sendmail (-sendmail), Varnish (-varnish), Redis (-redis), PostgreSQL 18 (-postgre) and the ionCube Loader (-ioncube)
@@ -36,7 +36,7 @@
 # @author_contact: https://github.com/JMSDOnline/vstacklet
 #
 # @license: MIT License (Included in LICENSE)
-# Copyright (C) 2016-2024, Jason Matthews
+# Copyright (C) 2016-2026, Jason Matthews
 # All rights reserved.
 # <END METADATA>
 ################################################################################
@@ -705,7 +705,7 @@ vstacklet::setup::download() {
 	echo "Please see the documentation for more information."
 	echo ""
 	echo "Documentation can be found here:"
-	echo "https://github.com/JMSDOnline/vstacklet/blob/main/docs/bin/setup/vstacklet-server-stack.sh.md"
+	echo "https://github.com/JMSDOnline/vstacklet/blob/main/docs/setup/vstacklet-server-stack.sh.md"
 	echo ""
 	echo "You can also run the following command for more information:"
 	echo "vstacklet -h"

@@ -13,7 +13,7 @@ Nginx, PHP 8.3, 8.4 or 8.5 and MariaDB or MySQL, set up to work together for you
 
 WordPress is optional: add `-wp` to the install command and it goes on with the stack, checked and hardened.
 
-Runs on fresh installs of Debian 12, Debian 13, Ubuntu 24.04 and Ubuntu 26.04; the installer refuses any other release before it changes anything. Tested on amd64; arm64 has not had the same test run yet.
+Runs on fresh installs of Debian 12, Debian 13, Ubuntu 24.04 and Ubuntu 26.04; the installer refuses any other release before it changes anything. Tested on amd64; the installer also accepts arm64, which has not had the same test run.
 
 **[Get started in two commands](#getting-started-back-to-top)** · [What it sets up](#script-features-back-to-top) · Coming from 3.x? [What changed in 4.0](#what-changed-in-40-back-to-top)
 
@@ -58,7 +58,7 @@ Nginx and PHP-FPM serve everything, set up to work together with MariaDB or MySQ
 
 - **Firewall for IPv4 and IPv6**, on by the end of the install: inbound traffic is dropped except SSH, HTTP and HTTPS (and, with `-ftp`, the FTPS port and ports 40000 to 40099).
 - **fail2ban for SSH**, and for FTPS with `-ftp`: an address with repeated failed logins is refused for 10 minutes.
-- **Your SSH login settings stay as your server had them**: vStacklet does not turn off password or root logins; fail2ban slows guessing, and logging in with an SSH key and turning password logins off is still the stronger setup.
+- **SSH passwords and root login left as your server had them**: vStacklet does not turn off password or root logins; fail2ban slows guessing, and logging in with an SSH key and turning password logins off is still the stronger setup.
 - **No FTP unless you ask**: SFTP comes with SSH; `-ftp` adds an FTPS server that requires TLS for every login and transfer, with one login kept to your web root ([how](#working-with-your-server-back-to-top)).
 - **No mail server unless you ask**: `-sendmail` adds sendmail on the server itself only, so the server can send its own mail and nothing outside can send through it ([how](#working-with-your-server-back-to-top)).
 - **Redis when you ask for it**: `-redis` adds Redis on the server itself only, with a password every client gives, and PHP's redis extension, for a site's object cache ([how](#working-with-your-server-back-to-top)).
@@ -82,7 +82,7 @@ Nginx and PHP-FPM serve everything, set up to work together with MariaDB or MySQ
 WordPress runs on 38.2% of all websites, 57.2% of those whose CMS is known ([W3Techs](https://w3techs.com/technologies/details/cm-wordpress), December 2026), so vStacklet treats it as a first-class option.
 
 - **One flag**: `-wp` installs WordPress in your web root with its own database and user (a new account: the prompt refuses a name that already exists), and asks for the site name, admin user and database details.
-- **Checked and hardened**: WordPress is checked against wordpress.org's published checksum and wp-cli against its published SHA-512; `wp-config.php` is readable only by `www-data`, the account Nginx and PHP-FPM run as, and by root; no PHP runs from uploads folders, and `xmlrpc.php` is blocked ([how to allow it](#working-with-your-server-back-to-top)).
+- **Checked and hardened**: WordPress is checked against wordpress.org's published checksum and wp-cli against its published SHA-512; `wp-config.php` is readable only by `www-data`, the account Nginx and PHP-FPM run as (and, with `-ftp`, the FTPS login), and by root; no PHP runs from uploads folders, and `xmlrpc.php` is blocked ([how to allow it](#working-with-your-server-back-to-top)).
 - **Tested**: the test installs ran WordPress on MariaDB and on MySQL on every supported release.
 
 Ready? [Getting Started](#getting-started-back-to-top) takes two commands. How each part works, and how to change it, is in [Working with your server](#working-with-your-server-back-to-top).
@@ -93,7 +93,7 @@ Ready? [Getting Started](#getting-started-back-to-top) takes two commands. How e
 
 ### Prerequisites <sup><sub>([Back to top](#vstacklet))</sub></sup>
 
-*You should read these scripts before running them so you know what they're doing.* `vstacklet -h` lists every option, and the [setup script documentation](https://github.com/JMSDOnline/vstacklet/blob/main/docs/setup/vstacklet-server-stack.sh.md) explains each one.
+*You should read these scripts before running them so you know what they're doing.* `vstacklet -h` shows the options, and the [setup script documentation](https://github.com/JMSDOnline/vstacklet/blob/main/docs/setup/vstacklet-server-stack.sh.md) explains each one.
 
 Run vStacklet as **root** on a fresh **Debian 12**, **Debian 13**, **Ubuntu 24.04** or **Ubuntu 26.04** server with no existing LEMP or LAMP components.
 
@@ -142,7 +142,7 @@ If the install fails, run `vstacklet --rollback` on its own. It lists what it wi
 
 #### Additional Options & Usage <sup><sub>([Back to top](#vstacklet))</sub></sup>
 
-`vstacklet -h` lists every option; the [setup script documentation](https://github.com/JMSDOnline/vstacklet/blob/main/docs/setup/vstacklet-server-stack.sh.md) explains each one.
+`vstacklet -h` shows the options; the [setup script documentation](https://github.com/JMSDOnline/vstacklet/blob/main/docs/setup/vstacklet-server-stack.sh.md) lists and explains every one.
 
 ---
 
@@ -179,7 +179,7 @@ vStacklet 4.0 is a rewrite for current Debian and Ubuntu. Some 3.x options were 
 - Why: 3.x set Redis's password only while Redis was running, so a restart left it with none; it put the password on the command line and showed it on screen, and it added Redis's own repository without pinning its key.
 
 **ionCube Loader** (`-ioncube`) · *back in 4.2*
-- Now: off by default. `-ioncube` installs ionCube Loader 15.5.1 for the PHP you choose (8.3, 8.4 or 8.5), for PHP-FPM and the command line. We found no checksum or signature published for ionCube's downloads, so vStacklet pins the SHA-256 of the archive it downloaded and checked for each architecture, and checks the download against it before the install changes anything. No script from the download is run: only the loader for your PHP and ionCube's licence are kept, in `/usr/local/ioncube`, and PHP loads the loader. ionCube's download links serve its newest loader, so after ionCube's next release the download no longer matches and `-ioncube` stops with nothing changed until a newer vStacklet pins the new one; get it by running the bootstrap again (see [Installation](#installation-back-to-top)), or run without `-ioncube`. Tested on amd64. On arm64 the loader has not been run by our tests; after installing, vStacklet checks that the command line and PHP-FPM load it, and if they do not, it stops with the reason and `vstacklet --rollback` removes what was installed. See ionCube Loader under [Working with your server](#working-with-your-server-back-to-top).
+- Now: off by default. `-ioncube` installs ionCube Loader 15.5.1 for the PHP you choose (8.3, 8.4 or 8.5), for PHP-FPM and the command line. I found no checksum or signature published for ionCube's downloads, so vStacklet pins the SHA-256 of the archive it downloaded and checked for each architecture, and checks the download against it before the install changes anything. No script from the download is run: only the loader for your PHP and ionCube's licence are kept, in `/usr/local/ioncube`, and PHP loads the loader. ionCube's download links serve its newest loader, so after ionCube's next release the download no longer matches and `-ioncube` stops with nothing changed until a newer vStacklet pins the new one; get it by running the bootstrap again (see [Installation](#installation-back-to-top)), or run without `-ioncube`. Tested on amd64. On arm64 the loader has not been run by the tests; after installing, vStacklet checks that the command line and PHP-FPM load it, and if they do not, it stops with the reason and `vstacklet --rollback` removes what was installed. See ionCube Loader under [Working with your server](#working-with-your-server-back-to-top).
 - Why: 3.x installed the loader only for PHP 7.4 and 8.1, from a download it did not check, unpacked in a shared folder under `/tmp`.
 
 **Let's Encrypt certificates** (`-d`, `-e`, `--dns`) · *back*
@@ -267,7 +267,7 @@ When the new release works, remove `/opt/phpmyadmin.old`. A later phpMyAdmin may
 
 With `-ftp`, vsftpd serves FTPS only: FTP with TLS required for every login and every transfer (explicit FTP over TLS on port 21, or the `-ftpP` port), with TLS 1.2 or newer. Transfers use passive mode on ports 40000 to 40099, which the firewall opens only with `-ftp`; a firewall at your provider (a security group or similar) must allow the FTPS port and 40000 to 40099 too. Behind NAT, vStacklet gives vsftpd the server's public address as it was at the install, in the `pasv_address` line of `/etc/vstacklet/ftp/vsftpd.conf`; if that address changes, edit the line and run `systemctl restart vsftpd`. SFTP over SSH needs none of this and is the simpler choice when your tool speaks it.
 
-To connect, add a site in your FTP client with protocol FTP and encryption set to explicit TLS (explicit FTPS; not implicit FTPS on port 990, and not plain FTP); host your server's name or address; port 21 (or yours); user the `-ftpU` name; password from `/root/vstacklet-ftp.pw` (`cat /root/vstacklet-ftp.pw` as root), or the one in your `-ftpPw` file. Each transfer must reuse the login's encrypted session, as vsftpd requires by default; this stops most attempts by another connection to take over a transfer, but not the open flaw below. curl reuses it (signing in, listing, uploading and downloading were checked with curl on Debian 12, Debian 13 and Ubuntu 24.04); Cyberduck's documentation says it cannot, so use SFTP there. If your client's transfers fail with a session-reuse error, use SFTP.
+To connect, add a site in your FTP client with protocol FTP and encryption set to explicit TLS (explicit FTPS; not implicit FTPS on port 990, and not plain FTP); host your server's name or address; port 21 (or yours); user the `-ftpU` name; password from `/root/vstacklet-ftp.pw` (`cat /root/vstacklet-ftp.pw` as root), or the one in your `-ftpPw` file. Each transfer must reuse the login's encrypted session, as vsftpd requires by default; this stops most attempts by another connection to take over a transfer, but not the open flaw below. curl reuses it (signing in, listing, uploading and downloading were checked with curl on Debian 12, Debian 13, Ubuntu 24.04 and Ubuntu 26.04); Cyberduck's documentation says it cannot, so use SFTP there. If your client's transfers fail with a session-reuse error, use SFTP.
 
 The certificate is vStacklet's own (self-signed, RSA 3072, for the server's hostname and the `-d` name, valid ten years), in `/etc/vstacklet/ftp`. The first time you connect, your client shows it and asks whether to trust it: accept it only if its SHA-256 fingerprint matches the one at the end of the install, or the one this prints on the server: `openssl x509 -in /etc/vstacklet/ftp/cert.pem -noout -fingerprint -sha256`.
 
@@ -355,7 +355,7 @@ With `-ssh`, the installer sets the `Port` line in `/etc/ssh/sshd_config` and re
 <details>
 <summary><b>WordPress hardening and XML-RPC</b></summary>
 
-With `-wp`, `wp-config.php` (it holds the database password) is set to mode 600, owned by `www-data`, the account both Nginx and PHP-FPM run as, and stays so whenever vStacklet adjusts the web root's permissions. Nginx refuses PHP files in uploads folders and blocks `xmlrpc.php`. Jetpack and other apps or tools that publish over XML-RPC need it: to allow it, remove the `xmlrpc.php` block from `/etc/nginx/restrictions.conf` and reload Nginx. vStacklet then puts no rate limit or fail2ban jail in front of `xmlrpc.php` or `wp-login.php`, so add your own if you reopen it.
+With `-wp`, `wp-config.php` (it holds the database password) is set to mode 600, owned by `www-data`, the account both Nginx and PHP-FPM run as, and stays so whenever vStacklet adjusts the web root's permissions. With `-ftp`, the FTPS login works as `www-data` too, so it can read and replace `wp-config.php`: give its password only to someone you would trust with the database password. Nginx refuses PHP files in uploads folders and blocks `xmlrpc.php`. Jetpack and other apps or tools that publish over XML-RPC need it: to allow it, remove the `xmlrpc.php` block from `/etc/nginx/restrictions.conf` and reload Nginx. vStacklet puts no rate limit or fail2ban jail in front of `wp-login.php`, and none in front of `xmlrpc.php` if you reopen it: add your own (a rate limit in Nginx, or a fail2ban jail on Nginx's access log) if you need one.
 
 </details>
 
@@ -426,7 +426,7 @@ To keep a copy away from the server too, install rclone (`apt-get install rclone
 
 `vstacklet --restore 20261201T023000Z` puts a backup back. It checks the backup, refuses one taken on the other database server (MariaDB or MySQL), lists what it will replace and goes ahead only when you type yes. It refuses a backup taken on a newer version of the database server (for PostgreSQL, a newer major), a PostgreSQL database that needs a role neither on the server nor in the backup, and a folder that is, or holds, a mount point. It first takes a backup of the same databases and folders as they are now and loads every dump into a scratch database, then replaces each database, creates the database accounts that are missing (existing accounts keep their passwords; the backup's grants on these databases are added to them), creates the PostgreSQL roles that are missing (existing roles keep their passwords, settings and memberships, and get the backup's memberships they lack), replaces each PostgreSQL database (dropped, with every connection to it, then created with its owner, encoding and locales, loaded in one transaction, and given back its own settings, comment and grants) and replaces each folder. If it stops part way, it names the backup of the state before it, which `vstacklet --restore` puts back. The backup's configuration is unpacked to `/root/vstacklet/restore-20261201T023000Z` for you to compare; nothing in `/etc` is changed, and the restore lists the Nginx files that differ from the backup's.
 
-To restore on a new server, install vStacklet with the same database server, at the same or a newer version, and without `-wp` (the backup brings back WordPress, its database and its database user; an account with privileges on every database, such as the `-mariadbU` admin, is not in a backup, and the backup says so), put your key back at `/root/vstacklet/backup.key` (owned by root, mode 600), copy the backup into `/backup/vstacklet/` (from the remote: `rclone copy offsite:my-bucket/backups/<hostname>/20261201T023000Z /backup/vstacklet/20261201T023000Z`), then run the restore. For a WordPress site, then copy the site's file in `/etc/nginx/sites-available/` and `wordpress.conf` and `restrictions.conf` from `/root/vstacklet/restore-20261201T023000Z/etc/nginx/` to `/etc/nginx/`, run `nginx -t` and `systemctl reload nginx`: without them Nginx serves PHP from uploads folders and `xmlrpc.php`. Without vStacklet, a file decrypts with `gpg --batch --pinentry-mode loopback --passphrase-file /root/vstacklet/backup.key -d FILE | gunzip` (install gpg first if a rollback removed it); a PostgreSQL dump (`pg-N.dump.gpg`) is pg_dump's own format, so leave out `| gunzip` and load it with pg_restore; a database's own settings and grants (`pgdb-N.sql.gz.gpg`) load with `... | gunzip | runuser -u postgres -- psql -v vsdb=NAME -d postgres`, NAME being the database.
+To restore on a new server, install vStacklet with the same database servers (`-postgre` too when the backup holds PostgreSQL databases), at the same or a newer version, and without `-wp` (the backup brings back WordPress, its database and its database user; an account with privileges on every database, such as the `-mariadbU` admin, is not in a backup, and the backup says so), put your key back at `/root/vstacklet/backup.key` (owned by root, mode 600), copy the backup into `/backup/vstacklet/` (from the remote: `rclone copy offsite:my-bucket/backups/<hostname>/20261201T023000Z /backup/vstacklet/20261201T023000Z`), then run the restore. For a WordPress site, then copy the site's file in `/etc/nginx/sites-available/` and `wordpress.conf` and `restrictions.conf` from `/root/vstacklet/restore-20261201T023000Z/etc/nginx/` to `/etc/nginx/`, run `nginx -t` and `systemctl reload nginx`: without them Nginx serves PHP from uploads folders and `xmlrpc.php`. Without vStacklet, a file decrypts with `gpg --batch --pinentry-mode loopback --passphrase-file /root/vstacklet/backup.key -d FILE | gunzip` (install gpg first if a rollback removed it); a PostgreSQL dump (`pg-N.dump.gpg`) is pg_dump's own format, so leave out `| gunzip` and load it with pg_restore; a database's own settings and grants (`pgdb-N.sql.gz.gpg`) load with `... | gunzip | runuser -u postgres -- psql -v vsdb=NAME -d postgres`, NAME being the database.
 
 `vstacklet --rollback` removes the backup schedule and keeps the backups and their key.
 
@@ -460,7 +460,7 @@ Debian 12 left Debian's regular security support on 2026-07-11 and is covered by
 **Q:** Which PHP versions can I choose?<br>
 **A:** PHP 8.3, 8.4 or 8.5 on Debian 12, Debian 13, Ubuntu 24.04 and Ubuntu 26.04. The installer refuses any other version before making any change.
 
-**Q:** What happens when a vendor's repository key (nginx.org, Sury PHP, MySQL, Varnish) expires or changes?<br>
+**Q:** What happens when a vendor's repository key (nginx.org, Sury PHP, MySQL, Varnish, PostgreSQL) expires or changes?<br>
 **A:** vStacklet 4 installs vendor packages only with keys whose fingerprints it pins. When a pinned key, or the subkey it signs the vendor's packages with, is within 90 days of expiring (Varnish's signing subkey expires on 2027-12-18), the installer says so during the package check and again in the end summary; after the vendor renews it, run `vstacklet --refresh-keys` to fetch the renewed key, which is accepted only if its fingerprint still matches. When a vendor replaces its key with a new one, vStacklet refuses it on purpose: update vStacklet to a version that pins the new key, then run `vstacklet --refresh-keys`.
 
 **Q:** Can I upgrade a server that runs vStacklet 3.x?<br>
@@ -482,7 +482,7 @@ The last 3.x release is the tag v3.1.2239, which is no longer maintained.
 **A:** vStacklet is built on Nginx with PHP-FPM, set up to work together. New to Nginx? Try it on a test server first; vStacklet sets up the configuration for you, and `vstacklet --rollback` removes what the installer added.
 
 **Q:** Is vStacklet actively maintained?<br>
-**A:** Yes. vStacklet is tested on Debian 12, Debian 13, Ubuntu 24.04 and Ubuntu 26.04 amd64 lab servers; arm64 has not had the same test run yet. I maintain it on my own; report issues and suggestions as described under [Contributing](#contributing-back-to-top).
+**A:** Yes. vStacklet is tested on Debian 12, Debian 13, Ubuntu 24.04 and Ubuntu 26.04 amd64 lab servers; the installer also accepts arm64, which has not had the same test run. I maintain it on my own; report issues and suggestions as described under [Contributing](#contributing-back-to-top).
 
 **Q:** Do you take donations?<br>
 **A:** No. vStacklet is free. If you want to give back, donate to a charity or an open-source project you use, or contribute to the code.
