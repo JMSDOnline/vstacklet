@@ -78,7 +78,7 @@ vstacklet::gate::notice() {
 	printf 'vStacklet notice: %s\n' "$@" >&2
 }
 vstacklet::gate::system() {
-	local key value os_id="" os_version="" os_codename="" row r_id r_ver r_code r_regular r_free r_shown r_who today arch
+	local key value os_id="" os_version="" os_codename="" row r_id r_ver r_code r_regular r_free r_shown r_who today arch r2 a v f ok=""
 	[[ ${EUID} -eq 0 ]] || vstacklet::gate::refuse "run the installer as root."
 	[[ -r /etc/os-release ]] || vstacklet::gate::refuse "cannot read /etc/os-release, so the release cannot be checked."
 	# @script-note: read three keys only; the file is never sourced
@@ -96,7 +96,12 @@ vstacklet::gate::system() {
 		[[ ${os_id} == "${r_id}" && ${os_version} == "${r_ver}" ]] || continue
 		[[ -z ${os_codename} || ${os_codename} == "${r_code}" ]] || vstacklet::gate::refuse "${os_id} ${os_version} reports the codename '${os_codename}', expected '${r_code}'; the release cannot be confirmed."
 		if [[ ${today} > "${r_free}" ]]; then
-			vstacklet::gate::refuse "${os_id} ${os_version} reached the end of its free security support (${r_who}, ${r_shown}). Rebuild the server on a release that is still in its free security support: Debian 12 or 13, or Ubuntu 24.04 or 26.04."
+			# @script-note: the releases named are read from the table, so the refusal never names one whose support has ended
+			for r2 in "${VSTACKLET_GATE_RELEASES[@]}"; do
+				IFS='|' read -r a v _ _ f _ <<<"${r2}"
+				[[ ${today} > "${f}" ]] || ok+="${ok:+, }${a^} ${v}"
+			done
+			vstacklet::gate::refuse "${os_id} ${os_version} reached the end of its free security support (${r_who}, ${r_shown}). Rebuild the server on a release still in its free security support: ${ok:-see the README}."
 		fi
 		[[ ${today} > "${r_regular}" ]] && vstacklet::gate::notice "${os_id} ${os_version} has left regular security support and is covered by ${r_who} until ${r_shown}, for fewer packages and architectures. Plan a move to a newer release."
 		arch="$(dpkg --print-architecture 2>/dev/null)"

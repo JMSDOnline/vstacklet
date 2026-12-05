@@ -50,7 +50,8 @@ vstacklet::mariadb::install() {
 	# @script-note: the rollback deletes MariaDB's data folder only when it is one it lists, so a release that moves the folder again stops the install here, before any database is made
 	local dd
 	dd="$(vstacklet::db::sql "SELECT @@datadir;" --batch --skip-column-names 2>/dev/null)"
-	[[ ${dd%/} == /var/lib/mysql || ${dd%/} == /var/lib/mariadb ]] || vstacklet::apt::fail "MariaDB keeps its data in '${dd:-an unknown folder}', which vstacklet --rollback does not know"
+	[[ -n ${dd} ]] || vstacklet::apt::fail "MariaDB did not say where it keeps its data (SELECT @@datadir failed)"
+	[[ ${dd%/} == /var/lib/mysql || ${dd%/} == /var/lib/mariadb ]] || vstacklet::apt::fail "MariaDB keeps its data in ${dd}, a folder vstacklet --rollback does not delete; the install stopped before making any database, so after the rollback that folder holds only MariaDB's own system tables: delete it yourself if it was not there before the install"
 	if [[ -n ${mariadb_user} ]]; then
 		# @script-note: the full-access admin account with a stored password is off by default; -mariadbU turns it on
 		declare mariadb_autoPw
@@ -62,7 +63,7 @@ vstacklet::mariadb::install() {
 		chmod 0600 /root/.my.cnf
 		vstacklet::shell::text::green "MariaDB admin account ${mariadb_user} created; its password is in /root/.my.cnf (readable by root only)."
 	fi
-	vstacklet::shell::text::green "MariaDB configured: root signs in through the socket (run mariadb as root), port ${mariadb_port:-3306} on 127.0.0.1, settings in /etc/mysql/conf.d/vstacklet.cnf."
+	vstacklet::shell::text::green "MariaDB configured: root signs in through the socket (run mariadb as root), port ${mariadb_port:-3306} on 127.0.0.1, settings in /etc/mysql/conf.d/vstacklet.cnf, data in ${dd%/}."
 }
 
 ##################################################################################

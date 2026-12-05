@@ -11,6 +11,11 @@ vstacklet::rollback::paths() {
 	printf '%s\n' /etc/vstacklet /etc/nginx /etc/nginx-pre-vstacklet /etc/systemd/system/nginx.service.d /etc/php /etc/mysql /var/lib/mysql /var/lib/mariadb /var/lib/mysql-files /var/lib/mysql-keyring /var/log/mysql /run/mysqld /var/backups/sendmail.mc.bak /var/backups/sendmail.cf.bak /var/backups/submit.mc.bak /var/backups/submit.cf.bak /etc/varnish /var/lib/varnish /var/log/varnish /etc/systemd/system/varnish.service.d /etc/systemd/system/varnish.service /etc/default/varnish /etc/redis /var/lib/redis /var/log/redis /etc/systemd/system/redis-server.service.d /etc/sysctl.d/60-vstacklet-redis.conf /etc/postgresql /etc/postgresql-common /var/lib/postgresql /var/log/postgresql /run/postgresql /root/.pgpass /etc/phpmyadmin /usr/share/phpmyadmin /opt/phpmyadmin /var/lib/phpmyadmin /usr/local/ioncube /etc/iptables /etc/fail2ban /var/lib/fail2ban /etc/vsftpd.conf /etc/vsftpd.chroot_list /etc/vsftpd /etc/systemd/system/vsftpd.service.d /etc/pam.d/vstacklet-ftp /var/log/vsftpd.log /root/vstacklet-ftp.pw /srv/ftp /run/vsftpd /etc/mail /var/spool/mqueue /var/spool/mqueue-client /var/lib/sendmail /etc/aliases /etc/mailname /var/log/mail.log /var/log/mail.err /var/log/mail.warn /etc/aliases.vstacklet /root/.my.cnf /root/.acme.sh /root/acme.sh /usr/local/bin/wp /var/www /usr/share/keyrings/nginx-archive-keyring.gpg /usr/share/keyrings/redis-archive-keyring.gpg
 }
 
+# @script-note: the AppArmor profiles of the database servers vStacklet installs, one per line as name|profile file|server; their packages' purge removes the file and the server but leaves the profile loaded in the kernel until a reboot (mariadbd on Ubuntu 26.04, /usr/sbin/mysqld from MySQL's packages on Ubuntu 24.04 and 26.04, read on the bench 2026-12-04)
+vstacklet::rollback::aa_profiles() {
+	printf '%s\n' "mariadbd|/etc/apparmor.d/mariadbd|/usr/sbin/mariadbd" "/usr/sbin/mysqld|/etc/apparmor.d/usr.sbin.mysqld|/usr/sbin/mysqld"
+}
+
 vstacklet::rollback::files() {
 	printf '%s\n' /etc/hosts /etc/hostname /etc/ssh/sshd_config /root/.bashrc /root/.profile /etc/aliases
 }
@@ -223,7 +228,7 @@ vstacklet::rollback::needed() {
 }
 vstacklet::rollback::plan() {
 	local -x LC_ALL=C
-	local - p u out size
+	local - p u out size aa_n aa_f aa_b
 	set -o pipefail
 	local b=/root/vstacklet/baseline
 	local -a added=() lost=()
@@ -393,8 +398,12 @@ vstacklet::rollback::plan() {
 	[[ -n ${rb_pg_uid}${rb_pg_group} ]] && vstacklet::shell::text::white " - remove the system user and group postgres, which the PostgreSQL packages added for -postgre, if removing the packages leaves them"
 	[[ -n ${rb_redis_oc} ]] && vstacklet::shell::text::white " - put the kernel's vm.overcommit_memory back to ${rb_redis_oc}, its value before -redis (it is $(sysctl -n vm.overcommit_memory 2>/dev/null) now)"
 	((${#rb_sm_users[@]})) && vstacklet::shell::text::white " - remove the system users smmta and smmsp (and their groups), which the sendmail package added for -sendmail, if removing the package leaves them"
-	p="$(awk '$1 == "mariadbd" || $1 == "/usr/sbin/mysqld" {printf "%s ", $1}' /sys/kernel/security/apparmor/profiles 2>/dev/null)"
-	[[ -n ${p} ]] && vstacklet::shell::text::white " - remove from the kernel each AppArmor profile of a database server (${p% }) that is left loaded with neither its file nor its server once the packages are removed"
+	p=""
+	while IFS='|' read -r aa_n aa_f aa_b; do
+		awk -v n="${aa_n}" '$1 == n {f = 1} END {exit !f}' /sys/kernel/security/apparmor/profiles 2>/dev/null || continue
+		[[ (! -e ${aa_f} && ! -e ${aa_b}) || " ${rb_purge[*]} " == *" mariadb-server"* || " ${rb_purge[*]} " == *" mysql-"* ]] && p+="${p:+ }${aa_n}"
+	done < <(vstacklet::rollback::aa_profiles)
+	[[ -n ${p} ]] && vstacklet::shell::text::white " - remove from the kernel each AppArmor profile of a database server (${p}) left loaded with neither its file nor its server once the packages are removed (a reboot would do the same)"
 	for p in "${rb_paths[@]}"; do
 		size="$(du -sh -- "${p}" 2>/dev/null | cut -f1)"
 		case "${p}" in
@@ -410,7 +419,7 @@ vstacklet::rollback::plan() {
 
 ################################################################################
 # @name: vstacklet::rollback::restore
-# @description: Applies the plan: finishes any interrupted dpkg run (reinstalling first any package dpkg left reinstall-required), swaps the recorded apt sources back in, disables the services added since the record and removes the backup schedule (the backups and their key stay), removes the installer's firewall rules and any fail2ban chains left behind (while iptables is still installed), removes exactly the planned packages, reinstalls recorded packages that went missing, applies only the differences in the manual marks, deletes the planned installer paths, restores the files, root's crontab and the SSH listener, then compares packages, units, paths and sources with the record. Succeeds only when nothing differs.
+# @description: Applies the plan: finishes any interrupted dpkg run (reinstalling first any package dpkg left reinstall-required), swaps the recorded apt sources back in, disables the services added since the record and removes the backup schedule (the backups and their key stay), removes the installer's firewall rules and any fail2ban chains left behind (while iptables is still installed), removes exactly the planned packages, reinstalls recorded packages that went missing, applies only the differences in the manual marks, deletes the planned installer paths, removes from the kernel a database server's AppArmor profile left loaded with neither its file nor its server, restores the files, root's crontab and the SSH listener, then compares packages, units, paths and sources with the record. Succeeds only when nothing differs.
 ################################################################################
 vstacklet::rollback::restore() {
 	local -x LC_ALL=C DEBIAN_FRONTEND=noninteractive
@@ -631,13 +640,12 @@ vstacklet::rollback::restore() {
 		if [[ -n ${vn_group} ]] && getent group varnish >/dev/null 2>&1 && [[ -z $(getent group varnish | cut -d: -f4) ]]; then
 			if groupdel varnish >/dev/null 2>&1; then vstacklet::shell::text::white " - the group varnish removed"; else rc=1 && vstacklet::shell::text::warning "could not remove the group varnish; remove it with: groupdel varnish"; fi
 		fi
-		# @script-note: -mariadb and -mysql: the database packages load an AppArmor profile (mariadbd on Ubuntu 26.04, /usr/sbin/mysqld from MySQL's packages on Ubuntu 24.04) that their purge removes from /etc/apparmor.d but leaves loaded in the kernel until a reboot; on Ubuntu 26.04, while mariadbd is loaded, a later MariaDB install makes no system tables and cannot start (read on the bench 2026-12-04). A profile left with neither its file nor its server is removed from the kernel, as a reboot would
-		for p in "mariadbd|/etc/apparmor.d/mariadbd|/usr/sbin/mariadbd" "/usr/sbin/mysqld|/etc/apparmor.d/usr.sbin.mysqld|/usr/sbin/mysqld"; do
-			IFS='|' read -r aa_name aa_file aa_bin <<<"${p}"
+		# @script-note: a database server's AppArmor profile left loaded with neither its file nor its server (vstacklet::rollback::aa_profiles) is removed from the kernel, as a reboot would, whatever left it loaded: on Ubuntu 26.04, while mariadbd is loaded, a later MariaDB install makes no system tables and cannot start (read on the bench 2026-12-04)
+		while IFS='|' read -r aa_name aa_file aa_bin; do
 			[[ ! -e ${aa_file} && ! -e ${aa_bin} && -w /sys/kernel/security/apparmor/.remove ]] || continue
 			awk -v n="${aa_name}" '$1 == n {f = 1} END {exit !f}' /sys/kernel/security/apparmor/profiles 2>/dev/null || continue
 			if printf '%s' "${aa_name}" >/sys/kernel/security/apparmor/.remove 2>/dev/null; then vstacklet::shell::text::white " - the AppArmor profile ${aa_name}, left loaded with neither its file nor its server, removed from the kernel"; else rc=1 && vstacklet::shell::text::warning "could not remove the AppArmor profile ${aa_name} from the kernel; until a reboot removes it, the database server may not install again"; fi
-		done
+		done < <(vstacklet::rollback::aa_profiles)
 		# @script-note: after the purge, which deletes the user redis on the tested releases and keeps its group
 		if [[ -n ${redis_uid} && $(getent passwd redis | cut -d: -f3) == "${redis_uid}" ]]; then
 			if userdel redis >/dev/null 2>&1; then vstacklet::shell::text::white " - the system user redis removed"; else rc=1 && vstacklet::shell::text::warning "could not remove the system user redis; remove it with: userdel redis"; fi
