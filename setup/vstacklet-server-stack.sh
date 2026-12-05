@@ -2,16 +2,16 @@
 ##################################################################################
 # <START METADATA>
 # @file_name: vstacklet-server-stack.sh
-# @version: 4.1.0
+# @version: 4.2.0
 # @description: Installs and configures a LEMP stack and WordPress on a fresh Debian 12, Debian 13, Ubuntu 24.04 or Ubuntu 26.04 server, in one run.
 #
 # @project_name: vstacklet
 #
 # @path: setup/vstacklet-server-stack.sh
 #
-# @brief: vStacklet 4.1 installs and configures a LEMP stack and WordPress on a fresh Debian 12 (bookworm), Debian 13 (trixie), Ubuntu 24.04 (noble) or Ubuntu 26.04 (resolute) server, run as root. The installer refuses any other release, and every option it does not offer, before making any change. The bootstrap (setup/vstacklet.sh) installs this script as the `vstacklet` command; its functions live in setup/lib/, one file per area, and the loader accepts only the files whose SHA-256 it pins.
+# @brief: vStacklet 4.2 installs and configures a LEMP stack and WordPress on a fresh Debian 12 (bookworm), Debian 13 (trixie), Ubuntu 24.04 (noble) or Ubuntu 26.04 (resolute) server, run as root. The installer refuses any other release, and every option it does not offer, before making any change. The bootstrap (setup/vstacklet.sh) installs this script as the `vstacklet` command; its functions live in setup/lib/, one file per area, and the loader accepts only the files whose SHA-256 it pins.
 #
-# vStacklet 4.1 installs and configures the following:
+# vStacklet 4.2 installs and configures the following:
 # - Nginx from nginx.org, with HTTP/2 and IPv6, and a self-signed certificate on 443 to start with; with -d, a Let's Encrypt certificate from acme.sh (pinned release), by HTTP validation or by DNS validation through Cloudflare
 # - PHP 8.3, 8.4 (default) or 8.5 (FPM); with OPcache, and the Memcached, igbinary and Imagick PHP extensions where the release offers them
 # - MariaDB from the release's own archive (10.11 on Debian 12 and Ubuntu 24.04, 11.8 on Debian 13 and Ubuntu 26.04), or MySQL 8.4 LTS from MySQL's own signed repository, with a database and user staged for WordPress
@@ -26,7 +26,7 @@
 # - with -ioncube (back in 4.2; off by default), the ionCube Loader for the chosen PHP (PHP-FPM and the CLI), from ionCube's download checked against the SHA-256 vStacklet pins for each architecture, kept in /usr/local/ioncube
 # - with -postgre (back in 4.2), PostgreSQL 18 from PostgreSQL's own repository (its key pinned by fingerprint, the 18 line pinned), listening on this server only (127.0.0.1 and ::1) from its first start, postgres signing in through the socket only, and PHP's pgsql extension; off by default
 #
-# Options offered in vStacklet 4.1:
+# Options offered in vStacklet 4.2:
 #
 # | Short | Long | Description |
 # | ----- | ---- | ----------- |
@@ -91,7 +91,7 @@
 # vstacklet -hn 'server.example.com' -nginx -php '8.4' -mariadb -mariadbU 'db_username' -mariadbPw '/root/mariadb-admin.pw' -wr '/var/www/html/vsapp' -wp
 # ```
 #
-# Not offered in vStacklet 4.1 (refused before any change): -csf, -csfCf and -hhvm, removed. -postgre and its options and -ioncube are offered in this build and are back in 4.2.
+# Not offered in vStacklet 4.2 (refused before any change): -csf, -csfCf and -hhvm, removed.
 #
 # Let's Encrypt: with -d, the install checks that the name points at this server before its first change (with --dns cloudflare it reads the token and plans the DNS records instead, asking yes before it creates or changes one) and asks for the certificate at the end; when the name does not point here yet it skips the certificate and says so. On a finished install, `vstacklet -tls` gets it later, for the installed site only. acme.sh renews from its own line in root's crontab, through vStacklet's own Cloudflare hook, which keeps the token off every command line; `vstacklet --tls-update` moves acme.sh to the release a later vStacklet pins. The README's Let's Encrypt item has the details, including where the Cloudflare token is kept and how to replace it.
 #

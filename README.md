@@ -6,8 +6,8 @@
 
 [![MIT License](https://img.shields.io/badge/license-MIT%20License-blue.svg?style=flat-square)](https://github.com/JMSDOnline/vstacklet/blob/main/LICENSE) [![Debian 12 Supported](https://img.shields.io/badge/Debian%2012-supported-green.svg?style=flat-square)](#getting-started-back-to-top) [![Debian 13 Supported](https://img.shields.io/badge/Debian%2013-supported-green.svg?style=flat-square)](#getting-started-back-to-top) [![Ubuntu 24.04 Supported](https://img.shields.io/badge/Ubuntu%2024.04-supported-green.svg?style=flat-square)](#getting-started-back-to-top) [![Ubuntu 26.04 Supported](https://img.shields.io/badge/Ubuntu%2026.04-supported-green.svg?style=flat-square)](#getting-started-back-to-top)
 
-  Version: v4.1.0.1019
-  Build: 1019
+  Version: v4.2.0.1053
+  Build: 1053
 
 Nginx, PHP 8.3, 8.4 or 8.5 and MariaDB or MySQL, set up to work together for your sites, with a firewall and fail2ban for SSH on by the end of the install. If an install goes wrong, `vstacklet --rollback` removes what the installer added. Free and open source under the MIT license.
 
