@@ -94,7 +94,7 @@ vstacklet::redis::prepare() {
 		"protected-mode yes" \
 		"requirepass ${pw}" >"${tmp}") && mv -f "${tmp}" "${VSTACKLET_REDIS_CONF}"; } || vstacklet::redis::fail "could not write ${VSTACKLET_REDIS_CONF}"
 	unset pw redis_password
-	# @script-note: the unit's own ExecStart (the same on Debian 12, Debian 13 and Ubuntu 24.04, read on each) with the credential's include added last, so its lines are the last Redis reads
+	# @script-note: the unit's own ExecStart (the same on Debian 12, Debian 13, Ubuntu 24.04 and Ubuntu 26.04, read on each) with the credential's include added last, so its lines are the last Redis reads
 	{ install -d -m 0755 "${VSTACKLET_REDIS_DROPIN}" && printf '%s\n' "# vStacklet: Redis reads vStacklet's settings (loopback address, port, password) from a root-only file systemd hands it at each start" "[Service]" "LoadCredential=vstacklet-redis.conf:${VSTACKLET_REDIS_CONF}" "ExecStart=" "ExecStart=/usr/bin/redis-server /etc/redis/redis.conf --supervised systemd --daemonize no --include \${CREDENTIALS_DIRECTORY}/vstacklet-redis.conf" >"${VSTACKLET_REDIS_DROPIN}/vstacklet.conf" && chmod 0644 "${VSTACKLET_REDIS_DROPIN}/vstacklet.conf"; } || vstacklet::redis::fail "could not write the systemd drop-in"
 	vstacklet::log systemctl daemon-reload
 }
