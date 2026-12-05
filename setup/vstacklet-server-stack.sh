@@ -103,6 +103,7 @@
 #
 # Important Links:
 # - :pencil: GITHUB REPO:   https://github.com/JMSDOnline/vstacklet
+# - :book: MODULE DOCS:   https://github.com/JMSDOnline/vstacklet/tree/main/docs/setup/lib
 # - :bug: ISSUE TRACKER: https://github.com/JMSDOnline/vstacklet/issues
 #
 # @save_tasks:
@@ -134,20 +135,7 @@ declare -gr VSTACKLET_MARKER="/etc/vstacklet/installed"
 # @script-note: written at the first change of an install; only a complete rollback removes it
 declare -gr VSTACKLET_STARTED="/etc/vstacklet/started"
 # >>> vstacklet gate: this block is kept identical in setup/vstacklet.sh and setup/vstacklet-server-stack.sh
-##################################################################################
-# @name: vstacklet::gate (0)
-# @description: Runs before anything on the server is changed: root, the release and its support dates, the architecture.
-#
-# Support dates come from the vendors' own pages, read 2026-11-23:
-# - Debian: https://www.debian.org/releases/bookworm/ , https://www.debian.org/releases/trixie/ , https://wiki.debian.org/LTS
-# - Ubuntu: https://ubuntu.com/about/release-cycle (states a month only; the gate uses the last day of that month)
-# - PHP:    https://www.php.net/supported-versions.php
-#
-# A release counts as supported until its free security support ends: for Debian the end of Debian LTS (a Debian project), for Ubuntu the end of standard support. Paid extended support (Freexian ELTS for Debian, Ubuntu ESM) is not counted. A Debian release past its regular security support but inside Debian LTS installs with a notice.
-#
 # Row: id|version|codename|regular security end|free security end|end as the vendor states it|who supports it until then
-# @break
-##################################################################################
 declare -ga VSTACKLET_GATE_RELEASES=(
 	"debian|12|bookworm|2026-07-11|2028-06-30|30 June 2028|Debian LTS"
 	"debian|13|trixie|2028-08-09|2030-06-30|30 June 2030|Debian LTS"
@@ -168,6 +156,18 @@ vstacklet::gate::refuse() {
 vstacklet::gate::notice() {
 	printf 'vStacklet notice: %s\n' "$@" >&2
 }
+##################################################################################
+# @name: vstacklet::gate::system (0)
+# @description: Runs before anything on the server is changed: root, the release and its support dates, the architecture.
+#
+# Support dates come from the vendors' own pages, read 2026-11-23:
+# - Debian: https://www.debian.org/releases/bookworm/ , https://www.debian.org/releases/trixie/ , https://wiki.debian.org/LTS
+# - Ubuntu: https://ubuntu.com/about/release-cycle (states a month only; the gate uses the last day of that month)
+# - PHP:    https://www.php.net/supported-versions.php
+#
+# A release counts as supported until its free security support ends: for Debian the end of Debian LTS (a Debian project), for Ubuntu the end of standard support. Paid extended support (Freexian ELTS for Debian, Ubuntu ESM) is not counted. A Debian release past its regular security support but inside Debian LTS installs with a notice.
+# @break
+##################################################################################
 vstacklet::gate::system() {
 	local key value os_id="" os_version="" os_codename="" row r_id r_ver r_code r_regular r_free r_shown r_who today arch r2 a v f ok=""
 	[[ ${EUID} -eq 0 ]] || vstacklet::gate::refuse "run the installer as root."
@@ -208,7 +208,7 @@ vstacklet::gate::system() {
 # <<< vstacklet gate
 # >>> vstacklet modules: the installer's functions live in setup/lib/ (one file per area); the loader trusts only root-owned, non-writable regular files whose SHA-256 matches this list, so a copy and a checkout from different versions never mix. Regenerate the list with developer_resources/pin-modules.sh in the same commit as any module change.
 declare -gar VSTACKLET_MODULES=("core" "ui" "gate" "args" "environment" "apt" "system" "php" "nginx" "varnish" "database" "redis" "phpmyadmin" "wordpress" "tls" "ssh" "ftp" "mail" "rollback" "update" "backup")
-declare -gA VSTACKLET_MODULE_SHA256=([core]="71d80129ea23276dcb81ddf5c7bc1af8cfa01a9dae7f8da10a45e9cf8d270c46" [ui]="0c644ffa95ba00b93d0eb494e9edd079f108ec43ad42f41f3db33103fef746d4" [gate]="ee2a6c029e9811c2b0c3c75f09ee6b0da05671dbf6ea12b8b8406cdb02daa397" [args]="189962b4cdbc1ff03be7c1254c34957abd4ae4158c06f6037b93553d6e75570a" [environment]="34facbc017aeb614ad10f3974ceeb236cad4f48e4237975a733405e5dc9f7e8d" [apt]="d469110040f1c4d19911de4473aba9444bbde2e46bf949c2d09357e64578d8f8" [system]="c661ecfc1cf27d99d9bc686fc0f7c9f60d379551dd037ee061adcb710c0daeb2" [php]="0dbbfeaaaf11f1fed76cecdf62634e0ba7f6d0940ef3ad2efa2977fb9eada3df" [nginx]="b234b480b3d47680d770f37b5c07304cb64bffedd214def2668a36fc0509e939" [varnish]="c6c1586f5f08f6e9ae9882b673dedc0427cc65c600a4ab034d521eb4dc101a34" [database]="4fbbeed14f66977a35039fecc6fffd3c4b874f2b7bead92d1fb2ac66598d3c65" [redis]="22669792d28594d1d48ebab92db5995b1faa4924f3091faedd8fb2bfad053f64" [phpmyadmin]="918ab1b76eb32ec0d4b9fe033c2d5d32fa712210c0c206ffc081d1a89a7df220" [wordpress]="4e709765087f423f68cf50c731b4e6d9c136aa191ee821097b1e53f3d6082994" [tls]="f3f3d4b3d2dd41b0b63987df956c14c9c06f7819eb8d19857e15e3d2877a7673" [ssh]="8cb9e08608a673511d438f66327bb98795cc3ea9df86d7a3d178137e0bb9b233" [ftp]="fb0c70b9835dd93a797c4977ae6d32d4e996f92a12cb05e35e4cbd8b8ad06288" [mail]="7c15dd6b2916f5568c6df311bc8bbcec058609bed7126039d5fa681167181482" [rollback]="6855062a7f9de16e378d2225c5b42f6c1d3f732782e14fbc33ab1549fd101c46" [update]="2ad5195d224be23f2352020acc6ad5a48f384e3743ef0d4ce7be270f20c5a3d0" [backup]="f6e7afd1ff4a35adbb116fbf80b7a9b1decbd65f5b3347d208fdf59b1ef02775")
+declare -gA VSTACKLET_MODULE_SHA256=([core]="60baf7d3a677322c383801ec2e95712ea4de735fe959060ef68e2f39d22fdc2d" [ui]="508675f0c315b86d396680dd22d02dc80d7d5d91eb5e36d57477d397bad6226f" [gate]="49c8494bebcbfc72474bd3dcedb1610baaba224dff7ac10de09bc84e7ea5557d" [args]="3984bb45d5de8d1668111fda6570b427ab124d00163977855d6a3800abac90b1" [environment]="87c39362949be5e0526f8cc58de2c94d957ca0a86251ad03a5be70f6ed941741" [apt]="c417664cafad14129c95be0e9c25e3221f0537961be1c976843eb0a1790a19ce" [system]="5378c7099492f8ec573cb4b9118c5a1773116880776a7a58878321b02aaa97d0" [php]="e3466505307445c441778b10e136aa0c384ac4570e781279f59c72478667eb1b" [nginx]="9941675af1a4f647bb388ea884e09cad38d61580ad1b5c408135b021619dbc4e" [varnish]="7b1e1750065e73142481235242235c23b608924aeaef904e16706fcc69f5cf75" [database]="be98ac1d273f78594f5e2403d88fa81db07e4a3946bef2a6842eac949e71a377" [redis]="bd34bd189d20f342ef66922f0c71efd2ce56c74197e530c5ae9836cbe99c4f59" [phpmyadmin]="8137ec35082a5a0d464de458f0515658be159ddb7afa4f45fda4d2ce83a4e63d" [wordpress]="42559e380fff4050d305484746491e0e07faf88733cfd64bb6289c6bbb25bc2c" [tls]="5fd2574eb6d70411e5515f06bd78f6c6cdc353d039deb30c6e9f595f2c128ba2" [ssh]="bdd6225e9d37623a6ce490860b8e47ab9f7f9fd595916855c1a341e267ef2238" [ftp]="a63a3903056910d51d2009353e6dff98f26d3545cb9504f885aad5ea45d482cb" [mail]="4dfe51d739cc5acc24e82371131090ec52dbf67087d0663e2ef8b041d8146291" [rollback]="e9a5d8bc04df212c74f83d1df2f0fdbc5d9e14797642800d296129aee58402d0" [update]="b0a6e6f3d886fc171e7174dec2fbfaeffa21755c3334de8ac0f7d123220e0590" [backup]="892c484db8d6a3cf55ecfe3eb6537f0912e69673aa162185a220aad52e89a18a")
 vstacklet::lib::load() {
 	local lib="${vstacklet_base_path}/setup/lib" m f p sum
 	[[ -d ${vstacklet_base_path} ]] || { printf 'vStacklet: %s is missing; restore it with: git clone --branch <branch> https://github.com/JMSDOnline/vstacklet.git %s (the branch you installed from, main if unsure), then run vstacklet again. Nothing was changed.\n' "${vstacklet_base_path}" "${vstacklet_base_path}" >&2; exit 1; }

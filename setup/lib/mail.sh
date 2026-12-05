@@ -9,7 +9,7 @@
 #
 # @path: setup/lib/mail.sh
 #
-# @brief: vStacklet installer module: mail. Sourced by setup/vstacklet-server-stack.sh through its loader; defines functions only, nothing runs at load time.
+# @brief: sendmail on the server itself only (-sendmail). Sourced by setup/vstacklet-server-stack.sh through its loader; defines functions only, nothing runs at load time.
 #
 # @save_tasks:
 #  automated_versioning: false

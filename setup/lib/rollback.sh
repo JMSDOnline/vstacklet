@@ -3,13 +3,13 @@
 # <START METADATA>
 # @file_name: rollback.sh
 # @version: 4.2.0
-# @description: vstacklet --rollback: undoes an install, or a bootstrap, from the record taken before it.
+# @description: Takes the record of the server before the first change, and vstacklet --rollback undoes an install, or a bootstrap, from it.
 #
 # @project_name: vstacklet
 #
 # @path: setup/lib/rollback.sh
 #
-# @brief: vStacklet installer module: rollback. Sourced by setup/vstacklet-server-stack.sh through its loader; defines functions only, nothing runs at load time.
+# @brief: Takes the record of the server before the first change, and vstacklet --rollback undoes an install, or a bootstrap, from it. Sourced by setup/vstacklet-server-stack.sh through its loader; defines functions only, nothing runs at load time.
 #
 # @save_tasks:
 #  automated_versioning: false
@@ -25,11 +25,6 @@
 ##################################################################################
 # shellcheck shell=bash disable=1091,2034,2068,2119,2154,2249,2312,2317
 
-################################################################################
-# @name: vstacklet::rollback::baseline
-# @description: Records the server's state before the installer's first change, so vstacklet --rollback can bring it back: every installed or half-installed package by its full name, the manual marks, the apt sources and keys, the enabled units, root's crontab, five system files, and which installer paths existed. Each install that passes the fresh-server gate records afresh; when the bootstrap recorded this server just before and just after adding its own tools (same machine, at most 6 hours earlier, intact, nothing removed since), the record takes the packages and manual marks from before the bootstrap plus anything installed between the bootstrap and the installer, and /root/.bashrc from before unless it was edited after, so a rollback removes the bootstrap's own additions and keeps the rest. The record is built in a temporary folder and ends with a manifest (machine id, release, architecture, a hash of every file) that the rollback checks before it changes anything. Stored in /root/vstacklet/baseline (mode 700).
-# @return_code: 1 - the record could not be written; nothing was changed.
-################################################################################
 vstacklet::rollback::paths() {
 	printf '%s\n' /etc/vstacklet /etc/nginx /etc/nginx-pre-vstacklet /etc/systemd/system/nginx.service.d /etc/php /etc/mysql /var/lib/mysql /var/lib/mariadb /var/lib/mysql-files /var/lib/mysql-keyring /var/log/mysql /run/mysqld /var/backups/sendmail.mc.bak /var/backups/sendmail.cf.bak /var/backups/submit.mc.bak /var/backups/submit.cf.bak /etc/varnish /var/lib/varnish /var/log/varnish /etc/systemd/system/varnish.service.d /etc/systemd/system/varnish.service /etc/default/varnish /etc/redis /var/lib/redis /var/log/redis /etc/systemd/system/redis-server.service.d /etc/sysctl.d/60-vstacklet-redis.conf /etc/postgresql /etc/postgresql-common /var/lib/postgresql /var/log/postgresql /run/postgresql /root/.pgpass /etc/phpmyadmin /usr/share/phpmyadmin /opt/phpmyadmin /var/lib/phpmyadmin /usr/local/ioncube /etc/iptables /etc/fail2ban /var/lib/fail2ban /etc/vsftpd.conf /etc/vsftpd.chroot_list /etc/vsftpd /etc/systemd/system/vsftpd.service.d /etc/pam.d/vstacklet-ftp /var/log/vsftpd.log /root/vstacklet-ftp.pw /srv/ftp /run/vsftpd /etc/mail /var/spool/mqueue /var/spool/mqueue-client /var/lib/sendmail /etc/aliases /etc/mailname /var/log/mail.log /var/log/mail.err /var/log/mail.warn /etc/aliases.vstacklet /root/.my.cnf /root/.acme.sh /root/acme.sh /usr/local/bin/wp /var/www /usr/share/keyrings/nginx-archive-keyring.gpg /usr/share/keyrings/redis-archive-keyring.gpg
 }
@@ -149,6 +144,11 @@ vstacklet::rollback::pre_merge() {
 	if [[ -f ${pre}/files_root_.bashrc && -f ${pre}/files_root_.bashrc.after ]] && cmp -s "${pre}/files_root_.bashrc.after" "${bashrc}"; then cp -a "${pre}/files_root_.bashrc" "${t}/files_root_.bashrc" || return 1; fi
 }
 
+################################################################################
+# @name: vstacklet::rollback::baseline
+# @description: Records the server's state before the installer's first change, so vstacklet --rollback can bring it back: every installed or half-installed package by its full name, the manual marks, the apt sources and keys, the enabled units, root's crontab, five system files, and which installer paths existed. Each install that passes the fresh-server gate records afresh; when the bootstrap recorded this server just before and just after adding its own tools (same machine, at most 6 hours earlier, intact, nothing removed since), the record takes the packages and manual marks from before the bootstrap plus anything installed between the bootstrap and the installer, and /root/.bashrc from before unless it was edited after, so a rollback removes the bootstrap's own additions and keeps the rest. The record is built in a temporary folder and ends with a manifest (machine id, release, architecture, a hash of every file) that the rollback checks before it changes anything. Stored in /root/vstacklet/baseline (mode 700).
+# @return_code: 1 - the record could not be written; nothing was changed.
+################################################################################
 vstacklet::rollback::baseline() {
 	local -x LC_ALL=C
 	local - p
@@ -221,10 +221,6 @@ vstacklet::rollback::check() {
 	(cd "${b}" && grep -E '^[0-9a-f]{64}  \./' complete | sha256sum --quiet --strict -c - >/dev/null 2>&1) || return 1
 }
 
-################################################################################
-# @name: vstacklet::rollback::plan
-# @description: Works out what a rollback would change and stops before any change when it would remove something that was there before: the packages added since the record (boot, kernel, SSH and package-manager packages are left in place and listed), a simulated purge that must not take any recorded package with it, the units to disable and to enable again, the installer paths to delete (named in plain words when they hold sites or databases), and the files and apt sources that differ. With "quiet" it only refreshes the lists.
-################################################################################
 # @script-note: boot, kernel, SSH and package-manager packages added since the record are left in place
 vstacklet::rollback::system_pkg() {
 	[[ ${1%%:*} =~ ^(linux-(image|modules|headers)|linux-.*-signed|grub|shim|initramfs-tools|firmware-|openssh-|systemd|cloud-init|qemu-guest-agent|sudo$|apt$|dpkg$) ]]
@@ -249,6 +245,11 @@ vstacklet::rollback::needed() {
 	((${#need[@]})) && printf '%s\n' "${need[@]}" | sort -u
 	return 0
 }
+
+################################################################################
+# @name: vstacklet::rollback::plan
+# @description: Works out what a rollback would change and stops before any change when it would remove something that was there before: the packages added since the record (boot, kernel, SSH and package-manager packages are left in place and listed), a simulated purge that must not take any recorded package with it, the units to disable and to enable again, the installer paths to delete (named in plain words when they hold sites or databases), and the files and apt sources that differ. With "quiet" it only refreshes the lists.
+################################################################################
 vstacklet::rollback::plan() {
 	local -x LC_ALL=C
 	local - p u out size aa_n aa_f aa_b
@@ -730,15 +731,6 @@ vstacklet::rollback::restore() {
 	[[ ${rc} -eq 0 && $((left - ${#rb_kept[@]} - ${#rb_needed[@]})) -eq 0 && ${gone} -eq 0 && ${orphaned} -eq 0 && ${#rb_units_off[@]} -eq 0 && ${#rb_units_on[@]} -eq 0 && ${#rb_paths[@]} -eq 0 && ${#rb_apt[@]} -eq 0 && ${#rb_files[@]} -eq 0 && ${#vs_fw_left[@]} -eq 0 ]]
 }
 
-################################################################################
-# @name: vstacklet::rollback
-# @description: Brings a server back to the state recorded before vStacklet's first change. When the installer stopped before its first change, so there is no install record, it undoes the bootstrap from the bootstrap's own record instead (vstacklet::rollback::boot). It refuses, changing nothing, when the record is missing (a server set up by an earlier vStacklet version), damaged or from another server. It shows the full plan first, including any sites and databases it would delete, and goes ahead only on the word yes. A lock stops a second rollback, a dropped connection does not stop this one, and the run is logged in /root/vstacklet. The install markers are cleared, so the installer can run again, only when nothing differs from the record afterwards.
-# @nooptions
-# @noargs
-#
-# @example: vstacklet --rollback
-# @break
-################################################################################
 # @script-note: a recorded package whose version changed is kept when the restored sources still offer its version (the system updated it); otherwise it moves to the restored candidate (up or back, so no security fix is dropped), or to the recorded version when there is no candidate, with --allow-downgrades after a simulation that must remove nothing recorded. A version no source offers counts as a difference.
 vstacklet::rollback::versions_restore() {
 	local b=/root/vstacklet/baseline p rec now target out rc=0
@@ -776,10 +768,6 @@ vstacklet::rollback::versions_restore() {
 	return "${rc}"
 }
 
-################################################################################
-# @name: vstacklet::rollback::boot
-# @description: Undoes the bootstrap alone, from its own record (/root/vstacklet/pre-bootstrap), when the installer stopped before its first change (an option or check refused, or the owner left at the prompt), so there is no install record. It removes the packages the bootstrap added, except boot, kernel, SSH and package-manager packages (sudo among them) and any that a package installed since depends on, and a simulated purge must remove nothing else; it puts back the manual marks the bootstrap changed, and /root/.bashrc unless the file was missing before the bootstrap or was edited after it. The vStacklet command, its folders and the empty /backup folders stay, as after a full rollback. It shows the plan first and goes ahead only on the word yes. The record is kept afterwards as /root/vstacklet/pre-bootstrap.undone; the next bootstrap records the server afresh.
-################################################################################
 # @script-note: the bootstrap can be undone when there is no install record, nothing of the installer started (no /etc/vstacklet) and the bootstrap's record is whole; its age does not matter, since only what the bootstrap itself added is removed
 vstacklet::rollback::boot_ready() {
 	[[ ! -e /root/vstacklet/baseline && ! -L /root/vstacklet/baseline && ! -e /etc/vstacklet && ! -L /etc/vstacklet ]] || return 1
@@ -885,6 +873,10 @@ vstacklet::rollback::boot_restore() {
 	[[ ${rc} -eq 0 && ${left} -eq 0 && ${marks} -eq 0 && ${bashrc_left} -eq 0 ]]
 }
 
+################################################################################
+# @name: vstacklet::rollback::boot
+# @description: Undoes the bootstrap alone, from its own record (/root/vstacklet/pre-bootstrap), when the installer stopped before its first change (an option or check refused, or the owner left at the prompt), so there is no install record. It removes the packages the bootstrap added, except boot, kernel, SSH and package-manager packages (sudo among them) and any that a package installed since depends on, and a simulated purge must remove nothing else; it puts back the manual marks the bootstrap changed, and /root/.bashrc unless the file was missing before the bootstrap or was edited after it. The vStacklet command, its folders and the empty /backup folders stay, as after a full rollback. It shows the plan first and goes ahead only on the word yes. The record is kept afterwards as /root/vstacklet/pre-bootstrap.undone; the next bootstrap records the server afresh.
+################################################################################
 vstacklet::rollback::boot() {
 	local confirm rc=0 pre=/root/vstacklet/pre-bootstrap
 	vstacklet::rollback::boot_plan || exit 1
@@ -938,6 +930,15 @@ vstacklet::rollback::apt_resume() {
 	done
 }
 
+################################################################################
+# @name: vstacklet::rollback
+# @description: Brings a server back to the state recorded before vStacklet's first change. When the installer stopped before its first change, so there is no install record, it undoes the bootstrap from the bootstrap's own record instead (vstacklet::rollback::boot). It refuses, changing nothing, when the record is missing (a server set up by an earlier vStacklet version), damaged or from another server. It shows the full plan first, including any sites and databases it would delete, and goes ahead only on the word yes. A lock stops a second rollback, a dropped connection does not stop this one, and the run is logged in /root/vstacklet. The install markers are cleared, so the installer can run again, only when nothing differs from the record afterwards.
+# @nooptions
+# @noargs
+#
+# @example: vstacklet --rollback
+# @break
+################################################################################
 vstacklet::rollback() {
 	local confirm rc=0 from_pre=0
 	[[ -f /root/vstacklet/baseline/source ]] && from_pre=1

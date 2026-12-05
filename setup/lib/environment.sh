@@ -9,7 +9,7 @@
 #
 # @path: setup/lib/environment.sh
 #
-# @brief: vStacklet installer module: environment. Sourced by setup/vstacklet-server-stack.sh through its loader; defines functions only, nothing runs at load time.
+# @brief: Sets up the run's environment and stores the options it was given. Sourced by setup/vstacklet-server-stack.sh through its loader; defines functions only, nothing runs at load time.
 #
 # @save_tasks:
 #  automated_versioning: false

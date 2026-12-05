@@ -3,13 +3,13 @@
 # <START METADATA>
 # @file_name: database.sh
 # @version: 4.2.0
-# @description: MariaDB from the release's archive, MySQL 8.4 LTS from its signed repository (-mysql) and PostgreSQL 18 from its own repository (-postgre).
+# @description: MariaDB from the release's archive (-mariadb), MySQL 8.4 LTS from its signed repository (-mysql) and PostgreSQL 18 from its own repository (-postgre).
 #
 # @project_name: vstacklet
 #
 # @path: setup/lib/database.sh
 #
-# @brief: vStacklet installer module: database. Sourced by setup/vstacklet-server-stack.sh through its loader; defines functions only, nothing runs at load time.
+# @brief: MariaDB from the release's archive (-mariadb), MySQL 8.4 LTS from its signed repository (-mysql) and PostgreSQL 18 from its own repository (-postgre). Sourced by setup/vstacklet-server-stack.sh through its loader; defines functions only, nothing runs at load time.
 #
 # @save_tasks:
 #  automated_versioning: false

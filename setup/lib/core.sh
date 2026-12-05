@@ -3,13 +3,13 @@
 # <START METADATA>
 # @file_name: core.sh
 # @version: 4.2.0
-# @description: The run's log and its error display.
+# @description: The run's log, its error display, the progress spinner and the one EXIT trap.
 #
 # @project_name: vstacklet
 #
 # @path: setup/lib/core.sh
 #
-# @brief: vStacklet installer module: core. Sourced by setup/vstacklet-server-stack.sh through its loader; defines functions only, nothing runs at load time.
+# @brief: The run's log, its error display, the progress spinner and the one EXIT trap. Sourced by setup/vstacklet-server-stack.sh through its loader; defines functions only, nothing runs at load time.
 #
 # @save_tasks:
 #  automated_versioning: false

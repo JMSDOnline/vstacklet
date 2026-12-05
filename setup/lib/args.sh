@@ -9,7 +9,7 @@
 #
 # @path: setup/lib/args.sh
 #
-# @brief: vStacklet installer module: args. Sourced by setup/vstacklet-server-stack.sh through its loader; defines functions only, nothing runs at load time.
+# @brief: Reads and checks the command-line options before anything on the server changes. Sourced by setup/vstacklet-server-stack.sh through its loader; defines functions only, nothing runs at load time.
 #
 # @save_tasks:
 #  automated_versioning: false

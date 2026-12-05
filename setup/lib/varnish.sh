@@ -9,7 +9,7 @@
 #
 # @path: setup/lib/varnish.sh
 #
-# @brief: vStacklet installer module: varnish. Sourced by setup/vstacklet-server-stack.sh through its loader; defines functions only, nothing runs at load time.
+# @brief: Varnish 9.1 LTS from the vendor's repository between Nginx and the site, on the server itself only (-varnish). Sourced by setup/vstacklet-server-stack.sh through its loader; defines functions only, nothing runs at load time.
 #
 # @save_tasks:
 #  automated_versioning: false

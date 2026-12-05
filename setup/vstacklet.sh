@@ -44,20 +44,7 @@
 # shellcheck disable=SC2068,SC2034,SC1091
 ################################################################################
 # >>> vstacklet gate: this block is kept identical in setup/vstacklet.sh and setup/vstacklet-server-stack.sh
-##################################################################################
-# @name: vstacklet::gate (0)
-# @description: Runs before anything on the server is changed: root, the release and its support dates, the architecture.
-#
-# Support dates come from the vendors' own pages, read 2026-11-23:
-# - Debian: https://www.debian.org/releases/bookworm/ , https://www.debian.org/releases/trixie/ , https://wiki.debian.org/LTS
-# - Ubuntu: https://ubuntu.com/about/release-cycle (states a month only; the gate uses the last day of that month)
-# - PHP:    https://www.php.net/supported-versions.php
-#
-# A release counts as supported until its free security support ends: for Debian the end of Debian LTS (a Debian project), for Ubuntu the end of standard support. Paid extended support (Freexian ELTS for Debian, Ubuntu ESM) is not counted. A Debian release past its regular security support but inside Debian LTS installs with a notice.
-#
 # Row: id|version|codename|regular security end|free security end|end as the vendor states it|who supports it until then
-# @break
-##################################################################################
 declare -ga VSTACKLET_GATE_RELEASES=(
 	"debian|12|bookworm|2026-07-11|2028-06-30|30 June 2028|Debian LTS"
 	"debian|13|trixie|2028-08-09|2030-06-30|30 June 2030|Debian LTS"
@@ -78,6 +65,18 @@ vstacklet::gate::refuse() {
 vstacklet::gate::notice() {
 	printf 'vStacklet notice: %s\n' "$@" >&2
 }
+##################################################################################
+# @name: vstacklet::gate::system (0)
+# @description: Runs before anything on the server is changed: root, the release and its support dates, the architecture.
+#
+# Support dates come from the vendors' own pages, read 2026-11-23:
+# - Debian: https://www.debian.org/releases/bookworm/ , https://www.debian.org/releases/trixie/ , https://wiki.debian.org/LTS
+# - Ubuntu: https://ubuntu.com/about/release-cycle (states a month only; the gate uses the last day of that month)
+# - PHP:    https://www.php.net/supported-versions.php
+#
+# A release counts as supported until its free security support ends: for Debian the end of Debian LTS (a Debian project), for Ubuntu the end of standard support. Paid extended support (Freexian ELTS for Debian, Ubuntu ESM) is not counted. A Debian release past its regular security support but inside Debian LTS installs with a notice.
+# @break
+##################################################################################
 vstacklet::gate::system() {
 	local key value os_id="" os_version="" os_codename="" row r_id r_ver r_code r_regular r_free r_shown r_who today arch r2 a v f ok=""
 	[[ ${EUID} -eq 0 ]] || vstacklet::gate::refuse "run the installer as root."
@@ -738,7 +737,7 @@ EOF
 }
 
 ##################################################################################
-# @name: vstacklet::setup::version()
+# @name: vstacklet::version::display()
 # @description: Display the version of vStacklet. [see function](https://github.com/JMSDOnline/vstacklet/blob/main/setup/vstacklet.sh)
 # @break
 ##################################################################################

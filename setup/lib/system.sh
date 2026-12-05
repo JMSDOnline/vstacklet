@@ -3,13 +3,13 @@
 # <START METADATA>
 # @file_name: system.sh
 # @version: 4.2.0
-# @description: The hostname, the web root and its permissions, the locale, the firewall and fail2ban for SSH.
+# @description: Root's shell profile, the hostname, the web root and its permissions, the locale, the SSDP block, the firewall, and fail2ban for SSH (and FTPS with -ftp).
 #
 # @project_name: vstacklet
 #
 # @path: setup/lib/system.sh
 #
-# @brief: vStacklet installer module: system. Sourced by setup/vstacklet-server-stack.sh through its loader; defines functions only, nothing runs at load time.
+# @brief: Root's shell profile, the hostname, the web root and its permissions, the locale, the SSDP block, the firewall, and fail2ban for SSH (and FTPS with -ftp). Sourced by setup/vstacklet-server-stack.sh through its loader; defines functions only, nothing runs at load time.
 #
 # @save_tasks:
 #  automated_versioning: false
@@ -123,6 +123,15 @@ vstacklet::block::ssdp() {
 	iptables-save >/etc/iptables/rules.v4 || vstacklet::error::display 12
 }
 
+vstacklet::firewall::ssh_ports() {
+	{
+		[[ -n ${ssh_port} ]] && printf '%s\n' "${ssh_port}"
+		sshd -T 2>/dev/null | awk '$1 == "port" {print $2}'
+		ss -Hltnp 2>/dev/null | awk '/users:\(\("sshd"/ {sub(/.*:/, "", $4); print $4}'
+		systemctl is-active --quiet ssh.socket 2>/dev/null && systemctl show -P Listen ssh.socket 2>/dev/null | awk '{sub(/.*:/, "", $1); print $1}'
+	} | grep -xE '[0-9]+' | sort -nu
+}
+
 ##################################################################################
 # @name: vstacklet::firewall::set (19.1)
 # @description: Sets up the firewall for IPv4 and IPv6: inbound traffic
@@ -140,14 +149,6 @@ vstacklet::block::ssdp() {
 # @return_code: 14 - failed to set up the firewall.
 # @break
 ##################################################################################
-vstacklet::firewall::ssh_ports() {
-	{
-		[[ -n ${ssh_port} ]] && printf '%s\n' "${ssh_port}"
-		sshd -T 2>/dev/null | awk '$1 == "port" {print $2}'
-		ss -Hltnp 2>/dev/null | awk '/users:\(\("sshd"/ {sub(/.*:/, "", $4); print $4}'
-		systemctl is-active --quiet ssh.socket 2>/dev/null && systemctl show -P Listen ssh.socket 2>/dev/null | awk '{sub(/.*:/, "", $1); print $1}'
-	} | grep -xE '[0-9]+' | sort -nu
-}
 vstacklet::firewall::set() {
 	local fw p r ssh_list ftp_list=""
 	local -a ssh_ports=() tcp_ports=() rules=()
@@ -251,7 +252,7 @@ vstacklet::fail2ban::set() {
 #
 # todo: This function is still a work in progress.
 # - [ ] implement arguments to set the locale
-# - [ ] implement arguments to set the timezone (or a seperate function)
+# - [ ] implement arguments to set the timezone (or a separate function)
 # @noargs
 # @nooptions
 # @return_code: 13 - failed to set locale.

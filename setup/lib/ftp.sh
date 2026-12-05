@@ -9,7 +9,7 @@
 #
 # @path: setup/lib/ftp.sh
 #
-# @brief: vStacklet installer module: ftp. Sourced by setup/vstacklet-server-stack.sh through its loader; defines functions only, nothing runs at load time.
+# @brief: The FTPS server (-ftp): vsftpd with TLS required for every login and transfer, one login kept to the web root. Sourced by setup/vstacklet-server-stack.sh through its loader; defines functions only, nothing runs at load time.
 #
 # @save_tasks:
 #  automated_versioning: false

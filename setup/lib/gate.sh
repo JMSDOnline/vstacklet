@@ -3,13 +3,13 @@
 # <START METADATA>
 # @file_name: gate.sh
 # @version: 4.2.0
-# @description: The checks before any change: the release and its support dates, fresh servers only, and a rollback first where an earlier run needs one.
+# @description: The checks before any change that are not in the entry script: the four proven releases only, the PHP version's support dates, fresh servers only (no earlier install, Docker, apache2, active ufw or unfinished dpkg run), each option's own check and the package check; and --rollback run ahead of the release gates, so a server whose release left support can still roll back.
 #
 # @project_name: vstacklet
 #
 # @path: setup/lib/gate.sh
 #
-# @brief: vStacklet installer module: gate. Sourced by setup/vstacklet-server-stack.sh through its loader; defines functions only, nothing runs at load time.
+# @brief: The checks before any change that are not in the entry script: the four proven releases only, the PHP version's support dates, fresh servers only (no earlier install, Docker, apache2, active ufw or unfinished dpkg run), each option's own check and the package check; and --rollback run ahead of the release gates, so a server whose release left support can still roll back. Sourced by setup/vstacklet-server-stack.sh through its loader; defines functions only, nothing runs at load time.
 #
 # @save_tasks:
 #  automated_versioning: false
@@ -30,10 +30,6 @@ vstacklet::gate::interim() {
 	[[ ${1-} == "bookworm" || ${1-} == "trixie" || ${1-} == "noble" || ${1-} == "resolute" ]] || vstacklet::gate::refuse "vStacklet installs on Debian 12 and 13 and Ubuntu 24.04 and 26.04; this release is not supported yet, and vStacklet refuses it before making any change."
 }
 
-##################################################################################
-# @name: vstacklet::gate::rollback_first
-# @description: With --rollback, runs the rollback before the release gates, after the root check, so a server whose release has left support since its install can still roll back. --rollback runs on its own only. The release is worked out from /etc/os-release the way vstacklet::gate::system does (by ID and VERSION_ID through the release table); a server whose release changed since the install (an OS upgrade) is refused by name, because a rollback would put back the old release's packages, and the refusal lists, read-only, what vStacklet added so it can be removed by hand.
-##################################################################################
 vstacklet::gate::release_name() {
 	local row r_id r_ver r_code r_rest
 	for row in "${VSTACKLET_GATE_RELEASES[@]}"; do
@@ -42,6 +38,11 @@ vstacklet::gate::release_name() {
 	done
 	printf '%s %s' "${1-}" "${2-}"
 }
+
+##################################################################################
+# @name: vstacklet::gate::rollback_first
+# @description: With --rollback, runs the rollback before the release gates, after the root check, so a server whose release has left support since its install can still roll back. --rollback runs on its own only. The release is worked out from /etc/os-release the way vstacklet::gate::system does (by ID and VERSION_ID through the release table); a server whose release changed since the install (an OS upgrade) is refused by name, because a rollback would put back the old release's packages, and the refusal lists, read-only, what vStacklet added so it can be removed by hand.
+##################################################################################
 vstacklet::gate::rollback_first() {
 	local a found=0 key value os_id="" os_version="" os_codename="" row r_id r_ver r_code r_rest rec rec_code f
 	for a in "$@"; do [[ ${a} == "--rollback" ]] && found=1; done
@@ -95,15 +96,16 @@ vstacklet::gate::rollback_first() {
 	exit 1
 }
 
-##################################################################################
-# @name: vstacklet::gate::install (3.i)
-# @description: Runs after the options are read and before anything on the server is changed: the PHP version's support dates, fresh servers only (no earlier vStacklet install, no apache2, no nginx site of its own, the web ports free), then dpkg's state (nothing unfinished; packages left reinstall-required are named with the command that clears them), then the package check (vstacklet::apt::gate: the server's sources, the vendor keys, and a simulated install of the whole package list in a private apt state).
-##################################################################################
 # @script-note: a vStacklet 3.x install leaves its install record or its log folder, never /etc/vstacklet or a 4.0 install record (vStacklet 4 writes /etc/vstacklet before its first log), so the installer can name a 3.x server, most likely after 3.x's own --check_update
 vstacklet::gate::is_v3() {
 	[[ ! -e /etc/vstacklet && ! -f /root/vstacklet/baseline/complete ]] || return 1
 	[[ ${1-} == /opt/vstacklet/config/system/.install_complete || ${1-} == /var/log/vstacklet ]]
 }
+
+##################################################################################
+# @name: vstacklet::gate::install (3.i)
+# @description: Runs after the options are read and before anything on the server is changed: the PHP version's support dates, fresh servers only (no earlier vStacklet install, no apache2, no nginx site of its own, the web ports free), then dpkg's state (nothing unfinished; packages left reinstall-required are named with the command that clears them), then the package check (vstacklet::apt::gate: the server's sources, the vendor keys, and a simulated install of the whole package list in a private apt state).
+##################################################################################
 vstacklet::gate::install() {
 	local row r_ver r_active r_security today f p
 	today="$(date +%F)"

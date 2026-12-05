@@ -9,7 +9,7 @@
 #
 # @path: setup/lib/ssh.sh
 #
-# @brief: vStacklet installer module: ssh. Sourced by setup/vstacklet-server-stack.sh through its loader; defines functions only, nothing runs at load time.
+# @brief: Moves the SSH port (-ssh), with checks before and after and the previous settings put back if one fails. Sourced by setup/vstacklet-server-stack.sh through its loader; defines functions only, nothing runs at load time.
 #
 # @save_tasks:
 #  automated_versioning: false
@@ -24,6 +24,22 @@
 # <END METADATA>
 ##################################################################################
 # shellcheck shell=bash disable=1091,2034,2068,2119,2154,2249,2312,2317
+
+vstacklet::ssh::restart() {
+	if systemctl is-enabled --quiet ssh.socket 2>/dev/null || systemctl is-active --quiet ssh.socket 2>/dev/null; then
+		vstacklet::log::try systemctl daemon-reload && vstacklet::log::try systemctl restart ssh.socket
+	else
+		vstacklet::log::try systemctl restart ssh.service
+	fi
+}
+vstacklet::ssh::listening() {
+	local i
+	for i in {1..20}; do
+		[[ -n "$(ss -Hltn "sport = :$1" 2>/dev/null)" ]] && return 0
+		sleep 0.5
+	done
+	return 1
+}
 
 ##################################################################################
 # @name: vstacklet::ssh::set (17)
@@ -47,21 +63,6 @@
 # @return_code: 8 - failed to restart SSH daemon service.
 # @break
 ##################################################################################
-vstacklet::ssh::restart() {
-	if systemctl is-enabled --quiet ssh.socket 2>/dev/null || systemctl is-active --quiet ssh.socket 2>/dev/null; then
-		vstacklet::log::try systemctl daemon-reload && vstacklet::log::try systemctl restart ssh.socket
-	else
-		vstacklet::log::try systemctl restart ssh.service
-	fi
-}
-vstacklet::ssh::listening() {
-	local i
-	for i in {1..20}; do
-		[[ -n "$(ss -Hltn "sport = :$1" 2>/dev/null)" ]] && return 0
-		sleep 0.5
-	done
-	return 1
-}
 vstacklet::ssh::set() {
 	[[ -n ${ssh_port} ]] || return 0
 	local config=/etc/ssh/sshd_config saved="${vstacklet_base_path}/config/system/sshd_config" others="" p

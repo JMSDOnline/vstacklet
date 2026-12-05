@@ -3,13 +3,13 @@
 # <START METADATA>
 # @file_name: backup.sh
 # @version: 4.2.0
-# @description: vstacklet --backup, --backup-check, --restore and --backup-schedule: encrypted backups of the databases (MariaDB or MySQL, and PostgreSQL), /var/www and vStacklet's configuration.
+# @description: vstacklet --backup, --backup-check, --restore and --backup-schedule: encrypted backups of the databases (MariaDB or MySQL, and PostgreSQL), the chosen folders (/var/www by default) and vStacklet's configuration.
 #
 # @project_name: vstacklet
 #
 # @path: setup/lib/backup.sh
 #
-# @brief: vStacklet installer module: backup. Sourced by setup/vstacklet-server-stack.sh through its loader; defines functions only, nothing runs at load time.
+# @brief: vstacklet --backup, --backup-check, --restore and --backup-schedule: encrypted backups of the databases (MariaDB or MySQL, and PostgreSQL), the chosen folders (/var/www by default) and vStacklet's configuration. Sourced by setup/vstacklet-server-stack.sh through its loader; defines functions only, nothing runs at load time.
 #
 # @save_tasks:
 #  automated_versioning: false

@@ -9,7 +9,7 @@
 #
 # @path: setup/lib/nginx.sh
 #
-# @brief: vStacklet installer module: nginx. Sourced by setup/vstacklet-server-stack.sh through its loader; defines functions only, nothing runs at load time.
+# @brief: Nginx from nginx.org, and Cloudflare's published address ranges for the real visitor address. Sourced by setup/vstacklet-server-stack.sh through its loader; defines functions only, nothing runs at load time.
 #
 # @save_tasks:
 #  automated_versioning: false
@@ -157,7 +157,7 @@ vstacklet::nginx::install() {
 #   no range repeats, and it holds 5 to 100 IPv4 or 3 to 100 IPv6 ranges
 # - when both lists pass, the file trusts exactly those ranges; when either fails, the ranges vStacklet shipped stay
 #   and a warning names the reason
-# @option: $1 - the installed cloudflare-real-ip.conf
+# @arg: $1 - the installed cloudflare-real-ip.conf
 # @return_code: 0 - always: a failed fetch or check keeps the shipped ranges
 # @break
 ##################################################################################
@@ -200,8 +200,8 @@ vstacklet::nginx::cloudflare::ranges() {
 ##################################################################################
 # @name: vstacklet::nginx::cloudflare::list
 # @description: Check one of Cloudflare's published lists. Prints its ranges, one per line, when it passes; prints the reason and returns 1 when it does not. The list's own text is never printed.
-# @option: $1 - the address family, 4 or 6
-# @option: $2 - the list as fetched
+# @arg: $1 - the address family, 4 or 6
+# @arg: $2 - the list as fetched
 # @break
 ##################################################################################
 vstacklet::nginx::cloudflare::list() {
@@ -234,7 +234,7 @@ vstacklet::nginx::cloudflare::list() {
 ##################################################################################
 # @name: vstacklet::nginx::cloudflare::range4
 # @description: True when $1 is an IPv4 range Cloudflare could publish: dotted quad without leading zeros, prefix /8 to /32, no host bits set, and no overlap with a private, shared, loopback, link-local, documentation, benchmark, multicast or reserved block.
-# @option: $1 - the range
+# @arg: $1 - the range
 # @break
 ##################################################################################
 vstacklet::nginx::cloudflare::range4() {
@@ -256,7 +256,7 @@ vstacklet::nginx::cloudflare::range4() {
 ##################################################################################
 # @name: vstacklet::nginx::cloudflare::range6
 # @description: True when $1 is an IPv6 range Cloudflare could publish: well-formed (at most one ::), prefix /16 to /128, no host bits set, inside global unicast (2000::/3) and not documentation (2001:db8::/32).
-# @option: $1 - the range
+# @arg: $1 - the range
 # @break
 ##################################################################################
 vstacklet::nginx::cloudflare::range6() {

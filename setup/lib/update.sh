@@ -3,13 +3,13 @@
 # <START METADATA>
 # @file_name: update.sh
 # @version: 4.2.0
-# @description: vstacklet --check_update: looks for a newer 4.x release of the installed branch.
+# @description: vstacklet --check_update: looks for a newer 4.x release of the installed branch and, on a yes, moves /opt/vstacklet to it and installs its vstacklet command.
 #
 # @project_name: vstacklet
 #
 # @path: setup/lib/update.sh
 #
-# @brief: vStacklet installer module: update. Sourced by setup/vstacklet-server-stack.sh through its loader; defines functions only, nothing runs at load time.
+# @brief: vstacklet --check_update: looks for a newer 4.x release of the installed branch and, on a yes, moves /opt/vstacklet to it and installs its vstacklet command. Sourced by setup/vstacklet-server-stack.sh through its loader; defines functions only, nothing runs at load time.
 #
 # @save_tasks:
 #  automated_versioning: false

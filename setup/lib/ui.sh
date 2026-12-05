@@ -3,13 +3,13 @@
 # <START METADATA>
 # @file_name: ui.sh
 # @version: 4.2.0
-# @description: The intro, the help, the version, the end summary and the install marker.
+# @description: The intro, the help, the version, the cleanup and service start at the end, the end summary and the install marker.
 #
 # @project_name: vstacklet
 #
 # @path: setup/lib/ui.sh
 #
-# @brief: vStacklet installer module: ui. Sourced by setup/vstacklet-server-stack.sh through its loader; defines functions only, nothing runs at load time.
+# @brief: The intro, the help, the version, the cleanup and service start at the end, the end summary and the install marker. Sourced by setup/vstacklet-server-stack.sh through its loader; defines functions only, nothing runs at load time.
 #
 # @save_tasks:
 #  automated_versioning: false

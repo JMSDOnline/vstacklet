@@ -9,7 +9,7 @@
 #
 # @path: setup/lib/wordpress.sh
 #
-# @brief: vStacklet installer module: wordpress. Sourced by setup/vstacklet-server-stack.sh through its loader; defines functions only, nothing runs at load time.
+# @brief: WordPress, checked against wordpress.org's checksum, with its own database and user (-wp). Sourced by setup/vstacklet-server-stack.sh through its loader; defines functions only, nothing runs at load time.
 #
 # @save_tasks:
 #  automated_versioning: false
@@ -34,7 +34,7 @@
 # - this function is only called under the following conditions:
 #   - the option `-wp` is used directly
 # - this function will install wordpress and configure the database.
-# - wordpress is an active build option and requires active intput from the user (for now).
+# - wordpress is an active build option and asks the owner for the site's details while it runs.
 # these arguments are:
 #   - wordpress database name
 #   - wordpress database user (a new account: an existing one, such as the -mariadbU or -mysqlU admin, is refused)

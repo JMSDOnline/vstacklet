@@ -2,7 +2,7 @@
 ################################################################################
 # <START METADATA>
 # @file_name: doc.awk
-# @version: 1.0.123
+# @version: 1.0.124
 # @description: automated documentation
 # @project_name: vstacklet
 #
@@ -97,6 +97,11 @@ function reset() {
 	content_break = ""
 }
 
+/^[[:space:]]*# @name:/ {
+    doc_name = $3
+    sub(/\(\)$/, "", doc_name)
+}
+
 /^[[:space:]]*# @internal/ {
     is_internal = 1
 }
@@ -131,6 +136,8 @@ in_brief {
         if (!match(content_brief, /\n$/)) {
             content_brief = content_brief "\n"
         }
+        # the brief is in the page's title block already; it is no function's documentation
+        content_brief = ""
         in_brief = 0
     } else {
         sub(/^[[:space:]]*# @brief: /, "\n""---""\n""\n")
@@ -176,9 +183,10 @@ in_description {
         } else if ($0 == "") {
             content_desc = content_desc "\n"
             desc_par = 1
-        } else if (desc_par || $0 ~ /^[[:space:]]*([-*]|[0-9]+\.) /) {
+        } else if (desc_par || $0 ~ /^[[:space:]]*([-*]|[0-9]{1,2}\.) / || $0 ~ /^[[:space:]]*(\||#+ )/) {
             content_desc = content_desc "\n" $0
-            desc_par = 0
+            # a table row or a heading keeps its own line, and the next line starts its own too
+            desc_par = ($0 ~ /^[[:space:]]*(\||#+ )/)
         } else {
             sub(/^[[:space:]]+/, "")
             content_desc = content_desc " " $0
@@ -305,8 +313,14 @@ in_example {
             "\\3()", \
             "g" \
         )
+        # a block documents the function right below it: one whose @name names another function is reported, and doc.awk exits 2
+        if (doc_name != "" && doc_name "()" != func_name) {
+            print "doc.awk: the block for " doc_name " sits above " func_name "; move it above its own function" > "/dev/stderr"
+            doc_bad = 1
+        }
         doc = doc "\n" render("h3", func_name) "\n" docblock
     }
+    doc_name = ""
 
     docblock = ""
     reset()
@@ -317,4 +331,7 @@ END {
         print filedoc "\n"
     }
     print doc "\n"
+    if (doc_bad) {
+        exit 2
+    }
 }
