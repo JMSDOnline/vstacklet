@@ -96,7 +96,7 @@ vstacklet::gate::system() {
 		[[ ${os_id} == "${r_id}" && ${os_version} == "${r_ver}" ]] || continue
 		[[ -z ${os_codename} || ${os_codename} == "${r_code}" ]] || vstacklet::gate::refuse "${os_id} ${os_version} reports the codename '${os_codename}', expected '${r_code}'; the release cannot be confirmed."
 		if [[ ${today} > "${r_free}" ]]; then
-			vstacklet::gate::refuse "${os_id} ${os_version} reached the end of its free security support (${r_who}, ${r_shown}). Rebuild the server on a supported release: Debian 12 or 13."
+			vstacklet::gate::refuse "${os_id} ${os_version} reached the end of its free security support (${r_who}, ${r_shown}). Rebuild the server on a release that is still in its free security support: Debian 12 or 13, or Ubuntu 24.04 or 26.04."
 		fi
 		[[ ${today} > "${r_regular}" ]] && vstacklet::gate::notice "${os_id} ${os_version} has left regular security support and is covered by ${r_who} until ${r_shown}, for fewer packages and architectures. Plan a move to a newer release."
 		arch="$(dpkg --print-architecture 2>/dev/null)"

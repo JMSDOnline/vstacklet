@@ -60,7 +60,7 @@ vstacklet::nginx::install() {
 		\cp -rf /etc/nginx-pre-vstacklet/uwsgi_params /etc/nginx-pre-vstacklet/fastcgi_params /etc/nginx/
 		chown -R www-data:www-data /etc/nginx/cache
 		chmod -R 755 /etc/nginx/cache
-		sh -c 'find /etc/nginx -type f -exec chmod 644 {} \;'
+		find /etc/nginx -type f -exec chmod 644 {} +
 		chmod -R g+rw /etc/nginx/cache
 		find /etc/nginx/cache -type d -exec chmod g+s {} +
 		# @script-note: import nginx reverse config files from vStacklet

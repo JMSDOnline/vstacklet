@@ -393,6 +393,7 @@ vstacklet::rollback::plan() {
 	[[ -n ${rb_pg_uid}${rb_pg_group} ]] && vstacklet::shell::text::white " - remove the system user and group postgres, which the PostgreSQL packages added for -postgre, if removing the packages leaves them"
 	[[ -n ${rb_redis_oc} ]] && vstacklet::shell::text::white " - put the kernel's vm.overcommit_memory back to ${rb_redis_oc}, its value before -redis (it is $(sysctl -n vm.overcommit_memory 2>/dev/null) now)"
 	((${#rb_sm_users[@]})) && vstacklet::shell::text::white " - remove the system users smmta and smmsp (and their groups), which the sendmail package added for -sendmail, if removing the package leaves them"
+	grep -q '^mariadbd (' /sys/kernel/security/apparmor/profiles 2>/dev/null && [[ " ${rb_purge[*]} " == *" mariadb-server"* ]] && vstacklet::shell::text::white " - remove the AppArmor profile mariadbd from the kernel, which the MariaDB package loaded, if removing its packages leaves it loaded"
 	for p in "${rb_paths[@]}"; do
 		size="$(du -sh -- "${p}" 2>/dev/null | cut -f1)"
 		case "${p}" in
@@ -628,6 +629,10 @@ vstacklet::rollback::restore() {
 		done
 		if [[ -n ${vn_group} ]] && getent group varnish >/dev/null 2>&1 && [[ -z $(getent group varnish | cut -d: -f4) ]]; then
 			if groupdel varnish >/dev/null 2>&1; then vstacklet::shell::text::white " - the group varnish removed"; else rc=1 && vstacklet::shell::text::warning "could not remove the group varnish; remove it with: groupdel varnish"; fi
+		fi
+		# @script-note: -mariadb on Ubuntu 26.04: the MariaDB package loads an AppArmor profile (mariadbd) that its purge removes from /etc/apparmor.d but leaves loaded in the kernel until a reboot, and while it is loaded a later install of the package makes no system tables, so MariaDB cannot start (read on the bench 2026-12-04); with the profile's file and the server gone, the profile is removed from the kernel, as a reboot would
+		if [[ ! -e /etc/apparmor.d/mariadbd && ! -e /usr/sbin/mariadbd && -w /sys/kernel/security/apparmor/.remove ]] && grep -q '^mariadbd (' /sys/kernel/security/apparmor/profiles 2>/dev/null; then
+			if printf '%s' mariadbd >/sys/kernel/security/apparmor/.remove 2>/dev/null; then vstacklet::shell::text::white " - the AppArmor profile mariadbd, which the MariaDB package left loaded, removed from the kernel"; else rc=1 && vstacklet::shell::text::warning "could not remove the AppArmor profile mariadbd from the kernel; until a reboot removes it, MariaDB cannot be installed again"; fi
 		fi
 		# @script-note: after the purge, which deletes the user redis on the tested releases and keeps its group
 		if [[ -n ${redis_uid} && $(getent passwd redis | cut -d: -f3) == "${redis_uid}" ]]; then

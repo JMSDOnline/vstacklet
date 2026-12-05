@@ -47,6 +47,10 @@ vstacklet::mariadb::install() {
 	chmod 0644 /etc/mysql/conf.d/vstacklet.cnf
 	vstacklet::log systemctl restart mariadb
 	vstacklet::log mariadb-admin --protocol=socket ping
+	# @script-note: the rollback deletes MariaDB's data folder only when it is one it lists, so a release that moves the folder again stops the install here, before any database is made
+	local dd
+	dd="$(vstacklet::db::sql "SELECT @@datadir;" --batch --skip-column-names 2>/dev/null)"
+	[[ ${dd%/} == /var/lib/mysql || ${dd%/} == /var/lib/mariadb ]] || vstacklet::apt::fail "MariaDB keeps its data in '${dd:-an unknown folder}', which vstacklet --rollback does not know"
 	if [[ -n ${mariadb_user} ]]; then
 		# @script-note: the full-access admin account with a stored password is off by default; -mariadbU turns it on
 		declare mariadb_autoPw
@@ -93,7 +97,7 @@ vstacklet::mysql::settings() {
 # - root signs in through the unix socket (run `mysql` as root); MySQL's packages set this when no root password is given, and no root password is set or stored
 # - the full-access admin account with a stored password is created only when `-mysqlU` names it, with a generated password or the one in the file `-mysqlPw` names, kept in /root/.my.cnf (0600)
 # - each WordPress site gets its own database user (see `-wp`)
-# - MySQL and MariaDB cannot be installed together (one data folder, socket and port; MySQL's packages conflict with MariaDB's)
+# - MySQL and MariaDB cannot be installed together (one socket and port; MySQL's packages conflict with MariaDB's)
 # @option: $1 - `-mysql | --mysql` (optional) (takes no arguments)
 # @option: $2 - `-mysqlP | --mysql_port` (optional) (takes one argument)
 # @option: $3 - `-mysqlU | --mysql_user` (optional) (takes one argument): create the admin account
