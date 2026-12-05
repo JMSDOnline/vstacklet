@@ -67,4 +67,4 @@ body:
     id: rollback
     attributes:
       label: Did you run vstacklet --rollback?
-      description: If you did, paste its line that starts "differences from the record".
+      description: If you did, paste its line that starts "differences from the record" and the last line it printed.
