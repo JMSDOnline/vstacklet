@@ -3,7 +3,7 @@
 
 ---
 
-This script is designed to be run as root on a fresh Debian 12 (bookworm), Debian 13 (trixie) or Ubuntu 24.04 (noble) server. Ubuntu 26.04 is not supported yet. It records the server before adding its own tools, so `vstacklet --rollback` can remove them again. If you have any questions, comments, or suggestions, please feel free to open an issue on GitHub.
+This script is designed to be run as root on a fresh Debian 12 (bookworm), Debian 13 (trixie), Ubuntu 24.04 (noble) or Ubuntu 26.04 (resolute) server. It records the server before adding its own tools, so `vstacklet --rollback` can remove them again. If you have any questions, comments, or suggestions, please feel free to open an issue on GitHub.
 
 ---
 
@@ -16,7 +16,7 @@ This script is designed to be run as root on a fresh Debian 12 (bookworm), Debia
 vStacklet 4.1 installs and configures the following:
 - Nginx from nginx.org (HTTP server)
 - PHP 8.3, 8.4 (default) or 8.5 (FPM)
-- MariaDB from the release's own archive (10.11 on Debian 12 and Ubuntu 24.04, 11.8 on Debian 13), or MySQL 8.4 LTS from MySQL's own signed repository
+- MariaDB from the release's own archive (10.11 on Debian 12 and Ubuntu 24.04, 11.8 on Debian 13 and Ubuntu 26.04), or MySQL 8.4 LTS from MySQL's own signed repository
 - WordPress
 - A firewall for IPv4 and IPv6 that drops inbound traffic except SSH, HTTP and HTTPS (and with -ftp the FTPS port and ports 40000 to 40099)
 - fail2ban for SSH, and with -ftp for FTPS
