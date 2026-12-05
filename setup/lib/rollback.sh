@@ -393,7 +393,8 @@ vstacklet::rollback::plan() {
 	[[ -n ${rb_pg_uid}${rb_pg_group} ]] && vstacklet::shell::text::white " - remove the system user and group postgres, which the PostgreSQL packages added for -postgre, if removing the packages leaves them"
 	[[ -n ${rb_redis_oc} ]] && vstacklet::shell::text::white " - put the kernel's vm.overcommit_memory back to ${rb_redis_oc}, its value before -redis (it is $(sysctl -n vm.overcommit_memory 2>/dev/null) now)"
 	((${#rb_sm_users[@]})) && vstacklet::shell::text::white " - remove the system users smmta and smmsp (and their groups), which the sendmail package added for -sendmail, if removing the package leaves them"
-	grep -q '^mariadbd (' /sys/kernel/security/apparmor/profiles 2>/dev/null && [[ " ${rb_purge[*]} " == *" mariadb-server"* ]] && vstacklet::shell::text::white " - remove the AppArmor profile mariadbd from the kernel, which the MariaDB package loaded, if removing its packages leaves it loaded"
+	p="$(awk '$1 == "mariadbd" || $1 == "/usr/sbin/mysqld" {printf "%s ", $1}' /sys/kernel/security/apparmor/profiles 2>/dev/null)"
+	[[ -n ${p} ]] && vstacklet::shell::text::white " - remove from the kernel each AppArmor profile of a database server (${p% }) that is left loaded with neither its file nor its server once the packages are removed"
 	for p in "${rb_paths[@]}"; do
 		size="$(du -sh -- "${p}" 2>/dev/null | cut -f1)"
 		case "${p}" in
@@ -413,7 +414,7 @@ vstacklet::rollback::plan() {
 ################################################################################
 vstacklet::rollback::restore() {
 	local -x LC_ALL=C DEBIAN_FRONTEND=noninteractive
-	local - p u lg rc=0 left gone port purge_ok=1 out
+	local - p u lg rc=0 left gone port purge_ok=1 out aa_name aa_file aa_bin
 	set -o pipefail
 	local b=/root/vstacklet/baseline s=/etc/apt/.vstacklet-restore
 	local -a apt_opts=(-y -o DPkg::Lock::Timeout=300 -o Dpkg::Options::=--force-confdef -o Dpkg::Options::=--force-confold) missing=()
@@ -630,10 +631,13 @@ vstacklet::rollback::restore() {
 		if [[ -n ${vn_group} ]] && getent group varnish >/dev/null 2>&1 && [[ -z $(getent group varnish | cut -d: -f4) ]]; then
 			if groupdel varnish >/dev/null 2>&1; then vstacklet::shell::text::white " - the group varnish removed"; else rc=1 && vstacklet::shell::text::warning "could not remove the group varnish; remove it with: groupdel varnish"; fi
 		fi
-		# @script-note: -mariadb on Ubuntu 26.04: the MariaDB package loads an AppArmor profile (mariadbd) that its purge removes from /etc/apparmor.d but leaves loaded in the kernel until a reboot, and while it is loaded a later install of the package makes no system tables, so MariaDB cannot start (read on the bench 2026-12-04); with the profile's file and the server gone, the profile is removed from the kernel, as a reboot would
-		if [[ ! -e /etc/apparmor.d/mariadbd && ! -e /usr/sbin/mariadbd && -w /sys/kernel/security/apparmor/.remove ]] && grep -q '^mariadbd (' /sys/kernel/security/apparmor/profiles 2>/dev/null; then
-			if printf '%s' mariadbd >/sys/kernel/security/apparmor/.remove 2>/dev/null; then vstacklet::shell::text::white " - the AppArmor profile mariadbd, which the MariaDB package left loaded, removed from the kernel"; else rc=1 && vstacklet::shell::text::warning "could not remove the AppArmor profile mariadbd from the kernel; until a reboot removes it, MariaDB cannot be installed again"; fi
-		fi
+		# @script-note: -mariadb and -mysql: the database packages load an AppArmor profile (mariadbd on Ubuntu 26.04, /usr/sbin/mysqld from MySQL's packages on Ubuntu 24.04) that their purge removes from /etc/apparmor.d but leaves loaded in the kernel until a reboot; on Ubuntu 26.04, while mariadbd is loaded, a later MariaDB install makes no system tables and cannot start (read on the bench 2026-12-04). A profile left with neither its file nor its server is removed from the kernel, as a reboot would
+		for p in "mariadbd|/etc/apparmor.d/mariadbd|/usr/sbin/mariadbd" "/usr/sbin/mysqld|/etc/apparmor.d/usr.sbin.mysqld|/usr/sbin/mysqld"; do
+			IFS='|' read -r aa_name aa_file aa_bin <<<"${p}"
+			[[ ! -e ${aa_file} && ! -e ${aa_bin} && -w /sys/kernel/security/apparmor/.remove ]] || continue
+			awk -v n="${aa_name}" '$1 == n {f = 1} END {exit !f}' /sys/kernel/security/apparmor/profiles 2>/dev/null || continue
+			if printf '%s' "${aa_name}" >/sys/kernel/security/apparmor/.remove 2>/dev/null; then vstacklet::shell::text::white " - the AppArmor profile ${aa_name}, left loaded with neither its file nor its server, removed from the kernel"; else rc=1 && vstacklet::shell::text::warning "could not remove the AppArmor profile ${aa_name} from the kernel; until a reboot removes it, the database server may not install again"; fi
+		done
 		# @script-note: after the purge, which deletes the user redis on the tested releases and keeps its group
 		if [[ -n ${redis_uid} && $(getent passwd redis | cut -d: -f3) == "${redis_uid}" ]]; then
 			if userdel redis >/dev/null 2>&1; then vstacklet::shell::text::white " - the system user redis removed"; else rc=1 && vstacklet::shell::text::warning "could not remove the system user redis; remove it with: userdel redis"; fi
