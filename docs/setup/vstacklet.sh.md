@@ -27,7 +27,7 @@ vStacklet 4.2 installs and configures the following:
 
 
 
-### vstacklet::gate::refuse()
+### vstacklet::gate::system()
 
 Runs before anything on the server is changed: root, the release and its support dates, the architecture.
 
@@ -37,8 +37,6 @@ Support dates come from the vendors' own pages, read 2026-11-23:
 - PHP:    https://www.php.net/supported-versions.php
 
 A release counts as supported until its free security support ends: for Debian the end of Debian LTS (a Debian project), for Ubuntu the end of standard support. Paid extended support (Freexian ELTS for Debian, Ubuntu ESM) is not counted. A Debian release past its regular security support but inside Debian LTS installs with a notice.
-
-Row: id|version|codename|regular security end|free security end|end as the vendor states it|who supports it until then
 
 ---
 

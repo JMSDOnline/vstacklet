@@ -3,7 +3,7 @@
 
 ---
 
-vStacklet installer module: system. Sourced by setup/vstacklet-server-stack.sh through its loader; defines functions only, nothing runs at load time.
+Root's shell profile, the hostname, the web root and its permissions, the locale, the SSDP block, the firewall, and fail2ban for SSH (and FTPS with -ftp). Sourced by setup/vstacklet-server-stack.sh through its loader; defines functions only, nothing runs at load time.
 
 ---
 
@@ -94,10 +94,9 @@ Blocks an insecure port 1900 that may lead to DDoS masked attacks. Only remove t
 
 ---
 
-### vstacklet::firewall::ssh_ports()
+### vstacklet::firewall::set()
 
-Sets up the firewall for IPv4 and IPv6: inbound traffic is dropped unless it is loopback, a reply to the server's own connections, ICMP, a DHCP reply, or TCP to the SSH, HTTP or HTTPS ports, and with -ftp the FTPS port and its passive ports 40000 to
-40099. The SSH ports are those sshd is configured for (after -ssh), those it listens on and ssh.socket's when active, so a session is not cut off. The rules live in their own chain, vstacklet-input, joined to INPUT only once complete; INPUT's policy stays ACCEPT. Saved to /etc/iptables/rules.v4 and rules.v6, which netfilter-persistent loads at boot. Outbound traffic is not limited.
+Sets up the firewall for IPv4 and IPv6: inbound traffic is dropped unless it is loopback, a reply to the server's own connections, ICMP, a DHCP reply, or TCP to the SSH, HTTP or HTTPS ports, and with -ftp the FTPS port and its passive ports 40000 to 40099. The SSH ports are those sshd is configured for (after -ssh), those it listens on and ssh.socket's when active, so a session is not cut off. The rules live in their own chain, vstacklet-input, joined to INPUT only once complete; INPUT's policy stays ACCEPT. Saved to /etc/iptables/rules.v4 and rules.v6, which netfilter-persistent loads at boot. Outbound traffic is not limited.
 
 *function has no options*
 
@@ -131,7 +130,7 @@ This function sets the locale to en_US.UTF-8 and sets the timezone to UTC. [see 
 
 todo: This function is still a work in progress.
 - [ ] implement arguments to set the locale
-- [ ] implement arguments to set the timezone (or a seperate function)
+- [ ] implement arguments to set the timezone (or a separate function)
 
 *function has no options*
 

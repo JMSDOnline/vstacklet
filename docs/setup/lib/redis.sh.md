@@ -3,7 +3,7 @@
 
 ---
 
-vStacklet installer module: redis. Sourced by setup/vstacklet-server-stack.sh through its loader; defines functions only, nothing runs at load time.
+Redis on the server itself only, with its password in a root-only file (-redis). Sourced by setup/vstacklet-server-stack.sh through its loader; defines functions only, nothing runs at load time.
 
 ---
 

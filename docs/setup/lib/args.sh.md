@@ -3,7 +3,7 @@
 
 ---
 
-vStacklet installer module: args. Sourced by setup/vstacklet-server-stack.sh through its loader; defines functions only, nothing runs at load time.
+Reads and checks the command-line options before anything on the server changes. Sourced by setup/vstacklet-server-stack.sh through its loader; defines functions only, nothing runs at load time.
 
 ---
 
@@ -19,7 +19,58 @@ Process the options and values passed to the script. [see function](https://gith
 
 ![@dev-note: This function is required](https://img.shields.io/badge/%40dev--note-This%20function%20is%20required-blue)
 
-#### options: | Short | Long                       | Description | ----- | -------------------------- | ------------------------------------------ | -h    | --help                     | show help | -V    | --version                  | show version | -e    | --email                    | with -d or -tls: the Let's Encrypt account's contact address (optional); with -sendmail: where mail for root goes (needed) | -ftp  | --ftp                      | an FTPS server (FTP with TLS required), one login kept to the web root; needs -nginx and -ftpU | -ftpP | --ftp_port                 | the FTPS port (default 21) | -ftpU | --ftp_user                 | the FTPS login's name (not a server account) | -ftpPw | --ftp_password            | a file holding the login's password (owned by root, mode 600 or 400) | -ssh  | --ssh_port                 | port to use for the SSH server | -http | --http_port                | port to use for the HTTP server | -https| --https_port               | port to use for the HTTPS server | -ioncube | --ioncube               | the ionCube Loader for the chosen PHP (FPM and CLI), from ionCube's download checked against a pinned SHA-256 | -hn   | --hostname                 | hostname to use for the server | -d    | --domain                   | the site's name, and a Let's Encrypt certificate for it | -php  | --php                      | PHP version to install (8.3, 8.4, 8.5; default 8.4) | -hhvm | --hhvm                     | refused: HHVM is no longer supported | -nginx| --nginx                    | install Nginx | -varnish | --varnish               | Varnish 9.1 LTS between nginx and the site, on this server only (127.0.0.1); needs -nginx | -varnishP | --varnish_port         | Varnish's port on the loopback address (1024 to 65535; default 6081) | -mariadb | --mariadb               | install MariaDB | -mariadbP | --mariadb_port         | port to use for the MariaDB server | -mariadbU | --mariadb_user         | user to use for the MariaDB server<br>Avoid using 'root' as the username | -mariadbPw | --mariadb_password    | a file holding that account's password (owned by root, mode 600 or 400) | -mysql | --mysql                   | install MySQL 8.4 LTS from MySQL's own signed repository | -mysqlP | --mysql_port             | port to use for the MySQL server | -mysqlU | --mysql_user             | the MySQL admin account to create<br>Avoid using 'root' as the username | -mysqlPw | --mysql_password        | a file holding that account's password (owned by root, mode 600 or 400) | -postgre | --postgresql             | PostgreSQL 18 from PostgreSQL's own repository, on this server only (127.0.0.1 and ::1; port 5432); postgres through the socket only | -postgreP | --postgresql_port       | PostgreSQL's port on the loopback address (1024 to 65535; default 5432) | -postgreU | --postgresql_user       | a PostgreSQL admin role (superuser) to create, signing in with a password, over 127.0.0.1 or the socket | -postgrePw | --postgresql_password  | a file holding that role's password (owned by root, mode 600 or 400) | -pma | --phpmyadmin                | phpMyAdmin on this server only (127.0.0.1:8306, through an SSH tunnel); needs -nginx and -mariadb or -mysql | -csf | --csf                       | refused: CSF is no longer supported | -csfCf | --csf_cloudflare          | refused: CSF is no longer supported | -redis | --redis                   | Redis on this server only (127.0.0.1, and ::1 where the server has IPv6; port 6379), with a password, and PHP's redis extension | -redisP | --redis_port             | Redis's port on the loopback address (1024 to 65535; default 6379) | -redisPw | --redis_password        | a file holding Redis's password (owned by root, mode 600 or 400); left out, one is generated | -sendmail | --sendmail              | sendmail on this server only (127.0.0.1, ports 25 and 587); needs -e and a fully qualified hostname | -sendmailP | --sendmail_port        | sendmail's submission port on 127.0.0.1 (default 587) | --dns | --dns_provider             | cloudflare: validate through Cloudflare's DNS (API token read without echo) | --dns-proxied |                    | with --dns cloudflare: records vStacklet creates are proxied | --tls-staging |                    | a test certificate from Let's Encrypt's staging CA | -tls  | --tls                      | on a finished install: a certificate for the installed site | --tls-token |                      | on a finished install: replace the Cloudflare token acme.sh renews with | --tls-update |                     | on a finished install: install the acme.sh release this vStacklet pins | -wr | --web_root				   | web root to use for the server | -wp | --wordpress				   | install WordPress | -r | --reboot					   | reboot the server after installation | --rollback						   | undo an install: restore the state recorded before its first change | --check_update					   | check the installed branch for a newer 4.x release
+#### options:
+| Short | Long                       | Description
+| ----- | -------------------------- | ------------------------------------------
+| -h    | --help                     | show help
+| -V    | --version                  | show version
+| -e    | --email                    | with -d or -tls: the Let's Encrypt account's contact address (optional); with -sendmail: where mail for root goes (needed)
+| -ftp  | --ftp                      | an FTPS server (FTP with TLS required), one login kept to the web root; needs -nginx and -ftpU
+| -ftpP | --ftp_port                 | the FTPS port (default 21)
+| -ftpU | --ftp_user                 | the FTPS login's name (not a server account)
+| -ftpPw | --ftp_password            | a file holding the login's password (owned by root, mode 600 or 400)
+| -ssh  | --ssh_port                 | port to use for the SSH server
+| -http | --http_port                | port to use for the HTTP server
+| -https| --https_port               | port to use for the HTTPS server
+| -ioncube | --ioncube               | the ionCube Loader for the chosen PHP (FPM and CLI), from ionCube's download checked against a pinned SHA-256
+| -hn   | --hostname                 | hostname to use for the server
+| -d    | --domain                   | the site's name, and a Let's Encrypt certificate for it
+| -php  | --php                      | PHP version to install (8.3, 8.4, 8.5; default 8.4)
+| -hhvm | --hhvm                     | refused: HHVM is no longer supported
+| -nginx| --nginx                    | install Nginx
+| -varnish | --varnish               | Varnish 9.1 LTS between nginx and the site, on this server only (127.0.0.1); needs -nginx
+| -varnishP | --varnish_port         | Varnish's port on the loopback address (1024 to 65535; default 6081)
+| -mariadb | --mariadb               | install MariaDB
+| -mariadbP | --mariadb_port         | port to use for the MariaDB server
+| -mariadbU | --mariadb_user         | user to use for the MariaDB server<br>Avoid using 'root' as the username
+| -mariadbPw | --mariadb_password    | a file holding that account's password (owned by root, mode 600 or 400)
+| -mysql | --mysql                   | install MySQL 8.4 LTS from MySQL's own signed repository
+| -mysqlP | --mysql_port             | port to use for the MySQL server
+| -mysqlU | --mysql_user             | the MySQL admin account to create<br>Avoid using 'root' as the username
+| -mysqlPw | --mysql_password        | a file holding that account's password (owned by root, mode 600 or 400)
+| -postgre | --postgresql             | PostgreSQL 18 from PostgreSQL's own repository, on this server only (127.0.0.1 and ::1; port 5432); postgres through the socket only
+| -postgreP | --postgresql_port       | PostgreSQL's port on the loopback address (1024 to 65535; default 5432)
+| -postgreU | --postgresql_user       | a PostgreSQL admin role (superuser) to create, signing in with a password, over 127.0.0.1 or the socket
+| -postgrePw | --postgresql_password  | a file holding that role's password (owned by root, mode 600 or 400)
+| -pma | --phpmyadmin                | phpMyAdmin on this server only (127.0.0.1:8306, through an SSH tunnel); needs -nginx and -mariadb or -mysql
+| -csf | --csf                       | refused: CSF is no longer supported
+| -csfCf | --csf_cloudflare          | refused: CSF is no longer supported
+| -redis | --redis                   | Redis on this server only (127.0.0.1, and ::1 where the server has IPv6; port 6379), with a password, and PHP's redis extension
+| -redisP | --redis_port             | Redis's port on the loopback address (1024 to 65535; default 6379)
+| -redisPw | --redis_password        | a file holding Redis's password (owned by root, mode 600 or 400); left out, one is generated
+| -sendmail | --sendmail              | sendmail on this server only (127.0.0.1, ports 25 and 587); needs -e and a fully qualified hostname
+| -sendmailP | --sendmail_port        | sendmail's submission port on 127.0.0.1 (default 587)
+| --dns | --dns_provider             | cloudflare: validate through Cloudflare's DNS (API token read without echo)
+| --dns-proxied |                    | with --dns cloudflare: records vStacklet creates are proxied
+| --tls-staging |                    | a test certificate from Let's Encrypt's staging CA
+| -tls  | --tls                      | on a finished install: a certificate for the installed site
+| --tls-token |                      | on a finished install: replace the Cloudflare token acme.sh renews with
+| --tls-update |                     | on a finished install: install the acme.sh release this vStacklet pins
+| -wr | --web_root				   | web root to use for the server
+| -wp | --wordpress				   | install WordPress
+| -r | --reboot					   | reboot the server after installation
+| --rollback						   | undo an install: restore the state recorded before its first change
+| --check_update					   | check the installed branch for a newer 4.x release
 
 #### examples:
 

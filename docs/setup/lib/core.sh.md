@@ -3,20 +3,11 @@
 
 ---
 
-vStacklet installer module: core. Sourced by setup/vstacklet-server-stack.sh through its loader; defines functions only, nothing runs at load time.
+The run's log, its error display, the progress spinner and the one EXIT trap. Sourced by setup/vstacklet-server-stack.sh through its loader; defines functions only, nothing runs at load time.
 
 ---
 
 
-
-### vs::stat::progress()
-
-
----
-
-vStacklet installer module: core. Sourced by setup/vstacklet-server-stack.sh through its loader; defines functions only, nothing runs at load time.
-
----
 
 ### vstacklet::log::check()
 

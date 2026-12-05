@@ -3,7 +3,7 @@
 
 ---
 
-vStacklet installer module: phpmyadmin. Sourced by setup/vstacklet-server-stack.sh through its loader; defines functions only, nothing runs at load time.
+phpMyAdmin from its checked release, on the server itself only (-pma). Sourced by setup/vstacklet-server-stack.sh through its loader; defines functions only, nothing runs at load time.
 
 ---
 

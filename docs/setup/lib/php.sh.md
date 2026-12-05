@@ -3,7 +3,7 @@
 
 ---
 
-vStacklet installer module: php. Sourced by setup/vstacklet-server-stack.sh through its loader; defines functions only, nothing runs at load time.
+PHP's settings for the chosen version (FPM and CLI), and the ionCube Loader checked against its pinned SHA-256 (-ioncube). Sourced by setup/vstacklet-server-stack.sh through its loader; defines functions only, nothing runs at load time.
 
 ---
 

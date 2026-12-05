@@ -3,7 +3,7 @@
 
 ---
 
-vStacklet installer module: varnish. Sourced by setup/vstacklet-server-stack.sh through its loader; defines functions only, nothing runs at load time.
+Varnish 9.1 LTS from the vendor's repository between Nginx and the site, on the server itself only (-varnish). Sourced by setup/vstacklet-server-stack.sh through its loader; defines functions only, nothing runs at load time.
 
 ---
 

@@ -3,7 +3,7 @@
 
 ---
 
-vStacklet installer module: mail. Sourced by setup/vstacklet-server-stack.sh through its loader; defines functions only, nothing runs at load time.
+sendmail on the server itself only (-sendmail). Sourced by setup/vstacklet-server-stack.sh through its loader; defines functions only, nothing runs at load time.
 
 ---
 

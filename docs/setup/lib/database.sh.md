@@ -3,7 +3,7 @@
 
 ---
 
-vStacklet installer module: database. Sourced by setup/vstacklet-server-stack.sh through its loader; defines functions only, nothing runs at load time.
+MariaDB from the release's archive (-mariadb), MySQL 8.4 LTS from its signed repository (-mysql) and PostgreSQL 18 from its own repository (-postgre). Sourced by setup/vstacklet-server-stack.sh through its loader; defines functions only, nothing runs at load time.
 
 ---
 

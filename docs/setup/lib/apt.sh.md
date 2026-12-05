@@ -3,7 +3,7 @@
 
 ---
 
-vStacklet installer module: apt. Sourced by setup/vstacklet-server-stack.sh through its loader; defines functions only, nothing runs at load time.
+Package sources and the vendor keys vStacklet pins by fingerprint (with their expiry checks), the package plan and its install, and vstacklet --refresh-keys. Sourced by setup/vstacklet-server-stack.sh through its loader; defines functions only, nothing runs at load time.
 
 ---
 

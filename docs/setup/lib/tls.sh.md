@@ -3,7 +3,7 @@
 
 ---
 
-vStacklet installer module: tls. Sourced by setup/vstacklet-server-stack.sh through its loader; defines functions only, nothing runs at load time.
+Let's Encrypt certificates through a pinned acme.sh (-d, -tls, --dns cloudflare). Sourced by setup/vstacklet-server-stack.sh through its loader; defines functions only, nothing runs at load time.
 
 ---
 
@@ -21,7 +21,7 @@ notes:
 
 ### vstacklet::tls::first()
 
-The TLS commands on a finished install, each only with its own options, after the release gates and before the install's own option reader; none returns. `vstacklet -tls` gets the site vStacklet installed its Let's Encrypt certificate (Jason's answer 8: the only way to re-run an install step), with -d (must name that site), -e, --dns cloudflare, --dns-proxied and --tls-staging. `vstacklet --tls-token` replaces the Cloudflare API token acme.sh renews with. `vstacklet --tls-update` installs the acme.sh release this vStacklet pins over the one on the server.
+The TLS commands on a finished install, each only with its own options, after the release gates and before the install's own option reader; none returns. `vstacklet -tls` gets the site vStacklet installed its Let's Encrypt certificate (the only way to re-run an install step), with -d (must name that site), -e, --dns cloudflare, --dns-proxied and --tls-staging. `vstacklet --tls-token` replaces the Cloudflare API token acme.sh renews with. `vstacklet --tls-update` installs the acme.sh release this vStacklet pins over the one on the server.
 
 notes:
 - the usual order when moving a site: install, test through a hosts entry, point DNS at the server, then `vstacklet -tls`
