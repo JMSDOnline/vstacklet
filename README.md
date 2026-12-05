@@ -58,6 +58,7 @@ Nginx and PHP-FPM serve everything, set up to work together with MariaDB or MySQ
 
 - **Firewall for IPv4 and IPv6**, on by the end of the install: inbound traffic is dropped except SSH, HTTP and HTTPS (and, with `-ftp`, the FTPS port and ports 40000 to 40099).
 - **fail2ban for SSH**, and for FTPS with `-ftp`: an address with repeated failed logins is refused for 10 minutes.
+- **Your SSH login settings stay as your server had them**: vStacklet does not turn off password or root logins; fail2ban slows guessing, and logging in with an SSH key and turning password logins off is still the stronger setup.
 - **No FTP unless you ask**: SFTP comes with SSH; `-ftp` adds an FTPS server that requires TLS for every login and transfer, with one login kept to your web root ([how](#working-with-your-server-back-to-top)).
 - **No mail server unless you ask**: `-sendmail` adds sendmail on the server itself only, so the server can send its own mail and nothing outside can send through it ([how](#working-with-your-server-back-to-top)).
 - **Redis when you ask for it**: `-redis` adds Redis on the server itself only, with a password every client gives, and PHP's redis extension, for a site's object cache ([how](#working-with-your-server-back-to-top)).
@@ -81,7 +82,7 @@ Nginx and PHP-FPM serve everything, set up to work together with MariaDB or MySQ
 WordPress runs on 38.2% of all websites, 57.2% of those whose CMS is known ([W3Techs](https://w3techs.com/technologies/details/cm-wordpress), December 2026), so vStacklet treats it as a first-class option.
 
 - **One flag**: `-wp` installs WordPress in your web root with its own database and user (a new account: the prompt refuses a name that already exists), and asks for the site name, admin user and database details.
-- **Checked and hardened**: WordPress is checked against wordpress.org's published checksum and wp-cli against its published SHA-512; `wp-config.php` is readable by PHP only, no PHP runs from uploads folders, and `xmlrpc.php` is blocked ([how to allow it](#working-with-your-server-back-to-top)).
+- **Checked and hardened**: WordPress is checked against wordpress.org's published checksum and wp-cli against its published SHA-512; `wp-config.php` is readable only by `www-data`, the account Nginx and PHP-FPM run as, and by root; no PHP runs from uploads folders, and `xmlrpc.php` is blocked ([how to allow it](#working-with-your-server-back-to-top)).
 - **Tested**: the test installs ran WordPress on MariaDB and on MySQL on every supported release.
 
 Ready? [Getting Started](#getting-started-back-to-top) takes two commands. How each part works, and how to change it, is in [Working with your server](#working-with-your-server-back-to-top).
@@ -354,7 +355,7 @@ With `-ssh`, the installer sets the `Port` line in `/etc/ssh/sshd_config` and re
 <details>
 <summary><b>WordPress hardening and XML-RPC</b></summary>
 
-With `-wp`, `wp-config.php` (it holds the database password) is set to mode 600, readable by the PHP-FPM user (`www-data`) only, and stays so whenever vStacklet adjusts the web root's permissions. Nginx refuses PHP files in uploads folders and blocks `xmlrpc.php`. Jetpack and other apps or tools that publish over XML-RPC need it: to allow it, remove the `xmlrpc.php` block from `/etc/nginx/restrictions.conf` and reload Nginx.
+With `-wp`, `wp-config.php` (it holds the database password) is set to mode 600, owned by `www-data`, the account both Nginx and PHP-FPM run as, and stays so whenever vStacklet adjusts the web root's permissions. Nginx refuses PHP files in uploads folders and blocks `xmlrpc.php`. Jetpack and other apps or tools that publish over XML-RPC need it: to allow it, remove the `xmlrpc.php` block from `/etc/nginx/restrictions.conf` and reload Nginx. vStacklet then puts no rate limit or fail2ban jail in front of `xmlrpc.php` or `wp-login.php`, so add your own if you reopen it.
 
 </details>
 
