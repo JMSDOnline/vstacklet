@@ -1,0 +1,34 @@
+name: Feature request
+description: Suggest an option, a component or a change to what vStacklet sets up.
+labels: ["enhancement"]
+body:
+  - type: markdown
+    attributes:
+      value: "Thanks for the idea. vStacklet is a LEMP installer for fresh Debian and Ubuntu servers, hardened by default; a suggestion that keeps it that way is the easiest to take."
+  - type: textarea
+    id: need
+    attributes:
+      label: What you need
+      description: The problem you want solved on your server, and how you handle it today.
+    validations:
+      required: true
+  - type: textarea
+    id: idea
+    attributes:
+      label: What you suggest
+      description: The option or change you have in mind, and how it would behave by default.
+    validations:
+      required: true
+  - type: textarea
+    id: security
+    attributes:
+      label: Anything it opens up
+      description: Ports, accounts, packages from outside the release's archive, or anything else that a hardened server would need to weigh.
+  - type: dropdown
+    id: help
+    attributes:
+      label: Would you open a pull request for it?
+      options:
+        - "Yes"
+        - "Maybe, with some help"
+        - "No"

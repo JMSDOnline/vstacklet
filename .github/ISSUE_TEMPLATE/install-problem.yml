@@ -1,0 +1,70 @@
+name: Install problem
+description: The install, the bootstrap or a rollback stopped, failed or left the server in a bad state.
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: "Thanks for reporting it. Never paste a password, token or key: the log can hold the site's name and your options, so read it before you paste it. A security problem goes in a private report instead (see SECURITY.md)."
+  - type: input
+    id: version
+    attributes:
+      label: vStacklet version
+      description: "The output of `vstacklet -V`, or the branch you installed from if the command is not there."
+    validations:
+      required: true
+  - type: dropdown
+    id: release
+    attributes:
+      label: Release
+      options:
+        - Debian 12 (bookworm)
+        - Debian 13 (trixie)
+        - Ubuntu 24.04 (noble)
+        - Ubuntu 26.04 (resolute)
+        - Another release
+    validations:
+      required: true
+  - type: dropdown
+    id: arch
+    attributes:
+      label: Architecture
+      options:
+        - amd64
+        - arm64
+    validations:
+      required: true
+  - type: dropdown
+    id: fresh
+    attributes:
+      label: Was it a fresh server?
+      description: vStacklet installs on fresh servers only.
+      options:
+        - "Yes, a fresh install of the release"
+        - "No, it already ran other software"
+    validations:
+      required: true
+  - type: input
+    id: command
+    attributes:
+      label: The command you ran
+      description: "For example: vstacklet -nginx -php 8.4 -mariadb -wp. Leave out any password; the password options take file paths."
+    validations:
+      required: true
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened
+      description: The last lines vStacklet printed, the error it named, and what you expected instead.
+    validations:
+      required: true
+  - type: textarea
+    id: log
+    attributes:
+      label: The log
+      description: "The run's log is in /var/log/vstacklet/ (the error names the file). Paste the lines around the error, after checking them for anything private."
+      render: text
+  - type: textarea
+    id: rollback
+    attributes:
+      label: Did you run vstacklet --rollback?
+      description: If you did, paste its closing line (the one that counts the differences from the record).

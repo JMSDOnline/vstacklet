@@ -1,0 +1,8 @@
+blank_issues_enabled: false
+contact_links:
+  - name: Report a security problem
+    url: https://github.com/JMSDOnline/vstacklet/security/advisories/new
+    about: Report a vulnerability privately; only the maintainer sees it. Please do not open a public issue for it.
+  - name: A question about using vStacklet
+    url: https://github.com/JMSDOnline/vstacklet/blob/main/README.md#faq-back-to-top
+    about: Many questions are answered in the README's F.A.Q. and its Working with your server section. If yours is not, open a feature request or bug report with the details.

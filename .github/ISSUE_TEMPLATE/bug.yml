@@ -1,0 +1,44 @@
+name: Bug report
+description: Something on a server vStacklet set up does not work as the README says it should.
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: "Thanks for reporting it. If the install or a rollback itself failed, use the install problem form instead. Never paste a password, token or key. A security problem goes in a private report instead (see SECURITY.md)."
+  - type: input
+    id: version
+    attributes:
+      label: vStacklet version
+      description: "The output of `vstacklet -V`."
+    validations:
+      required: true
+  - type: dropdown
+    id: release
+    attributes:
+      label: Release
+      options:
+        - Debian 12 (bookworm)
+        - Debian 13 (trixie)
+        - Ubuntu 24.04 (noble)
+        - Ubuntu 26.04 (resolute)
+    validations:
+      required: true
+  - type: input
+    id: options
+    attributes:
+      label: The options the server was installed with
+      description: "For example: -nginx -php 8.4 -mariadb -varnish -wp. Leave out any password."
+    validations:
+      required: true
+  - type: textarea
+    id: what
+    attributes:
+      label: What happens
+      description: What you did, what you expected, and what happened instead.
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to see it again
+      description: The commands or requests that show the problem, if you know them.
