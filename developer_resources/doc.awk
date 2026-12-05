@@ -146,6 +146,7 @@ in_brief {
     in_description = 1
     in_example = 0
     desc_par = 1
+    desc_fence = 0
 
     reset()
 
@@ -165,7 +166,14 @@ in_description {
         sub(/^[[:space:]]*#$/, "")
 
         # a wrapped description is one paragraph in the page: its lines are joined; a lone # starts a new paragraph and a list item its own line
-        if ($0 == "") {
+        if ($0 ~ /^[[:space:]]*```/ || desc_fence) {
+            # a code fence and the lines inside it keep their own lines
+            if ($0 ~ /^[[:space:]]*```/) {
+                desc_fence = !desc_fence
+            }
+            content_desc = content_desc "\n" $0
+            desc_par = !desc_fence
+        } else if ($0 == "") {
             content_desc = content_desc "\n"
             desc_par = 1
         } else if (desc_par || $0 ~ /^[[:space:]]*([-*]|[0-9]+\.) /) {
