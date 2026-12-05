@@ -11,7 +11,7 @@
 - Releases: <!-- Debian 12, Debian 13, Ubuntu 24.04, Ubuntu 26.04; amd64 or arm64 -->
 - PHP version and options used: <!-- for example: -nginx -php 8.4 -mariadb -wp -->
 - What I checked after the install:
-- `vstacklet --rollback` afterwards: <!-- paste the rollback's line that starts "differences from the record"; it should count none -->
+- `vstacklet --rollback` afterwards: <!-- paste the rollback's line that starts "differences from the record" and its last line, which should read "Server rolled back to its recorded state." -->
 
 ## Checklist
 
