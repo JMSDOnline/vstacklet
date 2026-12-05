@@ -1,10 +1,33 @@
 #!/usr/bin/env bash
-# vStacklet installer module: environment. Sourced by setup/vstacklet-server-stack.sh through its loader; defines functions only, nothing runs at load time.
+##################################################################################
+# <START METADATA>
+# @file_name: environment.sh
+# @version: 4.2.0
+# @description: Sets up the run's environment and stores the options it was given.
+#
+# @project_name: vstacklet
+#
+# @path: setup/lib/environment.sh
+#
+# @brief: vStacklet installer module: environment. Sourced by setup/vstacklet-server-stack.sh through its loader; defines functions only, nothing runs at load time.
+#
+# @save_tasks:
+#  automated_versioning: false
+#  automated_documentation: true
+#
+# @author: Jason Matthews (JMSolo)
+# @author_contact: https://github.com/JMSDOnline/vstacklet
+#
+# @license: MIT License (Included in LICENSE)
+# Copyright (C) 2016-2026, Jason Matthews
+# All rights reserved.
+# <END METADATA>
+##################################################################################
 # shellcheck shell=bash disable=1091,2034,2068,2119,2154,2249,2312,2317
 
 ##################################################################################
 # @name: vstacklet::environment::init (1)
-# @description: Setup the environment and set variables. [see function](https://github.com/JMSDOnline/vstacklet/blob/main/setup/vstacklet-server-stack.sh#L184-L205)
+# @description: Setup the environment and set variables. [see function](https://github.com/JMSDOnline/vstacklet/blob/main/setup/lib/environment.sh)
 #
 # ![@dev-note: This function is required](https://img.shields.io/badge/%40dev--note-This%20function%20is%20required-blue)
 # @break
@@ -36,7 +59,7 @@ vstacklet::environment::init() {
 
 ##################################################################################
 # @name: vstacklet::environment::store_flags_args (3.a)
-# @description: Store the flags and arguments to a file for rollback if needed.  [see function](https://github.com/JMSDOnline/vstacklet/blob/main/setup/vstacklet-server-stack.sh#L517-L535)
+# @description: Store the flags and arguments to a file for rollback if needed.  [see function](https://github.com/JMSDOnline/vstacklet/blob/main/setup/lib/environment.sh)
 #
 # @param: command_string
 #
@@ -66,7 +89,7 @@ vstacklet::environment::store_flags_args() {
 
 ##################################################################################
 # @name: vstacklet::environment::functions (2)
-# @description: Stage various functions for the setup environment. [see function](https://github.com/JMSDOnline/vstacklet/blob/main/setup/vstacklet-server-stack.sh#L544-L727)
+# @description: Stage various functions for the setup environment. [see function](https://github.com/JMSDOnline/vstacklet/blob/main/setup/lib/environment.sh)
 #
 # ![@dev-note: This function is required](https://img.shields.io/badge/%40dev--note-This%20function%20is%20required-blue)
 # @break

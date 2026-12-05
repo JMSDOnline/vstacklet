@@ -14,6 +14,7 @@
 # - Documentation is available at: [/docs/](https://github.com/JMSDOnline/vstacklet/tree/main/docs)
 #   - :book: [vStacklet Documentation](https://github.com/JMSDOnline/vstacklet/blob/main/docs/setup/vstacklet.sh.md)
 #   - :book: [vStacklet Server Stack Documentation](https://github.com/JMSDOnline/vstacklet/blob/main/docs/setup/vstacklet-server-stack.sh.md)
+#   - :book: [vStacklet Module Documentation](https://github.com/JMSDOnline/vstacklet/tree/main/docs/setup/lib)
 #
 # vStacklet 4.2 installs and configures the following:
 # - Nginx from nginx.org (HTTP server)
@@ -122,7 +123,7 @@ vstacklet::gate::interim() {
 
 ##################################################################################
 # @name: vstacklet::environment::checkroot (1)
-# @description: Check if the user is root. [see function](https://github.com/JMSDOnline/vstacklet/blob/main/setup/vstacklet.sh#L122-L127)
+# @description: Check if the user is root. [see function](https://github.com/JMSDOnline/vstacklet/blob/main/setup/vstacklet.sh)
 # @break
 ##################################################################################
 vstacklet::environment::checkroot() {
@@ -134,7 +135,7 @@ vstacklet::environment::checkroot() {
 
 ##################################################################################
 # @name: vstacklet::environment::functions (2)
-# @description: Stage various functions for the setup environment. [see function](https://github.com/JMSDOnline/vstacklet/blob/main/setup/vstacklet.sh#L136-L290)
+# @description: Stage various functions for the setup environment. [see function](https://github.com/JMSDOnline/vstacklet/blob/main/setup/vstacklet.sh)
 #
 # ![@dev-note: This function is required](https://img.shields.io/badge/%40dev--note-This%20function%20is%20required-blue)
 # @break
@@ -299,7 +300,7 @@ vstacklet::environment::functions() {
 
 ##################################################################################
 # @name: vstacklet::setup::variables (3)
-# @description: Set the variables for the setup. [see function](https://github.com/JMSDOnline/vstacklet/blob/main/setup/vstacklet.sh#L299-L352)
+# @description: Set the variables for the setup. [see function](https://github.com/JMSDOnline/vstacklet/blob/main/setup/vstacklet.sh)
 #
 # notes: this script function is responsible for setting the variables for the setup.
 # @break
@@ -587,7 +588,7 @@ vstacklet::setup::pre_record_after() {
 
 ################################################################################
 # @name: vstacklet::setup::download() (4)
-# @description: Setup the environment and download vStacklet. [see function](https://github.com/JMSDOnline/vstacklet/blob/main/setup/vstacklet.sh#L571-L674)
+# @description: Setup the environment and download vStacklet. [see function](https://github.com/JMSDOnline/vstacklet/blob/main/setup/vstacklet.sh)
 #
 # notes:
 # - This script function is responsible for downloading vStacklet from GitHub and setting up the environment for the installation.
@@ -714,7 +715,7 @@ vstacklet::setup::download() {
 
 ##################################################################################
 # @name: vstacklet::setup::help()
-# @description: Display the help menu for the setup script. [see function](https://github.com/JMSDOnline/vstacklet/blob/main/setup/vstacklet.sh#L681-L698)
+# @description: Display the help menu for the setup script. [see function](https://github.com/JMSDOnline/vstacklet/blob/main/setup/vstacklet.sh)
 # @break
 ##################################################################################
 vstacklet::setup::help() {
@@ -738,7 +739,7 @@ EOF
 
 ##################################################################################
 # @name: vstacklet::setup::version()
-# @description: Display the version of vStacklet. [see function](https://github.com/JMSDOnline/vstacklet/blob/main/setup/vstacklet.sh#L705-L715)
+# @description: Display the version of vStacklet. [see function](https://github.com/JMSDOnline/vstacklet/blob/main/setup/vstacklet.sh)
 # @break
 ##################################################################################
 vstacklet::version::display() {

@@ -1,11 +1,34 @@
 #!/usr/bin/env bash
-# vStacklet installer module: wordpress. Sourced by setup/vstacklet-server-stack.sh through its loader; defines functions only, nothing runs at load time.
+##################################################################################
+# <START METADATA>
+# @file_name: wordpress.sh
+# @version: 4.2.0
+# @description: WordPress, checked against wordpress.org's checksum, with its own database and user (-wp).
+#
+# @project_name: vstacklet
+#
+# @path: setup/lib/wordpress.sh
+#
+# @brief: vStacklet installer module: wordpress. Sourced by setup/vstacklet-server-stack.sh through its loader; defines functions only, nothing runs at load time.
+#
+# @save_tasks:
+#  automated_versioning: false
+#  automated_documentation: true
+#
+# @author: Jason Matthews (JMSolo)
+# @author_contact: https://github.com/JMSDOnline/vstacklet
+#
+# @license: MIT License (Included in LICENSE)
+# Copyright (C) 2016-2026, Jason Matthews
+# All rights reserved.
+# <END METADATA>
+##################################################################################
 # shellcheck shell=bash disable=1091,2034,2068,2119,2154,2249,2312,2317
 
 ##################################################################################
 # @name: vstacklet::wordpress::install (36)
 # @description: Install WordPress. This will also configure WordPress to use
-# the database that was created during the installation process. [see function](https://github.com/JMSDOnline/vstacklet/blob/main/setup/vstacklet-server-stack.sh#L2921-L3127)
+# the database that was created during the installation process. [see function](https://github.com/JMSDOnline/vstacklet/blob/main/setup/lib/wordpress.sh)
 #
 # notes:
 # - this function is only called under the following conditions:

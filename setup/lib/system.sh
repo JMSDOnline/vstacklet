@@ -1,10 +1,33 @@
 #!/usr/bin/env bash
-# vStacklet installer module: system. Sourced by setup/vstacklet-server-stack.sh through its loader; defines functions only, nothing runs at load time.
+##################################################################################
+# <START METADATA>
+# @file_name: system.sh
+# @version: 4.2.0
+# @description: The hostname, the web root and its permissions, the locale, the firewall and fail2ban for SSH.
+#
+# @project_name: vstacklet
+#
+# @path: setup/lib/system.sh
+#
+# @brief: vStacklet installer module: system. Sourced by setup/vstacklet-server-stack.sh through its loader; defines functions only, nothing runs at load time.
+#
+# @save_tasks:
+#  automated_versioning: false
+#  automated_documentation: true
+#
+# @author: Jason Matthews (JMSolo)
+# @author_contact: https://github.com/JMSDOnline/vstacklet
+#
+# @license: MIT License (Included in LICENSE)
+# Copyright (C) 2016-2026, Jason Matthews
+# All rights reserved.
+# <END METADATA>
+##################################################################################
 # shellcheck shell=bash disable=1091,2034,2068,2119,2154,2249,2312,2317
 
 ##################################################################################
 # @name: vstacklet::bashrc::set (14)
-# @description: Set ~/.bashrc and ~/.profile for vstacklet. [see function](https://github.com/JMSDOnline/vstacklet/blob/main/setup/vstacklet-server-stack.sh#L1023-L1031)
+# @description: Set ~/.bashrc and ~/.profile for vstacklet. [see function](https://github.com/JMSDOnline/vstacklet/blob/main/setup/lib/system.sh)
 #
 # ![@dev-note: This function is required](https://img.shields.io/badge/%40dev--note-This%20function%20is%20required-blue)
 # @nooptions
@@ -23,7 +46,7 @@ vstacklet::bashrc::set() {
 
 ##################################################################################
 # @name: vstacklet::hostname::set (15)
-# @description: Set system hostname. [see function](https://github.com/JMSDOnline/vstacklet/blob/main/setup/vstacklet-server-stack.sh#L1052-L1066)
+# @description: Set system hostname. [see function](https://github.com/JMSDOnline/vstacklet/blob/main/setup/lib/system.sh)
 #
 # notes:
 # - hostname must be a valid hostname.
@@ -55,7 +78,7 @@ vstacklet::hostname::set() {
 
 ##################################################################################
 # @name: vstacklet::webroot::set (16)
-# @description: Set main web root directory. [see function](https://github.com/JMSDOnline/vstacklet/blob/main/setup/vstacklet-server-stack.sh#L1088-L1095)
+# @description: Set main web root directory. [see function](https://github.com/JMSDOnline/vstacklet/blob/main/setup/lib/system.sh)
 #
 # notes:
 # - if the directory already exists, it will be used.
@@ -86,7 +109,7 @@ vstacklet::webroot::set() {
 # @name: vstacklet::block::ssdp (19)
 # @description: Blocks an insecure port 1900 that may lead to
 # DDoS masked attacks. Only remove this function if you absolutely
-# need port 1900. In most cases, this is a junk port. [see function](https://github.com/JMSDOnline/vstacklet/blob/main/setup/vstacklet-server-stack.sh#L1154-L1159)
+# need port 1900. In most cases, this is a junk port. [see function](https://github.com/JMSDOnline/vstacklet/blob/main/setup/lib/system.sh)
 # @noargs
 # @nooptions
 # @return_code: 11 - failed to block SSDP port.
@@ -222,7 +245,7 @@ vstacklet::fail2ban::set() {
 ##################################################################################
 # @name: vstacklet::locale::set (22)
 # @description: This function sets the locale to en_US.UTF-8
-# and sets the timezone to UTC. [see function](https://github.com/JMSDOnline/vstacklet/blob/main/setup/vstacklet-server-stack.sh#L1381-L1401)
+# and sets the timezone to UTC. [see function](https://github.com/JMSDOnline/vstacklet/blob/main/setup/lib/system.sh)
 #
 # ![@dev-note: This function is required](https://img.shields.io/badge/%40dev--note-This%20function%20is%20required-blue)
 #
@@ -249,7 +272,7 @@ vstacklet::locale::set() {
 
 ##################################################################################
 # @name: vstacklet::permissions::adjust (27)
-# @description: Adjust permissions for the web root. [see function](https://github.com/JMSDOnline/vstacklet/blob/main/setup/vstacklet-server-stack.sh#L1833-L1841)
+# @description: Adjust permissions for the web root. [see function](https://github.com/JMSDOnline/vstacklet/blob/main/setup/lib/system.sh)
 #
 # notes:
 # - Permissions are adjusted based the following variables:

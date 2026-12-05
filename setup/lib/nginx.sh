@@ -1,10 +1,33 @@
 #!/usr/bin/env bash
-# vStacklet installer module: nginx. Sourced by setup/vstacklet-server-stack.sh through its loader; defines functions only, nothing runs at load time.
+##################################################################################
+# <START METADATA>
+# @file_name: nginx.sh
+# @version: 4.2.0
+# @description: Nginx from nginx.org, and Cloudflare's published address ranges for the real visitor address.
+#
+# @project_name: vstacklet
+#
+# @path: setup/lib/nginx.sh
+#
+# @brief: vStacklet installer module: nginx. Sourced by setup/vstacklet-server-stack.sh through its loader; defines functions only, nothing runs at load time.
+#
+# @save_tasks:
+#  automated_versioning: false
+#  automated_documentation: true
+#
+# @author: Jason Matthews (JMSolo)
+# @author_contact: https://github.com/JMSDOnline/vstacklet
+#
+# @license: MIT License (Included in LICENSE)
+# Copyright (C) 2016-2026, Jason Matthews
+# All rights reserved.
+# <END METADATA>
+##################################################################################
 # shellcheck shell=bash disable=1091,2034,2068,2119,2154,2249,2312,2317
 
 ##################################################################################
 # @name: vstacklet::nginx::install (25)
-# @description: Install NGinx and configure. [see function](https://github.com/JMSDOnline/vstacklet/blob/main/setup/vstacklet-server-stack.sh#L1601-L1709)
+# @description: Install NGinx and configure. [see function](https://github.com/JMSDOnline/vstacklet/blob/main/setup/lib/nginx.sh)
 #
 # notes:
 # - The following profiles are included:

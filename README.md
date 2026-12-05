@@ -497,7 +497,7 @@ vStacklet began as a pull request to [quick-lemp](https://github.com/jbradach/qu
 
 ## Contributing <sup><sub>([Back to top](#vstacklet))</sub></sup>
 
-Suggestions, critiques and changes are welcome. Report a problem or suggest an improvement in the repo's [Issues](https://github.com/JMSDOnline/vstacklet/issues); see [CONTRIBUTING.md](CONTRIBUTING.md) for code contributions.
+Suggestions, critiques and changes are welcome. Report a problem or suggest an improvement in the repo's [Issues](https://github.com/JMSDOnline/vstacklet/issues); see [CONTRIBUTING.md](CONTRIBUTING.md) for code contributions. The installer's functions are documented module by module in [docs/setup/lib](https://github.com/JMSDOnline/vstacklet/tree/main/docs/setup/lib), one page for each file in `setup/lib`, generated from the comments above each function.
 
 <div align="center">
 

@@ -1,5 +1,28 @@
 #!/usr/bin/env bash
-# vStacklet installer module: core. Sourced by setup/vstacklet-server-stack.sh through its loader; defines functions only, nothing runs at load time.
+##################################################################################
+# <START METADATA>
+# @file_name: core.sh
+# @version: 4.2.0
+# @description: The run's log and its error display.
+#
+# @project_name: vstacklet
+#
+# @path: setup/lib/core.sh
+#
+# @brief: vStacklet installer module: core. Sourced by setup/vstacklet-server-stack.sh through its loader; defines functions only, nothing runs at load time.
+#
+# @save_tasks:
+#  automated_versioning: false
+#  automated_documentation: true
+#
+# @author: Jason Matthews (JMSolo)
+# @author_contact: https://github.com/JMSDOnline/vstacklet
+#
+# @license: MIT License (Included in LICENSE)
+# Copyright (C) 2016-2026, Jason Matthews
+# All rights reserved.
+# <END METADATA>
+##################################################################################
 # shellcheck shell=bash disable=1091,2034,2068,2119,2154,2249,2312,2317
 
 ##################################################################################
@@ -44,7 +67,7 @@ vs::stat::progress::stop() {
 
 ##################################################################################
 # @name: vstacklet::log::check (4)
-# @description: Check if the log file exists and create it if it doesn't. [see function](https://github.com/JMSDOnline/vstacklet/blob/main/setup/vstacklet-server-stack.sh#L741-L761)
+# @description: Check if the log file exists and create it if it doesn't. [see function](https://github.com/JMSDOnline/vstacklet/blob/main/setup/lib/core.sh)
 #
 # ![@dev-note: This function is required](https://img.shields.io/badge/%40dev--note-This%20function%20is%20required-blue)
 #
@@ -94,7 +117,7 @@ vstacklet::log::check() {
 
 ################################################################################
 # @name: vstacklet::error::display - vStacklet Error Messages
-# @description: Displays error messages for vStacklet. [see function](https://github.com/JMSDOnline/vstacklet/blob/main/setup/vstacklet-server-stack.sh#L3478-L3648)
+# @description: Displays error messages for vStacklet. [see function](https://github.com/JMSDOnline/vstacklet/blob/main/setup/lib/core.sh)
 #
 # @nooptions
 # @noargs
