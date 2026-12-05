@@ -2,7 +2,7 @@
 ################################################################################
 # <START METADATA>
 # @file_name: doc.awk
-# @version: 1.0.122
+# @version: 1.0.123
 # @description: automated documentation
 # @project_name: vstacklet
 #
@@ -152,7 +152,8 @@ in_brief {
 }
 
 in_description {
-    if (/^[^[[:space:]]*#]|^[[:space:]]*# @[^d]|^[[:space:]]*[^#]/) {
+    # a separator line of two or more # ends the description, as a tag or code does; a lone # stays a blank line in it
+    if (/^[^[[:space:]]*#]|^[[:space:]]*# @[^d]|^[[:space:]]*[^#]|^[[:space:]]*##+[[:space:]]*$/) {
         if (!match(content_desc, /\n$/)) {
             content_desc = content_desc "\n"
         }
