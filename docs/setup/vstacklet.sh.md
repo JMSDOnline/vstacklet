@@ -10,6 +10,7 @@ This script is designed to be run as root on a fresh Debian 12 (bookworm), Debia
 - Documentation is available at: [/docs/](https://github.com/JMSDOnline/vstacklet/tree/main/docs)
   - :book: [vStacklet Documentation](https://github.com/JMSDOnline/vstacklet/blob/main/docs/setup/vstacklet.sh.md)
   - :book: [vStacklet Server Stack Documentation](https://github.com/JMSDOnline/vstacklet/blob/main/docs/setup/vstacklet-server-stack.sh.md)
+  - :book: [vStacklet Module Documentation](https://github.com/JMSDOnline/vstacklet/tree/main/docs/setup/lib)
 
 ---
 
@@ -43,13 +44,13 @@ Row: id|version|codename|regular security end|free security end|end as the vendo
 
 ### vstacklet::environment::checkroot()
 
-Check if the user is root. [see function](https://github.com/JMSDOnline/vstacklet/blob/main/setup/vstacklet.sh#L122-L127)
+Check if the user is root. [see function](https://github.com/JMSDOnline/vstacklet/blob/main/setup/vstacklet.sh)
 
 ---
 
 ### vstacklet::environment::functions()
 
-Stage various functions for the setup environment. [see function](https://github.com/JMSDOnline/vstacklet/blob/main/setup/vstacklet.sh#L136-L290)
+Stage various functions for the setup environment. [see function](https://github.com/JMSDOnline/vstacklet/blob/main/setup/vstacklet.sh)
 
 ![@dev-note: This function is required](https://img.shields.io/badge/%40dev--note-This%20function%20is%20required-blue)
 
@@ -57,7 +58,7 @@ Stage various functions for the setup environment. [see function](https://github
 
 ### vstacklet::setup::variables()
 
-Set the variables for the setup. [see function](https://github.com/JMSDOnline/vstacklet/blob/main/setup/vstacklet.sh#L299-L352)
+Set the variables for the setup. [see function](https://github.com/JMSDOnline/vstacklet/blob/main/setup/vstacklet.sh)
 
 notes: this script function is responsible for setting the variables for the setup.
 
@@ -65,7 +66,7 @@ notes: this script function is responsible for setting the variables for the set
 
 ### vstacklet::setup::download()
 
-Setup the environment and download vStacklet. [see function](https://github.com/JMSDOnline/vstacklet/blob/main/setup/vstacklet.sh#L571-L674)
+Setup the environment and download vStacklet. [see function](https://github.com/JMSDOnline/vstacklet/blob/main/setup/vstacklet.sh)
 
 notes:
 - This script function is responsible for downloading vStacklet from GitHub and setting up the environment for the installation.
@@ -83,13 +84,13 @@ notes:
 
 ### vstacklet::setup::help()
 
-Display the help menu for the setup script. [see function](https://github.com/JMSDOnline/vstacklet/blob/main/setup/vstacklet.sh#L681-L698)
+Display the help menu for the setup script. [see function](https://github.com/JMSDOnline/vstacklet/blob/main/setup/vstacklet.sh)
 
 ---
 
 ### vstacklet::version::display()
 
-Display the version of vStacklet. [see function](https://github.com/JMSDOnline/vstacklet/blob/main/setup/vstacklet.sh#L705-L715)
+Display the version of vStacklet. [see function](https://github.com/JMSDOnline/vstacklet/blob/main/setup/vstacklet.sh)
 
 ---
 
