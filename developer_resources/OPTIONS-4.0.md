@@ -34,6 +34,7 @@ What each installer option and each always-run step does in this build. Every ro
 | `--backup-check` | New in 4.1 | [details](#--backup-check) |
 | `--restore` | New in 4.1 | [details](#--restore) |
 | `--backup-schedule` | New in 4.1 | [details](#--backup-schedule) |
+| `--backup-recipient`, `--backup-bundle`, `--backup-tz`, `--backup-delay`, `--backup-status`, vsbackup | New after 4.2 (setup/lib/backup.sh, setup/vsbackup.sh) | [details](#age-mode-and-vsbackup) |
 
 ## Steps that run on every install
 
@@ -276,6 +277,18 @@ What each installer option and each always-run step does in this build. Every ro
 - a stop part way names the backup of the state before
 - the Nginx files that differ from the backup's listed
 - configuration unpacked to /root/vstacklet/restore-<time>, never applied
+
+### Age mode and vsbackup
+
+**New after 4.2 (setup/lib/backup.sh, setup/vsbackup.sh)**
+
+- `--backup-recipient` (up to 4 age public keys): each file compressed with zstd and encrypted with age, sets named <kind>-<UTC time>, files named by part, SHA256SUMS signed with /etc/vstacklet/backup-sign.key (Ed25519, made on the first age-mode run), a root-only counts file beside each set for the check without the identity; gpg stays the default with its names and rules
+- `--backup-bundle`: set.tar of the set's files uploaded before SHA256SUMS.sig, which is uploaded last
+- remotes: --backup-remote and vsbackup's own dropbox and gdrive in /etc/vstacklet/rclone.conf (600), each copied, compared and rotated on its own; age-mode folders named by a random server id in /etc/vstacklet/backup.conf
+- `--backup-tz`, `--backup-delay` with the schedule; the scheduled run waits up to 3 hours for the lock (`--backup-wait`)
+- `--backup-status [--backup-json]`, /var/lib/vsbackup/status.json (640, group the PHP-FPM user)
+- the run-now door: /var/lib/vsbackup/requests (1730), vsbackup-request.path and .service, one door run per 24 hours, none in the hour before the nightly
+- /usr/local/sbin/vsbackup installed by every backup command; the rollback removes it, /var/lib/vsbackup and the request units
 
 ### `--backup-schedule`
 

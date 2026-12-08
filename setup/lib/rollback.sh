@@ -403,9 +403,10 @@ vstacklet::rollback::plan() {
 	fi
 	# @script-note: the backup schedule is vStacklet's own and goes; the backups and their key stay, since the rollback deletes the sites and databases they may be the only copy of
 	[[ -e /etc/systemd/system/vstacklet-backup.timer || -e /etc/systemd/system/vstacklet-backup.service ]] && vstacklet::shell::text::white " - remove the backup schedule (vstacklet-backup.timer)"
+	[[ -e /etc/systemd/system/vsbackup-request.path || -e /etc/systemd/system/vsbackup-request.service || -e /usr/local/sbin/vsbackup || -e /var/lib/vsbackup ]] && vstacklet::shell::text::white " - remove vsbackup (/usr/local/sbin/vsbackup), its status and run-now folder (/var/lib/vsbackup) and its request units (vsbackup-request.path and .service); the age-mode signing key goes with /etc/vstacklet"
 	local sets
-	sets="$(find /backup/vstacklet -mindepth 1 -maxdepth 1 -type d -regextype posix-extended -regex '.*/[0-9]{8}T[0-9]{6}Z' 2>/dev/null | wc -l)"
-	if ((sets)); then vstacklet::shell::text::white " - keep the ${sets} backups in /backup/vstacklet ($(du -sh /backup/vstacklet 2>/dev/null | cut -f1)) and their key /root/vstacklet/backup.key: they may be the only copy of the sites and databases below; remove them yourself when you no longer need them"; fi
+	sets="$(find /backup/vstacklet -mindepth 1 -maxdepth 1 -type d -regextype posix-extended -regex '.*/((nightly|manual|door|prerestore|final)-)?[0-9]{8}T[0-9]{6}Z' 2>/dev/null | wc -l)"
+	if ((sets)); then vstacklet::shell::text::white " - keep the ${sets} backups in /backup/vstacklet ($(du -sh /backup/vstacklet 2>/dev/null | cut -f1)), each file encrypted (gpg with the key /root/vstacklet/backup.key, or age to the keys given, whose identities are off this server), and the gpg key: they may be the only copy of the sites and databases below; remove them yourself when you no longer need them"; fi
 	if compgen -G '/root/vstacklet/restore-*' >/dev/null; then vstacklet::shell::text::white " - keep the configuration copies a restore unpacked in /root/vstacklet/restore-*; remove them yourself when you no longer need them"; fi
 	vstacklet::rollback::dns_note
 	[[ -n ${rb_pma_pool} ]] && vstacklet::shell::text::white " - remove phpMyAdmin's PHP pool ${rb_pma_pool}"
@@ -555,6 +556,15 @@ vstacklet::rollback::restore() {
 		systemctl stop vstacklet-backup.service >/dev/null 2>&1
 		rm -f /etc/systemd/system/vstacklet-backup.timer /etc/systemd/system/vstacklet-backup.service || rc=1
 		vstacklet::shell::text::white " - the backup schedule (vstacklet-backup.timer) removed"
+	fi
+	# @script-note: vsbackup, its request units and /var/lib/vsbackup are vStacklet's own, whatever the record lists (a server recorded before they existed has them too); the request path stops first, then a running request
+	if [[ -e /etc/systemd/system/vsbackup-request.path || -e /etc/systemd/system/vsbackup-request.service || -e /usr/local/sbin/vsbackup || -e /var/lib/vsbackup ]]; then
+		systemctl disable --now vsbackup-request.path >/dev/null 2>&1
+		systemctl stop vsbackup-request.service >/dev/null 2>&1
+		rm -f /etc/systemd/system/vsbackup-request.path /etc/systemd/system/vsbackup-request.service /usr/local/sbin/vsbackup || rc=1
+		if [[ -L /var/lib/vsbackup ]]; then rm -f /var/lib/vsbackup || rc=1; elif [[ -d /var/lib/vsbackup ]]; then rm -rf --one-file-system /var/lib/vsbackup || rc=1; fi
+		systemctl daemon-reload >/dev/null 2>&1
+		vstacklet::shell::text::white " - vsbackup, /var/lib/vsbackup and the request units removed"
 	fi
 	# @script-note: the backup commands' lock folder; removed only while no backup command holds its lock
 	if [[ -d /run/vstacklet && ! -L /run/vstacklet ]]; then
