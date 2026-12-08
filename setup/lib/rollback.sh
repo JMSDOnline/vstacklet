@@ -404,6 +404,13 @@ vstacklet::rollback::plan() {
 	# @script-note: the backup schedule is vStacklet's own and goes; the backups and their key stay, since the rollback deletes the sites and databases they may be the only copy of
 	[[ -e /etc/systemd/system/vstacklet-backup.timer || -e /etc/systemd/system/vstacklet-backup.service ]] && vstacklet::shell::text::white " - remove the backup schedule (vstacklet-backup.timer)"
 	[[ -e /etc/systemd/system/vsbackup-request.path || -e /etc/systemd/system/vsbackup-request.service || -e /usr/local/sbin/vsbackup || -e /usr/local/lib/vsbackup || -e /var/lib/vsbackup ]] && vstacklet::shell::text::white " - remove vsbackup (/usr/local/sbin/vsbackup and its library /usr/local/lib/vsbackup), its status and run-now folder (/var/lib/vsbackup) and its request units (vsbackup-request.path and .service); the age-mode signing key goes with /etc/vstacklet"
+	# @script-note: the age-mode trust anchor goes with /etc/vstacklet: its public half, fingerprint and the server id are shown first, to be kept, since a restore on a new server trusts that key and the server id names this server's folders at the remotes, which no later run rotates
+	if [[ -f /etc/vstacklet/backup-sign.key ]]; then
+		local spub ssid
+		spub="$(openssl pkey -in /etc/vstacklet/backup-sign.key -pubout -outform DER 2>/dev/null | base64 -w 0)"
+		ssid="$(sed -n 's/^server_id=\([a-z]\{12\}\)$/\1/p' /etc/vstacklet/backup.conf 2>/dev/null)"
+		vstacklet::shell::text::warning "keep these before the rollback removes them: the backup signing key's public half ${spub:-unreadable} (SHA256:$(printf '%s' "${spub}" | base64 -d 2>/dev/null | sha256sum | cut -c1-64)), which a restore on a new server trusts (--trust-key), and this server's backup id ${ssid:-none}, the folder vsbackup/${ssid:-?} (and <remote>/${ssid:-?} at a --backup-remote) that holds its sets at each remote and that no later run rotates"
+	fi
 	local sets
 	sets="$(find /backup/vstacklet -mindepth 1 -maxdepth 1 -type d -regextype posix-extended -regex '.*/((nightly|manual|door|prerestore|final)-)?[0-9]{8}T[0-9]{6}Z' 2>/dev/null | wc -l)"
 	if ((sets)); then vstacklet::shell::text::white " - keep the ${sets} backups in /backup/vstacklet ($(du -sh /backup/vstacklet 2>/dev/null | cut -f1)), each file encrypted (gpg with the key /root/vstacklet/backup.key, or age to the keys given, whose identities are off this server), and the gpg key: they may be the only copy of the sites and databases below; remove them yourself when you no longer need them"; fi
