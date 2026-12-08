@@ -865,7 +865,18 @@ vstacklet::backup::conf_read() {
 vstacklet::backup::conf_write() {
 	[[ -d /etc/vstacklet && ! -L /etc/vstacklet ]] || vstacklet::backup::die "/etc/vstacklet is missing."
 	[[ -L ${vsb_conf} ]] && vstacklet::backup::die "${vsb_conf} is a symbolic link. Nothing was changed."
-	(umask 077 && { printf '# Written by vStacklet (vstacklet --backup-schedule, vsbackup schedule); read line by line, never run\n'; [[ -n ${vsb_sid} ]] && printf 'server_id=%s\n' "${vsb_sid}"; (($#)) && printf '%s\n' "$@"; } >"${vsb_conf}.new" && mv -f "${vsb_conf}.new" "${vsb_conf}") || { rm -f "${vsb_conf}.new"; vstacklet::backup::die "cannot write ${vsb_conf}."; }
+	# @script-note: each part is an if, so an empty id or no options never fails the write
+	if ! (
+		umask 077
+		{
+			printf '# Written by vStacklet (vstacklet --backup-schedule, vsbackup schedule); read line by line, never run\n'
+			if [[ -n ${vsb_sid} ]]; then printf 'server_id=%s\n' "${vsb_sid}"; fi
+			if (($#)); then printf '%s\n' "$@"; fi
+		} >"${vsb_conf}.new" && mv -f "${vsb_conf}.new" "${vsb_conf}"
+	); then
+		rm -f "${vsb_conf}.new"
+		vstacklet::backup::die "cannot write ${vsb_conf}."
+	fi
 }
 
 ##################################################################################
