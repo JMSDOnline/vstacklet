@@ -409,7 +409,7 @@ vstacklet::rollback::plan() {
 		local spub ssid
 		spub="$(openssl pkey -in /etc/vstacklet/backup-sign.key -pubout -outform DER 2>/dev/null | base64 -w 0)"
 		ssid="$(sed -n 's/^server_id=\([a-z]\{12\}\)$/\1/p' /etc/vstacklet/backup.conf 2>/dev/null)"
-		vstacklet::shell::text::warning "keep these before the rollback removes them: the backup signing key's public half ${spub:-unreadable} (SHA256:$(printf '%s' "${spub}" | base64 -d 2>/dev/null | sha256sum | cut -c1-64)), which a restore on a new server trusts (--trust-key), and this server's backup id ${ssid:-none}, the folder vsbackup/${ssid:-?} (and <remote>/${ssid:-?} at a --backup-remote) that holds its sets at each remote and that no later run rotates"
+		vstacklet::shell::text::warning "keep these before the rollback removes them: the backup signing key's public half ${spub:-unreadable} $([[ -n ${spub} ]] && printf '(SHA256:%s)' "$(printf '%s' "${spub}" | base64 -d 2>/dev/null | sha256sum | cut -c1-64)"), which a restore on a new server trusts (--trust-key), and this server's backup id ${ssid:-none}, the folder vsbackup/${ssid:-?} (and <remote>/${ssid:-?} at a --backup-remote) that holds its sets at each remote and that no later run rotates"
 	fi
 	local sets
 	sets="$(find /backup/vstacklet -mindepth 1 -maxdepth 1 -type d -regextype posix-extended -regex '.*/((nightly|manual|door|prerestore|final)-)?[0-9]{8}T[0-9]{6}Z' 2>/dev/null | wc -l)"
