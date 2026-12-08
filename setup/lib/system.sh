@@ -42,6 +42,8 @@ vstacklet::bashrc::set() {
 	[[ -f "${profile_path}" ]] && mv "${profile_path}" "${vstacklet_base_path}/config/system/profile"
 	\cp -f "${local_setup_dir}/templates/bashrc" "${bashrc_path}"
 	\cp -f "${local_setup_dir}/templates/profile" "${profile_path}"
+	# @script-note: vsbackup (the vsb alias) is there from the install on, not only after a first backup command
+	vstacklet::backup::command || vstacklet::shell::text::warning "could not install vsbackup as /usr/local/sbin/vsbackup; vstacklet --backup-schedule installs it later."
 }
 
 ##################################################################################

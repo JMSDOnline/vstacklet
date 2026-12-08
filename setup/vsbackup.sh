@@ -27,7 +27,7 @@ set -u
 export LC_ALL=C PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
 conf=/etc/vstacklet/backup.conf lib=/usr/local/lib/vsbackup/backup.sh
 # @script-note: the library's SHA-256, the backup module of the same vStacklet commit; written with the module (developer_resources/pin-modules.sh checks it)
-VSBACKUP_LIB_SHA256=bcda52d7afd512bd22d4d68c84efcd9c40a81f7b30ba9050aa0458671d90edf9
+VSBACKUP_LIB_SHA256=9b550f1b3ff8a88692f14ac89a2fe804ca215357946e556d8a619dc605ab393c
 
 usage() {
 	printf '%s\n' "usage: vsbackup <command>" \
@@ -81,6 +81,7 @@ saved() {
 	return 0
 }
 
+case "${1-}" in help | -h | --help) usage && exit 0 ;; esac
 [[ ${EUID} -eq 0 ]] || die "run vsbackup as root."
 (($#)) || { usage && exit 1; }
 cmd="$1"
@@ -96,6 +97,8 @@ run)
 		kind=final
 	fi
 	saved
+	# a schedule from before vsbackup saved no options: run with the defaults it would not be the same backup
+	if [[ -e /etc/systemd/system/vstacklet-backup.service ]] && ((${#opts[@]} == 0)); then die "the schedule on this server was set before vsbackup saved its options; run vsbackup schedule (or vstacklet --backup-schedule) again with its options, then vsbackup run uses them. Nothing was changed."; fi
 	if [[ -n ${age} ]]; then vsb --backup "${opts[@]}" --backup-kind "${kind}"; fi
 	[[ ${kind} == final ]] && die "--final is a kind of age-mode set; set age mode with vsbackup schedule ... --backup-recipient <key>."
 	vsb --backup "${opts[@]}"

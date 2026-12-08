@@ -71,14 +71,20 @@ vstacklet::backup::first() {
 	fi
 	# @script-note: vsbackup runs these commands on any server, whatever installed it (vsb_standalone, set by vsbackup); vstacklet itself runs them on a finished vStacklet 4 install
 	if [[ -z ${vsb_standalone-} && ! -f ${VSTACKLET_MARKER-} ]]; then vstacklet::backup::die "this server has no finished vStacklet 4 install (${VSTACKLET_MARKER-} is missing); on any other server use vsbackup, which needs no vStacklet install (the README's backups item says how to put it there). Nothing was changed."; fi
-	trap 'vstacklet::backup::cleanup' EXIT
+	trap 'vstacklet::backup::onexit' EXIT
 	trap 'exit 1' SIGINT SIGTERM SIGHUP
 	umask 077
-	vstacklet::backup::command
+	vstacklet::backup::command || vstacklet::backup::die "could not install vsbackup as ${vsb_sbin} with its library ${vsb_libfile} (checked against the pins of this vStacklet); the schedule and the run-now door run them. Nothing was changed."
 	case "${vsb_mode}" in
 	backup)
-		vstacklet::backup::track_start
-		vstacklet::backup::lock
+		# @script-note: a run refused by the lock leaves the status as it was; the scheduled run (--backup-wait) is tracked from its start, so a lock it waited 3 hours for is recorded
+		if [[ -n ${vsb_wait} ]]; then
+			vstacklet::backup::track_start
+			vstacklet::backup::lock
+		else
+			vstacklet::backup::lock
+			vstacklet::backup::track_start
+		fi
 		vstacklet::backup::run
 		;;
 	backup-check)
@@ -97,16 +103,26 @@ vstacklet::backup::first() {
 	exit 0
 }
 
-# @script-note: installs vsbackup (the standalone command the schedule and the run-now door run) as /usr/local/sbin/vsbackup and this module as its library /usr/local/lib/vsbackup/backup.sh, from this vStacklet's own checkout, whenever vstacklet runs a backup command, so both match the installed vStacklet; vsbackup itself never installs anything
+# @script-note: installs vsbackup (the standalone command the schedule and the run-now door run) as /usr/local/sbin/vsbackup and this module as its library /usr/local/lib/vsbackup/backup.sh, from this vStacklet's own checkout, at install (vstacklet::bashrc::set) and whenever vstacklet runs a backup command, so both match the installed vStacklet; each source must be root's, writable by root only and match this installer's pins (as the loader checks a module); vsbackup itself never installs anything. Returns 1 when it cannot
 vstacklet::backup::command() {
-	local src="${vstacklet_base_path-}/setup/vsbackup.sh" lib="${vstacklet_base_path-}/setup/lib/backup.sh"
+	local src="${vstacklet_base_path-}/setup/vsbackup.sh" lib="${vstacklet_base_path-}/setup/lib/backup.sh" sbin=/usr/local/sbin/vsbackup libfile=/usr/local/lib/vsbackup/backup.sh f
 	[[ -z ${vsb_standalone-} && -n ${vstacklet_base_path-} ]] || return 0
-	[[ -f ${src} && ! -L ${src} && -f ${lib} && ! -L ${lib} ]] || return 0
-	[[ $(stat -c '%u' "${src}") == 0 && $(stat -c '%u' "${lib}") == 0 ]] || return 0
-	[[ -L ${vsb_sbin} || -L ${vsb_libfile} || -L ${vsb_libfile%/*} ]] && vstacklet::backup::die "${vsb_sbin}, ${vsb_libfile} or its folder is a symbolic link. Nothing was changed."
-	cmp -s "${src}" "${vsb_sbin}" 2>/dev/null && cmp -s "${lib}" "${vsb_libfile}" 2>/dev/null && return 0
-	if ! { install -d -m 0755 -o root -g root "${vsb_libfile%/*}" && install -m 0644 -o root -g root "${lib}" "${vsb_libfile}" && install -m 0755 -o root -g root "${src}" "${vsb_sbin}"; }; then vstacklet::backup::die "could not install vsbackup as ${vsb_sbin} with its library ${vsb_libfile}; the schedule and the run-now door run it. Nothing was changed."; fi
-	return 0
+	for f in "${src}" "${lib}"; do
+		[[ -f ${f} && ! -L ${f} && $(stat -c '%u' "${f}") == 0 && $(( 0$(stat -c '%a' "${f}") & 022 )) -eq 0 ]] || return 1
+	done
+	[[ $(sha256sum "${src}" | cut -d' ' -f1) == "${VSBACKUP_SHA256-}" && $(sha256sum "${lib}" | cut -d' ' -f1) == "${VSTACKLET_MODULE_SHA256[backup]-}" ]] || return 1
+	[[ -L ${sbin} || -L ${libfile} || -L ${libfile%/*} ]] && return 1
+	cmp -s "${src}" "${sbin}" 2>/dev/null && cmp -s "${lib}" "${libfile}" 2>/dev/null && return 0
+	install -d -m 0755 -o root -g root "${libfile%/*}" && install -m 0644 -o root -g root "${lib}" "${libfile}" && install -m 0755 -o root -g root "${src}" "${sbin}"
+}
+
+# @script-note: on any exit: a run still tracked (stopped by a signal, say) records that it stopped, then the work folder is cleaned
+vstacklet::backup::onexit() {
+	if [[ -n ${vsb_track-} ]]; then
+		vsb_track=""
+		vstacklet::backup::track_end failed "the run was stopped before it finished"
+	fi
+	vstacklet::backup::cleanup
 }
 
 vstacklet::backup::say() {
@@ -168,8 +184,8 @@ vstacklet::backup::args() {
 				shift
 			elif [[ $1 == --restore ]]; then
 				vstacklet::backup::need "$@"
-				[[ $2 =~ ^(nightly|manual|door|prerestore|final)-[0-9]{8}T[0-9]{6}Z$ ]] && vstacklet::backup::die "$2 is an age-mode set: it opens only with an age identity, kept off this server, and this vStacklet does not restore one; vstacklet --backup-check $2 checks it without the identity. Nothing was changed."
-				vstacklet::backup::setname "$1" "$2"
+				if [[ $2 =~ ^(nightly|manual|door|prerestore|final)-[0-9]{8}T[0-9]{6}Z$ ]] && ! [[ $2 =~ ^door- && -f ${vsb_root}/$2/manifest.gpg ]]; then vstacklet::backup::die "$2 is an age-mode set: it opens only with an age identity, kept off this server, and this vStacklet does not restore one; vstacklet --backup-check $2 checks it without the identity. Nothing was changed."; fi
+				vstacklet::backup::setname "$1" "$2" any
 				shift
 			elif [[ $1 == --backup-schedule ]]; then
 				vstacklet::backup::need "$@"
@@ -253,7 +269,7 @@ vstacklet::backup::args() {
 	[[ -n ${vsb_json} && ${vsb_mode} != backup-status ]] && vstacklet::backup::die "--backup-json goes with --backup-status. Nothing was changed."
 	[[ -n ${vsb_tz}${vsb_delay} && ${vsb_mode} != backup-schedule ]] && vstacklet::backup::die "--backup-tz and --backup-delay go with --backup-schedule. Nothing was changed."
 	[[ -n ${vsb_kind}${vsb_wait} && ${vsb_mode} != backup ]] && vstacklet::backup::die "--backup-kind and --backup-wait go with --backup. Nothing was changed."
-	if [[ -n ${vsb_kind}${vsb_bundle} ]] && ((${#vsb_recips[@]} == 0)); then vstacklet::backup::die "--backup-kind and --backup-bundle are for age mode: give the keys with --backup-recipient. Nothing was changed."; fi
+	if { [[ -n ${vsb_kind} && ${vsb_kind} != door ]] || [[ -n ${vsb_bundle} ]]; } && ((${#vsb_recips[@]} == 0)); then vstacklet::backup::die "--backup-kind and --backup-bundle are for age mode: give the keys with --backup-recipient (in gpg mode only the run-now door's sets have a kind, door). Nothing was changed."; fi
 	((${#vsb_recips[@]})) && [[ -z ${vsb_kind} ]] && vsb_kind=manual
 	if [[ ${vsb_dbs[0]-} == none && ${vsb_dirs[0]-} == none ]]; then vstacklet::backup::die "--backup-db none with --backup-dir none leaves nothing to back up. Nothing was changed."; fi
 	if ((${#vsb_dbs[@]} > 1)) && printf '%s\n' "${vsb_dbs[@]}" | grep -qx none; then vstacklet::backup::die "--backup-db none cannot go with database names. Nothing was changed."; fi
@@ -707,7 +723,8 @@ vstacklet::backup::take() {
 	done
 	if ((${#cfg[@]})); then
 		vstacklet::backup::say "configuration ..."
-		tar -C / -cpf - "${cfg[@]}" 2>"${vsb_work}/list-config" | "${zip[@]}" | vstacklet::backup::seal >"${part}/config.tar.${zx}"
+		# @script-note: the signing key and vsbackup's remote credentials never go into a set: whoever opens a set must not be able to sign one or reach the remotes
+		tar -C / --exclude=etc/vstacklet/backup-sign.key --exclude=etc/vstacklet/backup-sign.key.new --exclude=etc/vstacklet/rclone.conf -cpf - "${cfg[@]}" 2>"${vsb_work}/list-config" | "${zip[@]}" | vstacklet::backup::seal >"${part}/config.tar.${zx}"
 		st=("${PIPESTATUS[@]}")
 		if [[ ${st[1]} != 0 || ${st[2]} != 0 ]] || ((st[0] > 1)); then vstacklet::backup::die "the configuration archive failed (${st[*]}); nothing was kept from this run."; fi
 		rm -f "${vsb_work}/list-config"
@@ -742,7 +759,7 @@ vstacklet::backup::take() {
 vstacklet::backup::counts() {
 	local part="$1" f
 	{
-		printf 'set %s\nrecipients %s\n' "$2" "${#vsb_recips[@]}"
+		printf 'set %s\nrecipients %s\nsalt %s\n' "$2" "${#vsb_recips[@]}" "$(head -c 16 /dev/urandom | od -An -tx1 | tr -d ' \n')"
 		awk '$1 == "db" || $1 == "pgdb" || $1 == "dir" {print $1, $2, $4}' "${part}/manifest"
 		for f in "${part}"/*.age; do printf 'size %s %s\n' "${f##*/}" "$(stat -c %s "${f}")"; done
 	} >"${vsb_work}/counts" || vstacklet::backup::die "cannot write the counts file; nothing was kept from this run."
@@ -783,9 +800,11 @@ vstacklet::backup::run() {
 	for i in "${!vsb_rn[@]}"; do
 		if vstacklet::backup::remote_copy "${stamp}" "${i}" && vstacklet::backup::catchup "${stamp}" "${i}"; then rfail[i]=0; else rfail[i]=1 && bad+=("${vsb_rn[i]}"); fi
 	done
-	if [[ -n ${vsb_keep} ]] || ((${#vsb_recips[@]})); then vstacklet::backup::rotate "${vsb_keep}" "${stamp}" "${rfail[@]}"; fi
+	declare -g vsb_held=""
+	vstacklet::backup::rotate "${vsb_keep}" "${stamp}" "${rfail[@]}"
 	vstacklet::backup::cleanup
-	((${#bad[@]})) && vstacklet::backup::die "backup ${stamp} is kept here, but its copy to ${bad[*]} failed (above)."
+	[[ -n ${vsb_held} ]] && bad+=("${vsb_held}")
+	((${#bad[@]})) && vstacklet::backup::die "backup ${stamp} is kept here, but at ${bad[*]} its copy or the check of the sets there failed (above)."
 	vstacklet::backup::track_end ok ""
 	if ((${#vsb_recips[@]})); then vstacklet::backup::say "check it here, without the age identity, with: vstacklet --backup-check ${stamp}"; else vstacklet::backup::say "check that it restores with: vstacklet --backup-check ${stamp}"; fi
 }
@@ -888,30 +907,68 @@ vstacklet::backup::conf_write() {
 	fi
 }
 
+# @script-note: rclone and the remote are checked before anything is written; its config holds the remote's credentials, so it must be root's only
+vstacklet::backup::remote_ok() {
+	command -v rclone >/dev/null 2>&1 || vstacklet::backup::die "--backup-remote copies with rclone, which is not installed: apt-get install rclone, then set up the remote with rclone config. Nothing was changed."
+	[[ -f ${vsb_rconf} && ! -L ${vsb_rconf} ]] || vstacklet::backup::die "no rclone config at ${vsb_rconf}: set up the remote with rclone config, as root. Nothing was changed."
+	[[ $(stat -c '%u %a' "${vsb_rconf}") =~ ^0\ [46]00$ ]] || vstacklet::backup::die "${vsb_rconf} holds the remote's credentials and must be readable by root only (chmod 600 ${vsb_rconf}). Nothing was changed."
+	local list
+	list="$(rclone --ask-password=false --config "${vsb_rconf}" listremotes 2>/dev/null)" || vstacklet::backup::die "rclone cannot read ${vsb_rconf}; an encrypted rclone config needs its password, which vStacklet does not give it: use an unencrypted config, readable by root only. Nothing was changed."
+	grep -qxF -- "${vsb_remote%%:*}:" <<<"${list}" || vstacklet::backup::die "rclone has no remote named ${vsb_remote%%:*} in ${vsb_rconf}: set it up with rclone config, as root. Nothing was changed."
+	# @script-note: each server's backups go in a folder of their own at the remote, named by its hostname, so servers sharing a remote never rotate each other's away
+	vsb_rhost="$(hostname)"
+	[[ ${vsb_rhost} =~ ^[A-Za-z0-9][A-Za-z0-9.-]{0,252}$ ]] || vstacklet::backup::die "this server's hostname '${vsb_rhost}' cannot name its folder at the remote (letters, digits, . and -). Nothing was changed."
+}
+
+# @script-note: this server's folder at the remote (remote:path/<hostname>), or a backup in it when $1 names one
+vstacklet::backup::remote_path() {
+	local b
+	if [[ ${vsb_remote} == *: ]]; then b="${vsb_remote}${vsb_rhost}"; else b="${vsb_remote%/}/${vsb_rhost}"; fi
+	printf '%s%s' "${b}" "${1:+/$1}"
+}
+
+# @script-note: the pattern of the set names this mode makes and rotates: in gpg mode the time alone (the shipped name) or a door set; in age mode every kind, and the gpg names from before
+vstacklet::backup::setre() {
+	if ((${#vsb_recips[@]})); then printf '%s' '^((nightly|manual|door|prerestore|final)-)?[0-9]{8}T[0-9]{6}Z$'; else printf '%s' '^(door-)?[0-9]{8}T[0-9]{6}Z$'; fi
+}
+
 ##################################################################################
 # @name: vstacklet::backup::remotes
-# @description: The remotes a run copies to: the one given with `--backup-remote` (set up with `rclone config`; its credentials stay in rclone's own root-only file) and vsbackup's own remotes in /etc/vstacklet/rclone.conf (root, mode 600, set and checked here): at most one named dropbox and one named gdrive. Each server's sets go in a folder of their own at each remote: its hostname in gpg mode (as before), its backup id in age mode, so servers sharing a remote never touch each other's sets.
+# @description: The remotes a run copies to. The one given with `--backup-remote` (set up with `rclone config`; its credentials stay in rclone's own root-only file, checked as before) takes every set: in gpg mode in this server's hostname folder, as shipped; in age mode in its server-id folder (`vsb_rh` keeps the hostname folder, where the gpg sets from before age mode are rotated out). vsbackup's own remotes in /etc/vstacklet/rclone.conf (root, mode 600, set and checked here), at most one named dropbox and one named gdrive, take age-mode sets only, in vsbackup/<server id>: a gpg-mode run leaves them out and says so, so no set whose key is on the server and no host name reaches them. A `--backup-remote` with the name of one of vsbackup's own is refused.
+# @arg: $1 - "age" to list the remotes of age mode when no key is given (the check)
 ##################################################################################
 vstacklet::backup::remotes() {
-	declare -ga vsb_rn=() vsb_rk=() vsb_rc=() vsb_rb=()
-	local list folder n
-	if ((${#vsb_recips[@]})) || [[ ${1-} == age ]]; then folder="${vsb_sid}"; else folder=""; fi
-	if [[ -n ${vsb_remote} ]]; then
-		vstacklet::backup::remote_ok
-		# @script-note: gpg mode keeps the hostname folder remote_path names; age mode names the folder by this server's id
-		if [[ -z ${folder} ]]; then n="$(vstacklet::backup::remote_path "")"; elif [[ ${vsb_remote} == *: ]]; then n="${vsb_remote}${folder}"; else n="${vsb_remote%/}/${folder}"; fi
-		vsb_rn+=("${vsb_remote%%:*}") vsb_rk+=(rclone) vsb_rc+=("${vsb_rconf}") vsb_rb+=("${n}")
+	declare -ga vsb_rn=() vsb_rk=() vsb_rc=() vsb_rb=() vsb_rh=()
+	local list="" age="" n
+	if ((${#vsb_recips[@]})) || [[ ${1-} == age ]]; then age=1; fi
+	if [[ -e ${vsb_vconf} ]]; then
+		[[ -f ${vsb_vconf} && ! -L ${vsb_vconf} ]] || vstacklet::backup::die "${vsb_vconf} is not a file. Nothing was changed."
+		if ! { chown root:root "${vsb_vconf}" && chmod 600 "${vsb_vconf}"; }; then vstacklet::backup::die "cannot make ${vsb_vconf} root's only (mode 600). Nothing was changed."; fi
+		command -v rclone >/dev/null 2>&1 || vstacklet::backup::die "${vsb_vconf} names remotes, and rclone is not installed: apt-get install rclone. Nothing was changed."
+		list="$(rclone --ask-password=false --config "${vsb_vconf}" listremotes 2>/dev/null)" || vstacklet::backup::die "rclone cannot read ${vsb_vconf}. Nothing was changed."
 	fi
-	[[ -e ${vsb_vconf} ]] || return 0
-	[[ -f ${vsb_vconf} && ! -L ${vsb_vconf} ]] || vstacklet::backup::die "${vsb_vconf} is not a file. Nothing was changed."
-	if ! { chown root:root "${vsb_vconf}" && chmod 600 "${vsb_vconf}"; }; then vstacklet::backup::die "cannot make ${vsb_vconf} root's only (mode 600). Nothing was changed."; fi
-	command -v rclone >/dev/null 2>&1 || vstacklet::backup::die "${vsb_vconf} names remotes, and rclone is not installed: apt-get install rclone. Nothing was changed."
-	list="$(rclone --ask-password=false --config "${vsb_vconf}" listremotes 2>/dev/null)" || vstacklet::backup::die "rclone cannot read ${vsb_vconf}. Nothing was changed."
-	[[ -n ${folder} ]] || { vsb_rhost="$(hostname)" && folder="${vsb_rhost}"; }
-	[[ ${folder} =~ ^[A-Za-z0-9][A-Za-z0-9.-]{0,252}$ ]] || vstacklet::backup::die "this server's hostname '${folder}' cannot name its folder at the remote (letters, digits, . and -). Nothing was changed."
+	if [[ -n ${vsb_remote} ]]; then
+		for n in dropbox gdrive; do
+			[[ ${vsb_remote%%:*} == "${n}" ]] && grep -qxF -- "${n}:" <<<"${list}" && vstacklet::backup::die "--backup-remote ${vsb_remote} has the name of vsbackup's own remote ${n} (${vsb_vconf}); give the remote in rclone config another name. Nothing was changed."
+		done
+		vstacklet::backup::remote_ok
+		vsb_rn+=("${vsb_remote%%:*}") vsb_rk+=(rclone) vsb_rc+=("${vsb_rconf}") vsb_rh+=("$(vstacklet::backup::remote_path "")")
+		if [[ -n ${age} ]]; then
+			[[ ${vsb_sid-} =~ ^[a-z]{12}$ ]] || vstacklet::backup::die "this server has no backup id in ${vsb_conf}. Nothing was changed."
+			if [[ ${vsb_remote} == *: ]]; then vsb_rb+=("${vsb_remote}${vsb_sid}"); else vsb_rb+=("${vsb_remote%/}/${vsb_sid}"); fi
+		else
+			vsb_rb+=("${vsb_rh[-1]}")
+		fi
+	fi
 	for n in dropbox gdrive; do
 		grep -qxF -- "${n}:" <<<"${list}" || continue
-		vsb_rn+=("${n}") vsb_rc+=("${vsb_vconf}") vsb_rb+=("${n}:vsbackup/${folder}")
+		if [[ -z ${age} ]]; then
+			vstacklet::backup::say "note: vsbackup's own remote ${n} takes age-mode sets only; this gpg-mode run leaves it out."
+			[[ -n ${vsb_track-} ]] && vstacklet::backup::track "remote ${n} uploaded" skipped
+			continue
+		fi
+		[[ ${vsb_sid-} =~ ^[a-z]{12}$ ]] || vstacklet::backup::die "this server has no backup id in ${vsb_conf}. Nothing was changed."
+		vsb_rn+=("${n}") vsb_rc+=("${vsb_vconf}") vsb_rb+=("${n}:vsbackup/${vsb_sid}") vsb_rh+=("")
 		if [[ ${n} == dropbox ]]; then vsb_rk+=(dropbox); else vsb_rk+=(drive); fi
 	done
 	return 0
@@ -966,45 +1023,61 @@ vstacklet::backup::stage() {
 	tar -C "${vsb_root}/$1" --owner=0 --group=0 --numeric-owner --mode=600 -cf "${vsb_stage}/set.tar" -- "${files[@]}" || vstacklet::backup::die "cannot write the bundle set.tar for ${1}."
 }
 
-# @script-note: catches up remote number $2 after set $1 reached it: every set here that the rules keep and the remote lacks (a night whose copy failed, say) is copied there too, oldest first
+# @script-note: catches up remote number $2 after set $1 reached it: every set here that the rules keep and the remote lacks (a night whose copy failed, say) is copied there too, oldest first; in age mode a folder there without its SHA256SUMS.sig is a copy that stopped part way, so it is removed and copied again; each catch-up set's staging goes as soon as it is copied
 vstacklet::backup::catchup() {
-	local cur="$1" i="$2" s re='^[0-9]{8}T[0-9]{6}Z$'
+	local cur="$1" i="$2" s re l
 	local -a here=() there=() drop=()
-	((${#vsb_recips[@]})) && re='^((nightly|manual|door|prerestore|final)-)?[0-9]{8}T[0-9]{6}Z$'
+	re="$(vstacklet::backup::setre)"
 	mapfile -t here < <(find "${vsb_root}" -mindepth 1 -maxdepth 1 -type d -printf '%f\n' | grep -E "${re}" | grep -vxF -- "${cur}" | awk '{t = $0; sub(/^[a-z]+-/, "", t); print t, $0}' | LC_ALL=C sort | cut -d' ' -f2)
 	((${#here[@]})) || return 0
 	mapfile -t drop < <(printf '%s\n' "${here[@]}" "${cur}" | vstacklet::backup::prune "${vsb_keep}" "${cur}")
 	mapfile -t there < <(rclone --ask-password=false --config "${vsb_rc[i]}" lsf --dirs-only "${vsb_rb[i]}" 2>/dev/null | sed 's#/$##')
 	for s in "${here[@]}"; do
+		# @script-note: in age mode the gpg sets from before stay in the hostname folder; they are not copied into the server-id folder
 		[[ ${s} =~ ^[0-9]{8}T && ${#vsb_recips[@]} -gt 0 ]] && continue
-		printf '%s\n' "${drop[@]}" "${there[@]}" | grep -qxF -- "${s}" && continue
+		printf '%s\n' "${drop[@]}" | grep -qxF -- "${s}" && continue
+		if printf '%s\n' "${there[@]}" | grep -qxF -- "${s}"; then
+			((${#vsb_recips[@]})) || continue
+			l="$(rclone --ask-password=false --config "${vsb_rc[i]}" lsf "${vsb_rb[i]}/${s}" 2>/dev/null)" || continue
+			grep -qxF SHA256SUMS.sig <<<"${l}" && continue
+			rclone --ask-password=false --config "${vsb_rc[i]}" purge "${vsb_rb[i]}/${s}" >/dev/null 2>&1 || continue
+			vstacklet::backup::say "removed the copy of ${s} at ${vsb_rb[i]} that stopped part way (no SHA256SUMS.sig); copying it again."
+		fi
 		# @script-note: only a whole set here is sent: in age mode one whose signature verifies
 		if ((${#vsb_recips[@]})); then vstacklet::backup::verify "${vsb_root}/${s}/SHA256SUMS" "${vsb_root}/${s}/SHA256SUMS.sig" || continue; fi
 		vstacklet::backup::say "catching up: ${s} is not at ${vsb_rb[i]} yet."
 		vstacklet::backup::remote_copy "${s}" "${i}" || return 1
+		rm -rf --one-file-system -- "${vsb_work:?}/stage-${s}"
 	done
 	return 0
 }
 
-# @script-note: the free-space rule: before anything is written, the databases and folders as they are now (uncompressed, so an upper bound) must fit in /backup/vstacklet's free space, twice over in age mode with the bundle (set.tar is made beside the set); the run is refused with the numbers otherwise, so a nearly full disk never fills up during a backup
+# @script-note: the free-space rule: before anything is written, /backup/vstacklet must have room for the set: the newest set of this mode's size and a quarter more (doubled in age mode with the bundle, since set.tar is made beside the set); with no earlier set, the databases and folders as they are now, uncompressed; the run is refused with the numbers otherwise, so a nearly full disk never fills up during a backup
 vstacklet::backup::room() {
-	local need=0 n d x free
-	for n in "${vsb_take_dbs[@]}"; do
-		x="$(vstacklet::backup::sql "SELECT COALESCE(SUM(data_length + index_length), 0) FROM information_schema.tables WHERE table_schema = '${n}';")"
-		[[ ${x} =~ ^[0-9]+$ ]] && need=$((need + x))
-	done
-	for n in "${vsb_take_pgdbs[@]}"; do
-		x="$(vstacklet::backup::pgsql "SELECT pg_database_size('${n}');")"
-		[[ ${x} =~ ^[0-9]+$ ]] && need=$((need + x))
-	done
-	for d in "${vsb_take_dirs[@]}"; do
-		x="$(du -sbx -- "${d}" 2>/dev/null | cut -f1)"
-		[[ ${x} =~ ^[0-9]+$ ]] && need=$((need + x))
-	done
-	((${#vsb_recips[@]})) && [[ -n ${vsb_bundle} ]] && need=$((need * 2))
+	local need=0 n d x free last how
+	last="$(find "${vsb_root}" -mindepth 1 -maxdepth 1 -type d -printf '%f\n' 2>/dev/null | grep -E "$(vstacklet::backup::setre)" | awk '{t = $0; sub(/^[a-z]+-/, "", t); print t, $0}' | LC_ALL=C sort | tail -n 1 | cut -d' ' -f2)"
+	if [[ -n ${last} ]]; then
+		x="$(du -sb -- "${vsb_root}/${last}" | cut -f1)"
+		need=$((x + x / 4)) how="the newest set, ${last}, and a quarter more"
+	else
+		for n in "${vsb_take_dbs[@]}"; do
+			x="$(vstacklet::backup::sql "SELECT COALESCE(SUM(data_length + index_length), 0) FROM information_schema.tables WHERE table_schema = '${n}';")"
+			[[ ${x} =~ ^[0-9]+$ ]] && need=$((need + x))
+		done
+		for n in "${vsb_take_pgdbs[@]}"; do
+			x="$(vstacklet::backup::pgsql "SELECT pg_database_size('${n}');")"
+			[[ ${x} =~ ^[0-9]+$ ]] && need=$((need + x))
+		done
+		for d in "${vsb_take_dirs[@]}"; do
+			x="$(du -sbx -- "${d}" 2>/dev/null | cut -f1)"
+			[[ ${x} =~ ^[0-9]+$ ]] && need=$((need + x))
+		done
+		how="the databases and folders as they are now, uncompressed, with no earlier set to go by"
+	fi
+	((${#vsb_recips[@]})) && [[ -n ${vsb_bundle} ]] && need=$((need * 2)) how+=", twice with the bundle"
 	free="$(df -B1 --output=avail "${vsb_root}" 2>/dev/null | tail -n 1 | tr -d ' ')"
 	[[ ${free} =~ ^[0-9]+$ ]] || vstacklet::backup::die "cannot read the free space in ${vsb_root}. Nothing was changed."
-	((free > need)) || vstacklet::backup::die "this backup needs up to ${need} bytes (the databases and folders as they are now, uncompressed${vsb_bundle:+, and the bundle}) and ${vsb_root} has ${free} bytes free; nothing was taken. Free some space, or choose less with --backup-db and --backup-dir. Nothing was changed."
+	((free > need)) || vstacklet::backup::die "this backup needs up to ${need} bytes (${how}) and ${vsb_root} has ${free} bytes free; nothing was taken. Free some space, or choose less with --backup-db and --backup-dir. Nothing was changed."
 }
 
 # @script-note: the set names in a list on stdin that a run removes (one per line), keeping $1 nightly sets (the shipped rule: the newest $1, when $1 is given; sets named by time alone, from before age mode, count as nightly), manual and prerestore sets for 7 days, one door set (the newest), every final set; $2 is never removed
@@ -1027,16 +1100,16 @@ vstacklet::backup::prune() {
 
 ##################################################################################
 # @name: vstacklet::backup::rotate
-# @description: Removes the sets the rules no longer keep (`vstacklet::backup::prune`), here and at each remote whose copy worked this run (a remote whose copy failed keeps all it has). In age mode a set at a remote whose SHA256SUMS.sig is missing or does not verify with this server's signing key is incomplete (a copy that stopped part way) and is removed by its exact folder name. Each remote's set count is kept for the status.
+# @description: Removes the sets the rules no longer keep (`vstacklet::backup::prune`), here and at each remote whose copy worked this run (a remote whose copy failed keeps all it has). In age mode, at each remote first: a set folder whose listing names no SHA256SUMS.sig is a copy that stopped part way and is removed by its exact name; a set whose signature is there but does not verify with this server's signing key (a key made again, or a changed file), or whose files cannot be read, is kept, that remote's check fails with the reason, and nothing is removed there this run. The gpg sets this server left at the `--backup-remote` before age mode (its hostname folder) count as older nightly sets and are rotated out there. Each remote's set count is kept for the status.
 # @arg: $1 - how many nightly sets to keep, or empty for no count rule
 # @arg: $2 - the set this run made, never removed
 # @arg: $3... - per remote, 1 when its copy failed this run
 ##################################################################################
 vstacklet::backup::rotate() {
-	local keep="$1" spare="$2" i s re='^[0-9]{8}T[0-9]{6}Z$' sums sig
+	local keep="$1" spare="$2" i s re l sums sig hold
 	shift 2
-	local -a rfails=("$@") sets=() old=()
-	((${#vsb_recips[@]})) && re='^((nightly|manual|door|prerestore|final)-)?[0-9]{8}T[0-9]{6}Z$'
+	local -a rfails=("$@") sets=() old=() gsets=()
+	re="$(vstacklet::backup::setre)"
 	mapfile -t old < <(find "${vsb_root}" -mindepth 1 -maxdepth 1 -type d -printf '%f\n' | grep -E "${re}" | vstacklet::backup::prune "${keep}" "${spare}")
 	for s in "${old[@]}"; do
 		[[ -n ${s} ]] || continue
@@ -1045,21 +1118,37 @@ vstacklet::backup::rotate() {
 	for i in "${!vsb_rn[@]}"; do
 		if [[ ${rfails[i]-0} == 1 ]]; then vstacklet::backup::say "the backups at ${vsb_rb[i]} are kept as they are: this run's copy there failed."; continue; fi
 		mapfile -t sets < <(rclone --ask-password=false --config "${vsb_rc[i]}" lsf --dirs-only "${vsb_rb[i]}" 2>/dev/null | sed 's#/$##' | grep -E "${re}")
+		gsets=() hold=""
 		if ((${#vsb_recips[@]})); then
 			sums="$(mktemp)" sig="$(mktemp)"
 			for s in "${sets[@]}"; do
 				[[ ${s} == "${spare}" || ${s} =~ ^[0-9]{8}T ]] && continue
-				if rclone --ask-password=false --config "${vsb_rc[i]}" cat "${vsb_rb[i]}/${s}/SHA256SUMS" >"${sums}" 2>/dev/null && rclone --ask-password=false --config "${vsb_rc[i]}" cat "${vsb_rb[i]}/${s}/SHA256SUMS.sig" >"${sig}" 2>/dev/null && [[ -s ${sig} ]] && vstacklet::backup::verify "${sums}" "${sig}"; then continue; fi
-				if rclone --ask-password=false --config "${vsb_rc[i]}" purge "${vsb_rb[i]}/${s}" >/dev/null 2>&1; then vstacklet::backup::say "removed the incomplete set ${s} at ${vsb_rb[i]} (its signature is missing or does not verify)."; else vstacklet::backup::say "warning: could not remove the incomplete set ${s} at ${vsb_rb[i]}."; fi
+				if ! l="$(rclone --ask-password=false --config "${vsb_rc[i]}" lsf "${vsb_rb[i]}/${s}" 2>/dev/null)"; then hold="the set ${s} there could not be listed"; continue; fi
+				if ! grep -qxF SHA256SUMS.sig <<<"${l}"; then
+					if rclone --ask-password=false --config "${vsb_rc[i]}" purge "${vsb_rb[i]}/${s}" >/dev/null 2>&1; then vstacklet::backup::say "removed the incomplete set ${s} at ${vsb_rb[i]} (a copy that stopped part way: no SHA256SUMS.sig)."; else vstacklet::backup::say "warning: could not remove the incomplete set ${s} at ${vsb_rb[i]}."; fi
+					continue
+				fi
+				if ! { rclone --ask-password=false --config "${vsb_rc[i]}" cat "${vsb_rb[i]}/${s}/SHA256SUMS" >"${sums}" 2>/dev/null && rclone --ask-password=false --config "${vsb_rc[i]}" cat "${vsb_rb[i]}/${s}/SHA256SUMS.sig" >"${sig}" 2>/dev/null; }; then hold="the signature of ${s} there could not be read"; continue; fi
+				vstacklet::backup::verify "${sums}" "${sig}" || hold="the set ${s} there is signed by another key or was changed"
 			done
 			rm -f "${sums}" "${sig}"
 			mapfile -t sets < <(rclone --ask-password=false --config "${vsb_rc[i]}" lsf --dirs-only "${vsb_rb[i]}" 2>/dev/null | sed 's#/$##' | grep -E "${re}")
+			# @script-note: the gpg sets from before age mode, in the hostname folder of the --backup-remote, count as older nightly sets
+			[[ ${vsb_rk[i]} == rclone && -n ${vsb_rh[i]} ]] && mapfile -t gsets < <(rclone --ask-password=false --config "${vsb_rc[i]}" lsf --dirs-only "${vsb_rh[i]}" 2>/dev/null | sed 's#/$##' | grep -E '^[0-9]{8}T[0-9]{6}Z$')
 		fi
-		mapfile -t old < <(printf '%s\n' "${sets[@]}" | grep . | vstacklet::backup::prune "${keep}" "${spare}")
-		for s in "${old[@]}"; do
-			[[ -n ${s} ]] || continue
-			if rclone --ask-password=false --config "${vsb_rc[i]}" purge "${vsb_rb[i]}/${s}" >/dev/null 2>&1; then vstacklet::backup::say "removed the old backup ${s} at ${vsb_rb[i]}."; else vstacklet::backup::say "warning: could not remove the old backup ${s} at ${vsb_rb[i]}."; fi
-		done
+		if [[ -n ${hold} ]]; then
+			vstacklet::backup::say "warning: nothing is removed at ${vsb_rb[i]} this run: ${hold}; it is kept as it is."
+			vstacklet::backup::track "remote ${vsb_rn[i]} verified" failed
+			vsb_held="${vsb_held:+${vsb_held}, }${vsb_rn[i]}"
+		else
+			mapfile -t old < <(printf '%s\n' "${sets[@]}" "${gsets[@]}" | grep . | vstacklet::backup::prune "${keep}" "${spare}")
+			for s in "${old[@]}"; do
+				[[ -n ${s} ]] || continue
+				l="${vsb_rb[i]}"
+				[[ ${#vsb_recips[@]} -gt 0 && ${s} =~ ^[0-9]{8}T ]] && l="${vsb_rh[i]}"
+				if rclone --ask-password=false --config "${vsb_rc[i]}" purge "${l}/${s}" >/dev/null 2>&1; then vstacklet::backup::say "removed the old backup ${s} at ${l}."; else vstacklet::backup::say "warning: could not remove the old backup ${s} at ${l}."; fi
+			done
+		fi
 		vsb_r_sets[i]="$(rclone --ask-password=false --config "${vsb_rc[i]}" lsf --dirs-only "${vsb_rb[i]}" 2>/dev/null | sed 's#/$##' | grep -cE "${re}")"
 	done
 }
@@ -1096,13 +1185,13 @@ vstacklet::backup::track_end() {
 	for i in "${!vsb_t_res[@]}"; do [[ ${vsb_t_res[i]} == ok ]] || ok=0; done
 	[[ ${res} == ok ]] || ok=0
 	# @script-note: a good nightly: every stage passed, on the nightly kind in age mode, or on the schedule's run (--backup-wait) in gpg mode
-	if ((ok)) && { [[ ${kind} == nightly ]] || [[ ${mode} == gpg && -n ${vsb_wait} ]]; }; then good="$(date -u +%Y-%m-%dT%H:%M:%SZ)"; fi
+	if ((ok)) && { [[ ${kind} == nightly ]] || [[ ${mode} == gpg && -z ${kind} && -n ${vsb_wait} ]]; }; then good="$(date -u +%Y-%m-%dT%H:%M:%SZ)"; fi
 	[[ -z ${good} && -f ${vsb_lib}/last-run ]] && good="$(sed -n 's/^good \(.*\)$/\1/p' "${vsb_lib}/last-run" | head -n 1)"
 	(
 		umask 077
 		{
 			printf 'mode %s\nset %s\nkind %s\nstarted %s\nended %s\nresult %s\nsize %s\ngood %s\n' "${mode}" "${vsb_t_set:--}" "${kind:--}" "${vsb_t_started}" "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "${res}" "${vsb_t_size:-0}" "${good:--}"
-			printf 'reason %s\n' "$(printf '%s' "${why:--}" | tr -d '\000-\037' | cut -c1-300)"
+			printf 'reason %s\n' "$(printf '%s' "${why:--}" | sed -e 's#/etc/vstacklet/backup-sign\.key#the signing key#g' -e 's#/root/vstacklet/backup\.key#the backup key#g' -e 's#/etc/vstacklet/rclone\.conf#the remotes file#g' | LC_ALL=C tr -cd '\040-\176' | cut -c1-300)"
 			for i in "${!vsb_t_names[@]}"; do printf 'stage %s %s\n' "${vsb_t_res[i]}" "${vsb_t_names[i]}"; done
 			for i in "${!vsb_rn[@]}"; do printf 'remote %s %s %s %s %s\n' "${vsb_rn[i]}" "${vsb_rk[i]}" "${vsb_r_sets[i]:--}" "${vsb_r_free[i]:--}" "$(vstacklet::backup::remote_result "${vsb_rn[i]}")"; done
 		} >"${vsb_lib}/last-run.new" && mv -f "${vsb_lib}/last-run.new" "${vsb_lib}/last-run"
@@ -1124,21 +1213,30 @@ vstacklet::backup::remote_result() {
 
 # @script-note: /var/lib/vsbackup (root, 755) and its group: the PHP-FPM pools' user when one is set up, else root
 vstacklet::backup::libdir() {
-	local u
+	local u f
 	declare -g vsb_grp=root
-	u="$(grep -hE '^[[:space:]]*user[[:space:]]*=' /etc/php/*/fpm/pool.d/*.conf 2>/dev/null | head -n 1 | sed 's/^[^=]*=[[:space:]]*//; s/[[:space:]]*$//')"
+	# @script-note: the user of the pool that serves the site, www.conf's (vStacklet's and the distribution's site pool), never phpMyAdmin's own pool (-pma); without a www.conf, the first other pool that is not phpMyAdmin's
+	u="$(grep -hE '^[[:space:]]*user[[:space:]]*=' /etc/php/*/fpm/pool.d/www.conf 2>/dev/null | head -n 1 | sed 's/^[^=]*=[[:space:]]*//; s/[[:space:]]*$//')"
+	if [[ -z ${u} ]]; then
+		for f in /etc/php/*/fpm/pool.d/*.conf; do
+			[[ -f ${f} && ${f##*/} != phpmyadmin.conf ]] || continue
+			u="$(grep -hE '^[[:space:]]*user[[:space:]]*=' "${f}" | head -n 1 | sed 's/^[^=]*=[[:space:]]*//; s/[[:space:]]*$//')"
+			[[ -n ${u} ]] && break
+		done
+	fi
 	[[ ${u} =~ ^[a-z_][a-z0-9_-]{0,31}$ ]] && getent group "${u}" >/dev/null 2>&1 && vsb_grp="${u}"
 	[[ -L ${vsb_lib} ]] && { vstacklet::backup::say "warning: ${vsb_lib} is a symbolic link; no status is written." && return 1; }
 	install -d -m 755 -o root -g root "${vsb_lib}" || { vstacklet::backup::say "warning: cannot make ${vsb_lib}." && return 1; }
 }
 
-# @script-note: a JSON string from $1 (quotes and backslashes escaped, control characters left out), or null for - or empty
+# @script-note: a JSON string from $1 (printable ASCII only, so it is always valid UTF-8; quotes and backslashes escaped), or null for - or empty
 vstacklet::backup::jstr() {
 	local v="$1"
 	[[ -z ${v} || ${v} == - ]] && { printf 'null'; return 0; }
+	v="$(printf '%s' "${v}" | LC_ALL=C tr -cd '\040-\176')"
 	v="${v//\\/\\\\}"
 	v="${v//\"/\\\"}"
-	printf '"%s"' "$(printf '%s' "${v}" | tr -d '\000-\037')"
+	printf '"%s"' "${v}"
 }
 
 # @script-note: a whole number from $1, or null
@@ -1192,7 +1290,11 @@ vstacklet::backup::status_write() {
 			printf '\n    {"name": %s, "kind": %s, "sets": %s, "free_bytes": %s, "result": %s}' "$(vstacklet::backup::jstr "${n}")" "$(vstacklet::backup::jstr "${k}")" "$(vstacklet::backup::jnum "${v}")" "$(vstacklet::backup::jnum "${x}")" "$(vstacklet::backup::jstr "${res}")"
 		done < <(grep '^remote ' "${f}" 2>/dev/null)
 		printf '\n  ],\n  "last_good_nightly": %s,\n  "next_run": %s,\n  "identity": %s,\n' "$(vstacklet::backup::jstr "${good}")" "$(vstacklet::backup::jstr "$(vstacklet::backup::next_run)")" "$([[ ${mode} == age ]] && printf '"not-proven"' || printf null)"
-		printf '  "door": {"last_request": %s, "result": %s, "next_allowed": %s}\n}\n' "$(vstacklet::backup::jstr "$(sed -n 's/^last_request //p' "${d}" 2>/dev/null)")" "$(vstacklet::backup::jstr "$(sed -n 's/^result //p' "${d}" 2>/dev/null)")" "$(vstacklet::backup::jstr "$(sed -n 's/^next_allowed //p' "${d}" 2>/dev/null)")"
+		x="$(sed -n 's/^result //p' "${d}" 2>/dev/null)"
+		[[ ${x} == running && ! $(systemctl show -P ActiveState vsbackup-request.service 2>/dev/null) =~ ^(active|activating)$ ]] && x=failed
+		v="$(sed -n 's/^next_allowed //p' "${d}" 2>/dev/null)"
+		[[ ${v} =~ ^[0-9]{4}- && $(date -u -d "${v}" +%s 2>/dev/null || echo 0) -le $(date -u +%s) ]] && v=""
+		printf '  "door": {"last_request": %s, "result": %s, "next_allowed": %s}\n}\n' "$(vstacklet::backup::jstr "$(sed -n 's/^last_request //p' "${d}" 2>/dev/null)")" "$(vstacklet::backup::jstr "${x}")" "$(vstacklet::backup::jstr "${v}")"
 	} >"${vsb_lib}/status.json.new" || { rm -f "${vsb_lib}/status.json.new"; vstacklet::backup::say "warning: could not write ${vsb_lib}/status.json." && return 0; }
 	if ! { chown "root:${vsb_grp}" "${vsb_lib}/status.json.new" && chmod 640 "${vsb_lib}/status.json.new" && mv -f "${vsb_lib}/status.json.new" "${vsb_lib}/status.json"; }; then rm -f "${vsb_lib}/status.json.new"; vstacklet::backup::say "warning: could not write ${vsb_lib}/status.json."; fi
 	return 0
@@ -1262,7 +1364,8 @@ vstacklet::backup::door() {
 		read -r -a w <<<"${t}"
 		opts+=("${w[@]}")
 	done
-	printf '%s\n' "${vsb_saved[@]}" | grep -q '^--backup-recipient ' && opts+=(--backup-kind door)
+	# @script-note: a door set is its own kind in both modes (door-<UTC time>), one kept, so a site asking every day never pushes a nightly out; it waits for a backup still running, as the nightly does
+	opts+=(--backup-kind door --backup-wait)
 	if "${vsb_sbin}" --backup "${opts[@]}"; then res=ran; else res=failed; fi
 	vstacklet::backup::door_state "${now}" "${res}" "$(date -u -d "@$((now + 86400))" +%Y-%m-%dT%H:%M:%SZ)" "${now}"
 	[[ ${res} == ran ]]
@@ -1448,7 +1551,7 @@ vstacklet::backup::check() {
 		vsb_set="$(find "${vsb_root}" -mindepth 1 -maxdepth 1 -type d -printf '%f\n' 2>/dev/null | grep -E '^((nightly|manual|door|prerestore|final)-)?[0-9]{8}T[0-9]{6}Z$' | awk '{t = $0; sub(/^[a-z]+-/, "", t); print t, $0}' | LC_ALL=C sort | tail -n 1 | cut -d' ' -f2)"
 		[[ -n ${vsb_set} ]] || vstacklet::backup::die "there is no backup in ${vsb_root}. Nothing was changed."
 	fi
-	if [[ ${vsb_set} =~ ^[a-z]+- ]]; then
+	if [[ ${vsb_set} =~ ^[a-z]+- && ! -f ${vsb_root}/${vsb_set}/manifest.gpg ]]; then
 		vstacklet::backup::agecheck
 		return
 	fi
@@ -1531,6 +1634,7 @@ vstacklet::backup::agecheck() {
 	[[ -d ${s} && ! -L ${s} ]] || vstacklet::backup::die "there is no backup ${vsb_set} in ${vsb_root} (ls ${vsb_root} lists them). Nothing was changed."
 	[[ -f ${s}/SHA256SUMS && -f ${s}/SHA256SUMS.sig ]] || vstacklet::backup::die "${vsb_set} is not a whole set (SHA256SUMS or SHA256SUMS.sig is missing). Nothing was changed."
 	vstacklet::backup::say "checking ${vsb_set} without its age identity ..."
+	command -v openssl >/dev/null 2>&1 || vstacklet::backup::die "openssl is not installed; the check of an age-mode set verifies its signature with it (apt-get install openssl). Nothing was changed."
 	vstacklet::backup::signkey
 	if vstacklet::backup::verify "${s}/SHA256SUMS" "${s}/SHA256SUMS.sig"; then vstacklet::backup::say "ok: SHA256SUMS.sig verifies with ${vsb_sign}."; else vstacklet::backup::say "fail: SHA256SUMS.sig does not verify with ${vsb_sign}."; fails=$((fails + 1)); fi
 	while read -r sum name; do
@@ -1762,7 +1866,7 @@ vstacklet::backup::schedule() {
 	vstacklet::backup::folders
 	[[ -x ${vsb_sbin} && -f ${vsb_libfile} ]] || vstacklet::backup::die "the schedule runs ${vsb_sbin} with its library ${vsb_libfile}, and they are not both here; run this with vstacklet (which installs them) or put vsbackup in place first. Nothing was changed."
 	vstacklet::backup::conf_read
-	if ((${#vsb_recips[@]} == 0)) && printf '%s\n' "${vsb_saved[@]}" | grep -q '^--backup-recipient '; then vstacklet::backup::say "warning: the schedule set before was in age mode; this one has no --backup-recipient, so its sets are encrypted with gpg (${vsb_key})."; fi
+	if ((${#vsb_recips[@]} == 0)) && printf '%s\n' "${vsb_saved[@]}" | grep -q '^--backup-recipient '; then vstacklet::backup::die "this server's schedule is in age mode ($(printf '%s\n' "${vsb_saved[@]}" | grep -c '^--backup-recipient ') keys saved in ${vsb_conf}); a schedule without --backup-recipient would encrypt with a key kept on this server. Give the keys again with --backup-recipient, or, to go back to gpg mode on purpose, run --backup-schedule off first. Nothing was changed."; fi
 	if ((${#vsb_recips[@]})); then
 		vstacklet::backup::agemode
 	else
@@ -1797,7 +1901,7 @@ vstacklet::backup::schedule() {
 		printf '%s\n' "# Written by vStacklet (vstacklet --backup-schedule, vsbackup schedule); remove with vstacklet --backup-schedule off" "[Unit]" "Description=vStacklet backup" "After=network-online.target mariadb.service mysql.service postgresql.service" "Wants=network-online.target" "" "[Service]" "Type=oneshot" "Environment=HOME=/root" "ExecStart=${cmd[*]}" "UMask=0077" "Nice=10" "IOSchedulingClass=idle" "NoNewPrivileges=yes" "PrivateTmp=yes" >"${vsb_unit}.service.new" &&
 			printf '%s\n' "# Written by vStacklet (vstacklet --backup-schedule, vsbackup schedule); remove with vstacklet --backup-schedule off" "[Unit]" "Description=vStacklet backup every day at ${vsb_time}${vsb_tz:+ ${vsb_tz}}" "" "[Timer]" "OnCalendar=*-*-* ${vsb_time}:00${vsb_tz:+ ${vsb_tz}}" "Persistent=true" ${vsb_delay:+"RandomizedDelaySec=${vsb_delay}min"} "" "[Install]" "WantedBy=timers.target" >"${vsb_unit}.timer.new" &&
 			printf '%s\n' "# Written by vStacklet (vstacklet --backup-schedule, vsbackup schedule): a run-now request from the site; remove with vstacklet --backup-schedule off" "[Unit]" "Description=vsbackup run-now requests" "" "[Path]" "DirectoryNotEmpty=${vsb_lib}/requests" "Unit=vsbackup-request.service" "TriggerLimitIntervalSec=0" "" "[Install]" "WantedBy=paths.target" >"${vsb_door}.path.new" &&
-			printf '%s\n' "# Written by vStacklet (vstacklet --backup-schedule, vsbackup schedule); remove with vstacklet --backup-schedule off" "[Unit]" "Description=vsbackup run-now request" "After=network-online.target mariadb.service mysql.service postgresql.service" "StartLimitIntervalSec=0" "" "[Service]" "Type=oneshot" "Environment=HOME=/root" "ExecStart=${vsb_sbin} door" "UMask=0077" "Nice=10" "IOSchedulingClass=idle" "NoNewPrivileges=yes" "PrivateTmp=yes" >"${vsb_door}.service.new" &&
+			printf '%s\n' "# Written by vStacklet (vstacklet --backup-schedule, vsbackup schedule); remove with vstacklet --backup-schedule off" "[Unit]" "Description=vsbackup run-now request" "After=network-online.target mariadb.service mysql.service postgresql.service" "StartLimitIntervalSec=0" "" "[Service]" "Type=oneshot" "Environment=HOME=/root" "ExecStart=${vsb_sbin} door" "ExecStopPost=/usr/bin/find ${vsb_lib}/requests -mindepth 1 -maxdepth 1 -exec rm -rf --one-file-system -- {} +" "TimeoutStartSec=6h" "UMask=0077" "Nice=10" "IOSchedulingClass=idle" "NoNewPrivileges=yes" "PrivateTmp=yes" >"${vsb_door}.service.new" &&
 			mv -f "${vsb_unit}.service.new" "${vsb_unit}.service" && mv -f "${vsb_unit}.timer.new" "${vsb_unit}.timer" && mv -f "${vsb_door}.service.new" "${vsb_door}.service" && mv -f "${vsb_door}.path.new" "${vsb_door}.path"
 	) || { rm -f "${vsb_unit}.service.new" "${vsb_unit}.timer.new" "${vsb_door}.service.new" "${vsb_door}.path.new"; vstacklet::backup::die "cannot write the backup schedule."; }
 	if ! { systemctl daemon-reload && systemctl enable --now vstacklet-backup.timer >/dev/null 2>&1 && systemctl restart vstacklet-backup.timer && systemctl enable --now vsbackup-request.path >/dev/null 2>&1; }; then vstacklet::backup::die "systemd did not take the backup schedule (systemctl status vstacklet-backup.timer vsbackup-request.path)."; fi
