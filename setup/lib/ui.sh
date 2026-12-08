@@ -215,6 +215,13 @@ vstacklet::help::display() {
 	vstacklet::shell::misc::nl
 	vstacklet::shell::text::white " --backup-schedule HH:MM|off"
 	vstacklet::shell::text::white "    Runs --backup every day at that time, with the --backup- options given beside it (keeping 7 unless --backup-keep says otherwise); off removes the schedule."
+	vstacklet::shell::text::white "    --backup-tz ZONE runs it in that time zone; --backup-delay N starts it up to N minutes late at random. The schedule also opens the site's run-now door (/var/lib/vsbackup/requests)."
+	vstacklet::shell::misc::nl
+	vstacklet::shell::text::white " --backup-recipient AGE-KEY (age mode)"
+	vstacklet::shell::text::white "    With --backup or --backup-schedule: encrypts each file with age to this public key (repeat, up to 4) instead of gpg; sets are signed with /etc/vstacklet/backup-sign.key. --backup-bundle also uploads each set as one set.tar."
+	vstacklet::shell::misc::nl
+	vstacklet::shell::text::white " --backup-status [--backup-json]"
+	vstacklet::shell::text::white "    The last run, each stage and remote, the next run and the signing key (vsbackup status); with --backup-json, /var/lib/vsbackup/status.json."
 	vstacklet::shell::misc::nl
 	vstacklet::shell::text::white " -r, --reboot"
 	vstacklet::shell::text::white "    Reboots the server after installation is complete."
