@@ -3,13 +3,13 @@
 # <START METADATA>
 # @file_name: vsbackup.sh
 # @version: 4.2.0
-# @description: vsbackup, the short command over vStacklet's backups: installed by vStacklet as /usr/local/sbin/vsbackup and run as root.
+# @description: vsbackup, the standalone backup command: installed by vStacklet as /usr/local/sbin/vsbackup with its library /usr/local/lib/vsbackup/backup.sh, or put on any server by hand; it needs no vStacklet install. Run as root.
 #
 # @project_name: vstacklet
 #
 # @path: setup/vsbackup.sh
 #
-# @brief: vsbackup runs vStacklet's backup commands with the options the schedule saved in /etc/vstacklet/backup.conf: `vsbackup run` takes a backup now, `vsbackup check [set]` checks one, `vsbackup restore <set>` puts one back, `vsbackup schedule <HH:MM|off> [--tz ZONE] [--backup- options]` sets the one daily timer, `vsbackup status [--json]` shows the last run, and `vsbackup door` answers the site's run-now request (run by vsbackup-request.service). Every command runs `vstacklet` itself, which checks each option; vsbackup reads backup.conf line by line and never runs it.
+# @brief: vsbackup runs the backup commands of its library (vStacklet's backup module, checked against the SHA-256 pinned here, so a library from another version is refused) on any server, a vStacklet 3.x or 4.x server or none, with the options the schedule saved in /etc/vstacklet/backup.conf: `vsbackup run` takes a backup now, `vsbackup check [set]` checks one, `vsbackup restore <set>` puts one back, `vsbackup schedule <HH:MM|off> [--tz ZONE] [--backup- options]` sets the one daily timer, `vsbackup status [--json]` shows the last run, and `vsbackup door` answers the site's run-now request (run by vsbackup-request.service). The module's own options (--backup, --backup-check, --restore, --backup-schedule, --backup-status and the --backup- options) are taken as they are, as the schedule's units run them. Every option is checked by the module; vsbackup reads backup.conf line by line and never runs it.
 #
 # @save_tasks:
 #  automated_versioning: false
@@ -25,7 +25,9 @@
 ##################################################################################
 set -u
 export LC_ALL=C PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
-vs=/usr/local/bin/vstacklet conf=/etc/vstacklet/backup.conf
+conf=/etc/vstacklet/backup.conf lib=/usr/local/lib/vsbackup/backup.sh
+# @script-note: the library's SHA-256, the backup module of the same vStacklet commit; written with the module (developer_resources/pin-modules.sh checks it)
+VSBACKUP_LIB_SHA256=bcda52d7afd512bd22d4d68c84efcd9c40a81f7b30ba9050aa0458671d90edf9
 
 usage() {
 	printf '%s\n' "usage: vsbackup <command>" \
@@ -41,6 +43,21 @@ usage() {
 die() {
 	printf 'vsbackup: %s\n' "$*" >&2
 	exit 1
+}
+
+# the backup module, loaded from its pinned library, run with the options given; it exits when done
+vsb() {
+	local d="${lib%/*}"
+	[[ -d ${d} && ! -L ${d} && -f ${lib} && ! -L ${lib} ]] || die "its library ${lib} is missing; put it back from vStacklet's setup/lib/backup.sh at the same version (the README's backups item says how). Nothing was changed."
+	[[ $(stat -c %u "${d}") == 0 && $(( 0$(stat -c %a "${d}") & 022 )) -eq 0 && $(stat -c %u "${lib}") == 0 && $(( 0$(stat -c %a "${lib}") & 022 )) -eq 0 ]] || die "${lib} and its folder must be owned by root and writable only by root. Nothing was changed."
+	[[ $(sha256sum "${lib}" | cut -d' ' -f1) == "${VSBACKUP_LIB_SHA256}" ]] || die "${lib} is not the library this vsbackup was made with (another version); install the two from the same vStacklet commit. Nothing was changed."
+	set +u
+	# shellcheck disable=SC2034 # read by the library (vstacklet::backup::first)
+	declare -g vsb_standalone=1
+	# shellcheck source=/dev/null
+	source "${lib}"
+	vstacklet::backup::first "$@"
+	exit 0
 }
 
 # the options the schedule saved, as words for vstacklet: every line but the server id and the schedule's own (time zone, delay)
@@ -65,11 +82,13 @@ saved() {
 }
 
 [[ ${EUID} -eq 0 ]] || die "run vsbackup as root."
-[[ -x ${vs} ]] || die "${vs} is missing; vsbackup runs vStacklet's backup commands."
 (($#)) || { usage && exit 1; }
 cmd="$1"
 shift
 case "${cmd}" in
+--backup | --backup-* | --restore)
+	vsb "${cmd}" "$@"
+	;;
 run)
 	kind=manual
 	if (($#)); then
@@ -77,17 +96,17 @@ run)
 		kind=final
 	fi
 	saved
-	if [[ -n ${age} ]]; then exec "${vs}" --backup "${opts[@]}" --backup-kind "${kind}"; fi
+	if [[ -n ${age} ]]; then vsb --backup "${opts[@]}" --backup-kind "${kind}"; fi
 	[[ ${kind} == final ]] && die "--final is a kind of age-mode set; set age mode with vsbackup schedule ... --backup-recipient <key>."
-	exec "${vs}" --backup "${opts[@]}"
+	vsb --backup "${opts[@]}"
 	;;
 check)
 	(($# <= 1)) || die "check takes at most one set name."
-	exec "${vs}" --backup-check "$@"
+	vsb --backup-check "$@"
 	;;
 restore)
 	(($# == 1)) || die "restore takes one set name."
-	exec "${vs}" --restore "$1"
+	vsb --restore "$1"
 	;;
 schedule)
 	(($#)) || die "schedule takes a time of day (HH:MM) or off."
@@ -107,18 +126,18 @@ schedule)
 			;;
 		esac
 	done
-	exec "${vs}" --backup-schedule "${t}" "${a[@]}"
+	vsb --backup-schedule "${t}" "${a[@]}"
 	;;
 status)
 	if (($#)); then
 		[[ $1 == --json && $# -eq 1 ]] || die "status takes only --json."
-		exec "${vs}" --backup-status --backup-json
+		vsb --backup-status --backup-json
 	fi
-	exec "${vs}" --backup-status
+	vsb --backup-status
 	;;
 door)
 	(($# == 0)) || die "door takes no options."
-	exec "${vs}" --backup-door
+	vsb --backup-door
 	;;
 help | -h | --help)
 	usage

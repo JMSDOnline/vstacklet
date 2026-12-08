@@ -57,7 +57,7 @@ vstacklet::backup::first() {
 	declare -g vsb_who="vStacklet backup"
 	[[ ${EUID} -eq 0 ]] || vstacklet::backup::die "run vstacklet as root."
 	declare -g vsb_root=/backup/vstacklet vsb_key=/root/vstacklet/backup.key vsb_rconf=/root/.config/rclone/rclone.conf vsb_unit=/etc/systemd/system/vstacklet-backup vsb_work="" vsb_scratch="" vsb_pg_scratch="" vsb_pg="" vsb_pre="" vsb_new=""
-	declare -g vsb_conf=/etc/vstacklet/backup.conf vsb_sign=/etc/vstacklet/backup-sign.key vsb_vconf=/etc/vstacklet/rclone.conf vsb_lib=/var/lib/vsbackup vsb_door=/etc/systemd/system/vsbackup-request vsb_sbin=/usr/local/sbin/vsbackup vsb_track=""
+	declare -g vsb_conf=/etc/vstacklet/backup.conf vsb_sign=/etc/vstacklet/backup-sign.key vsb_vconf=/etc/vstacklet/rclone.conf vsb_lib=/var/lib/vsbackup vsb_door=/etc/systemd/system/vsbackup-request vsb_sbin=/usr/local/sbin/vsbackup vsb_libfile=/usr/local/lib/vsbackup/backup.sh vsb_track=""
 	vstacklet::backup::args "$@"
 	local t
 	for t in gpg gpgconf flock gzip tar findmnt; do
@@ -69,7 +69,8 @@ vstacklet::backup::first() {
 			command -v "${t}" >/dev/null 2>&1 || vstacklet::backup::die "${t} is not installed; --backup-recipient (age mode) needs it: apt-get install age zstd openssl. Nothing was changed."
 		done
 	fi
-	[[ -f ${VSTACKLET_MARKER} ]] || vstacklet::backup::die "this server has no finished vStacklet 4 install (${VSTACKLET_MARKER} is missing); the backup commands work on servers vStacklet 4 installed. On a vStacklet 3.x server, vs-backup keeps working. Nothing was changed."
+	# @script-note: vsbackup runs these commands on any server, whatever installed it (vsb_standalone, set by vsbackup); vstacklet itself runs them on a finished vStacklet 4 install
+	if [[ -z ${vsb_standalone-} && ! -f ${VSTACKLET_MARKER-} ]]; then vstacklet::backup::die "this server has no finished vStacklet 4 install (${VSTACKLET_MARKER-} is missing); on any other server use vsbackup, which needs no vStacklet install (the README's backups item says how to put it there). Nothing was changed."; fi
 	trap 'vstacklet::backup::cleanup' EXIT
 	trap 'exit 1' SIGINT SIGTERM SIGHUP
 	umask 077
@@ -96,14 +97,15 @@ vstacklet::backup::first() {
 	exit 0
 }
 
-# @script-note: installs vsbackup, the short command over these options, as /usr/local/sbin/vsbackup from this vStacklet's own checkout, whenever a backup command runs, so it always matches the installed vStacklet
+# @script-note: installs vsbackup (the standalone command the schedule and the run-now door run) as /usr/local/sbin/vsbackup and this module as its library /usr/local/lib/vsbackup/backup.sh, from this vStacklet's own checkout, whenever vstacklet runs a backup command, so both match the installed vStacklet; vsbackup itself never installs anything
 vstacklet::backup::command() {
-	local src="${vstacklet_base_path}/setup/vsbackup.sh"
-	[[ -f ${src} && ! -L ${src} ]] || return 0
-	[[ $(stat -c '%u' "${src}") == 0 ]] || return 0
-	[[ -L ${vsb_sbin} ]] && vstacklet::backup::die "${vsb_sbin} is a symbolic link. Nothing was changed."
-	cmp -s "${src}" "${vsb_sbin}" 2>/dev/null && return 0
-	install -m 0755 -o root -g root "${src}" "${vsb_sbin}" || vstacklet::backup::say "warning: could not install vsbackup as ${vsb_sbin}."
+	local src="${vstacklet_base_path-}/setup/vsbackup.sh" lib="${vstacklet_base_path-}/setup/lib/backup.sh"
+	[[ -z ${vsb_standalone-} && -n ${vstacklet_base_path-} ]] || return 0
+	[[ -f ${src} && ! -L ${src} && -f ${lib} && ! -L ${lib} ]] || return 0
+	[[ $(stat -c '%u' "${src}") == 0 && $(stat -c '%u' "${lib}") == 0 ]] || return 0
+	[[ -L ${vsb_sbin} || -L ${vsb_libfile} || -L ${vsb_libfile%/*} ]] && vstacklet::backup::die "${vsb_sbin}, ${vsb_libfile} or its folder is a symbolic link. Nothing was changed."
+	cmp -s "${src}" "${vsb_sbin}" 2>/dev/null && cmp -s "${lib}" "${vsb_libfile}" 2>/dev/null && return 0
+	if ! { install -d -m 0755 -o root -g root "${vsb_libfile%/*}" && install -m 0644 -o root -g root "${lib}" "${vsb_libfile}" && install -m 0755 -o root -g root "${src}" "${vsb_sbin}"; }; then vstacklet::backup::die "could not install vsbackup as ${vsb_sbin} with its library ${vsb_libfile}; the schedule and the run-now door run it. Nothing was changed."; fi
 	return 0
 }
 
@@ -331,7 +333,8 @@ vstacklet::backup::key() {
 	[[ -L ${vsb_key} ]] && vstacklet::backup::die "${vsb_key} is a symbolic link; the key must be a file. Nothing was changed."
 	if [[ ! -e ${vsb_key} ]]; then
 		[[ ${1-} == make ]] || vstacklet::backup::die "the backup key ${vsb_key} is missing, and no backup can be decrypted without it. Put your copy of the key back (owned by root, mode 600), then run this again. Nothing was changed."
-		[[ -d /root/vstacklet && ! -L /root/vstacklet ]] || vstacklet::backup::die "/root/vstacklet is missing; it holds the backup key."
+		[[ -L /root/vstacklet ]] && vstacklet::backup::die "/root/vstacklet is a symbolic link; it holds the backup key."
+		[[ -d /root/vstacklet ]] || install -d -m 700 -o root -g root /root/vstacklet || vstacklet::backup::die "cannot make /root/vstacklet; it holds the backup key."
 		# @script-note: the key is written by a redirect, never passed as an argument
 		(umask 077 && head -c 48 /dev/urandom | base64 -w 0 >"${vsb_key}.new" && printf '\n' >>"${vsb_key}.new" && mv -f "${vsb_key}.new" "${vsb_key}") || { rm -f "${vsb_key}.new"; vstacklet::backup::die "cannot write the backup key ${vsb_key}."; }
 		vsb_newkey=1
@@ -620,7 +623,7 @@ vstacklet::backup::take() {
 	part="${vsb_work}/set"
 	mkdir -m 700 "${part}" || vstacklet::backup::die "cannot write to ${vsb_work}."
 	{
-		printf 'format=1\ncreated=%s\nhost=%s\nvstacklet=%s\nengine=%s %s\nnote=%s\n' "${stamp}" "$(hostname)" "$(awk '/^# @version:/ {print $3; exit}' "${vstacklet_base_path}/setup/vstacklet-server-stack.sh" 2>/dev/null)" "${vsb_engine:-none}" "${vsb_version}" "${1-}"
+		printf 'format=1\ncreated=%s\nhost=%s\nvstacklet=%s\nengine=%s %s\nnote=%s\n' "${stamp}" "$(hostname)" "$(if [[ -n ${vsb_standalone-} ]]; then printf 'vsbackup-%s' "$(awk '/^# @version:/ {print $3; exit}' "${vsb_libfile}" 2>/dev/null)"; else awk '/^# @version:/ {print $3; exit}' "${vstacklet_base_path-}/setup/vstacklet-server-stack.sh" 2>/dev/null; fi)" "${vsb_engine:-none}" "${vsb_version}" "${1-}"
 		[[ -n ${vsb_pg-} ]] && printf 'pg=%s\n' "${vsb_pg_version}"
 		((${#vsb_recips[@]})) && printf 'mode=age\nkind=%s\nserver=%s\nrecipients=%s\n' "${vsb_kind}" "${vsb_sid}" "${#vsb_recips[@]}"
 	} >"${part}/manifest"
@@ -809,7 +812,7 @@ vstacklet::backup::signkey() {
 	[[ -L ${vsb_sign} ]] && vstacklet::backup::die "${vsb_sign} is a symbolic link; the signing key must be a file. Nothing was changed."
 	if [[ ! -e ${vsb_sign} ]]; then
 		[[ ${1-} == make ]] || vstacklet::backup::die "the signing key ${vsb_sign} is missing. Nothing was changed."
-		[[ -d /etc/vstacklet && ! -L /etc/vstacklet ]] || vstacklet::backup::die "/etc/vstacklet is missing; it holds the signing key."
+		vstacklet::backup::etcdir
 		(umask 077 && openssl genpkey -algorithm ed25519 -out "${vsb_sign}.new" 2>/dev/null && mv -f "${vsb_sign}.new" "${vsb_sign}") || { rm -f "${vsb_sign}.new"; vstacklet::backup::die "cannot make the signing key ${vsb_sign}."; }
 		vstacklet::backup::say "a new signing key was made: ${vsb_sign}. Its public key is $(vstacklet::backup::signpub); keep a copy of it off this server: a restore on a new server trusts the sets this key signed."
 	fi
@@ -861,9 +864,15 @@ vstacklet::backup::conf_read() {
 	return 0
 }
 
+# @script-note: /etc/vstacklet, where backup.conf, the signing key and vsbackup's remotes live; made (root, 755) on a server vStacklet did not install
+vstacklet::backup::etcdir() {
+	[[ -L /etc/vstacklet ]] && vstacklet::backup::die "/etc/vstacklet is a symbolic link. Nothing was changed."
+	[[ -d /etc/vstacklet ]] || install -d -m 755 -o root -g root /etc/vstacklet || vstacklet::backup::die "cannot make /etc/vstacklet."
+}
+
 # @script-note: writes backup.conf whole (this server's id, then the option lines given), by a rename
 vstacklet::backup::conf_write() {
-	[[ -d /etc/vstacklet && ! -L /etc/vstacklet ]] || vstacklet::backup::die "/etc/vstacklet is missing."
+	vstacklet::backup::etcdir
 	[[ -L ${vsb_conf} ]] && vstacklet::backup::die "${vsb_conf} is a symbolic link. Nothing was changed."
 	# @script-note: each part is an if, so an empty id or no options never fails the write
 	if ! (
@@ -1254,7 +1263,7 @@ vstacklet::backup::door() {
 		opts+=("${w[@]}")
 	done
 	printf '%s\n' "${vsb_saved[@]}" | grep -q '^--backup-recipient ' && opts+=(--backup-kind door)
-	if /usr/local/bin/vstacklet --backup "${opts[@]}"; then res=ran; else res=failed; fi
+	if "${vsb_sbin}" --backup "${opts[@]}"; then res=ran; else res=failed; fi
 	vstacklet::backup::door_state "${now}" "${res}" "$(date -u -d "@$((now + 86400))" +%Y-%m-%dT%H:%M:%SZ)" "${now}"
 	[[ ${res} == ran ]]
 }
@@ -1739,7 +1748,7 @@ vstacklet::backup::restore() {
 # @description: `vstacklet --backup-schedule HH:MM` (and `vsbackup schedule HH:MM`, which writes the same one timer; the later replaces the earlier and says so) runs `vstacklet --backup` every day at that time through a systemd timer (Persistent, so a run missed while the server was off happens at the next boot), in the server's time zone or the one `--backup-tz` names, starting up to `--backup-delay` minutes late at random, with the `--backup-` options given beside it and `--backup-keep 7` unless another count is given; the scheduled run waits up to 3 hours for a backup still running. Its output is in the journal (journalctl -u vstacklet-backup). The options are checked as a run would check them before the timer is written, and saved in /etc/vstacklet/backup.conf for `vsbackup run` and the run-now door (/var/lib/vsbackup/requests, watched by vsbackup-request.path). `vstacklet --backup-schedule off` removes the timer and the door; vstacklet --rollback removes them too.
 ##################################################################################
 vstacklet::backup::schedule() {
-	local -a cmd=(/usr/local/bin/vstacklet --backup --backup-wait) a=() save=()
+	local -a cmd=("${vsb_sbin}" --backup --backup-wait) a=() save=()
 	local x had=""
 	if [[ ${vsb_time} == off ]]; then
 		[[ -e ${vsb_unit}.timer || -e ${vsb_unit}.service || -e ${vsb_door}.path || -e ${vsb_door}.service ]] || { vstacklet::backup::say "no backup schedule is set; nothing was changed." && return 0; }
@@ -1751,6 +1760,7 @@ vstacklet::backup::schedule() {
 	fi
 	[[ -e ${vsb_unit}.timer ]] && had=1
 	vstacklet::backup::folders
+	[[ -x ${vsb_sbin} && -f ${vsb_libfile} ]] || vstacklet::backup::die "the schedule runs ${vsb_sbin} with its library ${vsb_libfile}, and they are not both here; run this with vstacklet (which installs them) or put vsbackup in place first. Nothing was changed."
 	vstacklet::backup::conf_read
 	if ((${#vsb_recips[@]} == 0)) && printf '%s\n' "${vsb_saved[@]}" | grep -q '^--backup-recipient '; then vstacklet::backup::say "warning: the schedule set before was in age mode; this one has no --backup-recipient, so its sets are encrypted with gpg (${vsb_key})."; fi
 	if ((${#vsb_recips[@]})); then
