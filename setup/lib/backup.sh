@@ -69,7 +69,7 @@ vstacklet::backup::first() {
 			command -v "${t}" >/dev/null 2>&1 || vstacklet::backup::die "${t} is not installed; --backup-recipient (age mode) needs it: apt-get install age zstd openssl. Nothing was changed."
 		done
 	fi
-	# @script-note: vsbackup's floor on a server vStacklet did not install: systemd 251 or newer (the timer's next start is read as a Unix time, which the run-now door's rule needs), that is Debian 12, Ubuntu 24.04 and later
+	# @script-note: vsbackup's floor on a server vStacklet did not install: systemd 251 or newer (its timer list as JSON gives the next start the run-now door's rule needs), that is Debian 12, Ubuntu 24.04 and later
 	if [[ -n ${vsb_standalone-} ]]; then
 		t="$(systemctl --version 2>/dev/null | awk 'NR == 1 {print $2}')"
 		if ! [[ ${t} =~ ^[0-9]+ ]] || ((${t%%[!0-9]*} < 251)); then vstacklet::backup::die "vsbackup needs systemd 251 or newer (Debian 12, Ubuntu 24.04 and later); this server has ${t:-no systemd}. Nothing was changed."; fi
@@ -1258,12 +1258,21 @@ vstacklet::backup::jnum() {
 	if [[ $1 =~ ^[0-9]{1,19}$ ]]; then printf '%s' "$((10#$1))"; else printf 'null'; fi
 }
 
+# @script-note: the timer's next start as a Unix time, or nothing without a schedule; read from systemctl's JSON timer list (microseconds), since systemctl show prints this property as a local date whatever --timestamp says
+vstacklet::backup::nextstart() {
+	local t
+	[[ -e ${vsb_unit}.timer ]] || return 0
+	t="$(systemctl list-timers --all -o json vstacklet-backup.timer 2>/dev/null | grep -oE '"next":[0-9]+' | head -n 1)"
+	t="${t#\"next\":}"
+	[[ ${t} =~ ^[0-9]{15,17}$ ]] && printf '%s' "$((t / 1000000))"
+	return 0
+}
+
 # @script-note: the timer's next start in UTC, or empty without a schedule
 vstacklet::backup::next_run() {
 	local t
-	[[ -e ${vsb_unit}.timer ]] || return 0
-	t="$(systemctl show --timestamp=unix -P NextElapseUSecRealtime vstacklet-backup.timer 2>/dev/null)"
-	[[ ${t} =~ ^@([0-9]{9,11})$ ]] && date -u -d "@${BASH_REMATCH[1]}" +%Y-%m-%dT%H:%M:%SZ
+	t="$(vstacklet::backup::nextstart)"
+	[[ -n ${t} ]] && date -u -d "@${t}" +%Y-%m-%dT%H:%M:%SZ
 	return 0
 }
 
@@ -1365,8 +1374,7 @@ vstacklet::backup::door() {
 	vstacklet::backup::doorfolder
 	now="$(date -u +%s)"
 	last="$(sed -n 's/^last_epoch \([0-9]\{9,11\}\)$/\1/p' "${vsb_lib}/door" 2>/dev/null)"
-	t="$(systemctl show --timestamp=unix -P NextElapseUSecRealtime vstacklet-backup.timer 2>/dev/null)"
-	[[ ${t} =~ ^@([0-9]{9,11})$ ]] && next="${BASH_REMATCH[1]}"
+	next="$(vstacklet::backup::nextstart)"
 	if [[ -n ${last} ]] && ((now - last < 86400)); then
 		res=dropped-daily-limit allowed="$(date -u -d "@$((last + 86400))" +%Y-%m-%dT%H:%M:%SZ)"
 	elif [[ $(systemctl show -P ActiveState vstacklet-backup.service 2>/dev/null) =~ ^(active|activating|reloading)$ ]] || { [[ -n ${next-} ]] && ((next - now < 3600)); }; then
