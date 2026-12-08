@@ -763,6 +763,7 @@ vstacklet::backup::run() {
 	vstacklet::backup::databases
 	vstacklet::backup::directories
 	((${#vsb_take_dbs[@]} + ${#vsb_take_pgdbs[@]} + ${#vsb_take_dirs[@]})) || vstacklet::backup::die "nothing to back up: no database and no folder (by default every database and /var/www). Nothing was changed."
+	vstacklet::backup::room
 	vstacklet::backup::take ""
 	stamp="${vsb_stamp}"
 	vsb_t_set="${stamp}"
@@ -775,9 +776,9 @@ vstacklet::backup::run() {
 	fi
 	# @script-note: a failed copy to one remote never stops the copy to another, and still lets the local rotation run, so a remote that stays down does not fill the disk; the run then ends with an error naming each remote that failed
 	local -a rfail=() bad=()
-	if ((${#vsb_recips[@]} && ${#vsb_rn[@]})); then vstacklet::backup::workdir && vstacklet::backup::stage "${stamp}"; fi
+	((${#vsb_rn[@]})) && vstacklet::backup::workdir
 	for i in "${!vsb_rn[@]}"; do
-		if vstacklet::backup::remote_copy "${stamp}" "${i}"; then rfail[i]=0; else rfail[i]=1 && bad+=("${vsb_rn[i]}"); fi
+		if vstacklet::backup::remote_copy "${stamp}" "${i}" && vstacklet::backup::catchup "${stamp}" "${i}"; then rfail[i]=0; else rfail[i]=1 && bad+=("${vsb_rn[i]}"); fi
 	done
 	if [[ -n ${vsb_keep} ]] || ((${#vsb_recips[@]})); then vstacklet::backup::rotate "${vsb_keep}" "${stamp}" "${rfail[@]}"; fi
 	vstacklet::backup::cleanup
@@ -903,7 +904,7 @@ vstacklet::backup::remote_copy() {
 	vstacklet::backup::track "remote ${vsb_rn[i]} uploaded" failed
 	vstacklet::backup::track "remote ${vsb_rn[i]} verified" skipped
 	vsb_r_free[i]="" vsb_r_sets[i]=""
-	((${#vsb_recips[@]})) && from="${vsb_stage}"
+	((${#vsb_recips[@]})) && vstacklet::backup::stage "${set}" && from="${vsb_stage}"
 	vstacklet::backup::say "copying ${set} to ${to} ..."
 	free="$(rclone --ask-password=false --config "${conf}" about --json "${vsb_rb[i]%%:*}:" 2>/dev/null | grep -oE '"free": ?[0-9]+' | grep -oE '[0-9]+$')"
 	need="$(du -sbL -- "${from}" | cut -f1)"
@@ -936,12 +937,54 @@ vstacklet::backup::remote_copy() {
 
 # @script-note: the age-mode set as it goes to the remotes, in the work folder: hard links to the set's files, and with --backup-bundle set.tar, one plain tar of every file of the set (SHA256SUMS and SHA256SUMS.sig included, ciphertext inside), so whoever downloads one file has the whole set; the counts file stays here
 vstacklet::backup::stage() {
-	declare -g vsb_stage="${vsb_work}/stage"
+	declare -g vsb_stage="${vsb_work}/stage-$1"
 	local -a files=()
+	[[ -d ${vsb_stage} ]] && return 0
 	if ! { mkdir -m 700 "${vsb_stage}" && cp -al -- "${vsb_root}/$1/." "${vsb_stage}/"; }; then vstacklet::backup::die "cannot stage ${1} for the remotes."; fi
 	[[ -n ${vsb_bundle} ]] || return 0
 	mapfile -t files < <(cd "${vsb_root}/$1" && LC_ALL=C ls -1)
 	tar -C "${vsb_root}/$1" --owner=0 --group=0 --numeric-owner --mode=600 -cf "${vsb_stage}/set.tar" -- "${files[@]}" || vstacklet::backup::die "cannot write the bundle set.tar for ${1}."
+}
+
+# @script-note: catches up remote number $2 after set $1 reached it: every set here that the rules keep and the remote lacks (a night whose copy failed, say) is copied there too, oldest first
+vstacklet::backup::catchup() {
+	local cur="$1" i="$2" s re='^[0-9]{8}T[0-9]{6}Z$'
+	local -a here=() there=() drop=()
+	((${#vsb_recips[@]})) && re='^((nightly|manual|door|prerestore|final)-)?[0-9]{8}T[0-9]{6}Z$'
+	mapfile -t here < <(find "${vsb_root}" -mindepth 1 -maxdepth 1 -type d -printf '%f\n' | grep -E "${re}" | grep -vxF -- "${cur}" | awk '{t = $0; sub(/^[a-z]+-/, "", t); print t, $0}' | LC_ALL=C sort | cut -d' ' -f2)
+	((${#here[@]})) || return 0
+	mapfile -t drop < <(printf '%s\n' "${here[@]}" "${cur}" | vstacklet::backup::prune "${vsb_keep}" "${cur}")
+	mapfile -t there < <(rclone --ask-password=false --config "${vsb_rc[i]}" lsf --dirs-only "${vsb_rb[i]}" 2>/dev/null | sed 's#/$##')
+	for s in "${here[@]}"; do
+		[[ ${s} =~ ^[0-9]{8}T && ${#vsb_recips[@]} -gt 0 ]] && continue
+		printf '%s\n' "${drop[@]}" "${there[@]}" | grep -qxF -- "${s}" && continue
+		# @script-note: only a whole set here is sent: in age mode one whose signature verifies
+		if ((${#vsb_recips[@]})); then vstacklet::backup::verify "${vsb_root}/${s}/SHA256SUMS" "${vsb_root}/${s}/SHA256SUMS.sig" || continue; fi
+		vstacklet::backup::say "catching up: ${s} is not at ${vsb_rb[i]} yet."
+		vstacklet::backup::remote_copy "${s}" "${i}" || return 1
+	done
+	return 0
+}
+
+# @script-note: the free-space rule: before anything is written, the databases and folders as they are now (uncompressed, so an upper bound) must fit in /backup/vstacklet's free space, twice over in age mode with the bundle (set.tar is made beside the set); the run is refused with the numbers otherwise, so a nearly full disk never fills up during a backup
+vstacklet::backup::room() {
+	local need=0 n d x free
+	for n in "${vsb_take_dbs[@]}"; do
+		x="$(vstacklet::backup::sql "SELECT COALESCE(SUM(data_length + index_length), 0) FROM information_schema.tables WHERE table_schema = '${n}';")"
+		[[ ${x} =~ ^[0-9]+$ ]] && need=$((need + x))
+	done
+	for n in "${vsb_take_pgdbs[@]}"; do
+		x="$(vstacklet::backup::pgsql "SELECT pg_database_size('${n}');")"
+		[[ ${x} =~ ^[0-9]+$ ]] && need=$((need + x))
+	done
+	for d in "${vsb_take_dirs[@]}"; do
+		x="$(du -sbx -- "${d}" 2>/dev/null | cut -f1)"
+		[[ ${x} =~ ^[0-9]+$ ]] && need=$((need + x))
+	done
+	((${#vsb_recips[@]})) && [[ -n ${vsb_bundle} ]] && need=$((need * 2))
+	free="$(df -B1 --output=avail "${vsb_root}" 2>/dev/null | tail -n 1 | tr -d ' ')"
+	[[ ${free} =~ ^[0-9]+$ ]] || vstacklet::backup::die "cannot read the free space in ${vsb_root}. Nothing was changed."
+	((free > need)) || vstacklet::backup::die "this backup needs up to ${need} bytes (the databases and folders as they are now, uncompressed${vsb_bundle:+, and the bundle}) and ${vsb_root} has ${free} bytes free; nothing was taken. Free some space, or choose less with --backup-db and --backup-dir. Nothing was changed."
 }
 
 # @script-note: the set names in a list on stdin that a run removes (one per line), keeping $1 nightly sets (the shipped rule: the newest $1, when $1 is given; sets named by time alone, from before age mode, count as nightly), manual and prerestore sets for 7 days, one door set (the newest), every final set; $2 is never removed
