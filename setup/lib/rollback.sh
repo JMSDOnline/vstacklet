@@ -403,7 +403,7 @@ vstacklet::rollback::plan() {
 	fi
 	# @script-note: the backup schedule is vStacklet's own and goes; the backups and their key stay, since the rollback deletes the sites and databases they may be the only copy of
 	[[ -e /etc/systemd/system/vstacklet-backup.timer || -e /etc/systemd/system/vstacklet-backup.service ]] && vstacklet::shell::text::white " - remove the backup schedule (vstacklet-backup.timer)"
-	[[ -e /etc/systemd/system/vsbackup-request.path || -e /etc/systemd/system/vsbackup-request.service || -e /usr/local/sbin/vsbackup || -e /usr/local/lib/vsbackup || -e /var/lib/vsbackup ]] && vstacklet::shell::text::white " - remove vsbackup (/usr/local/sbin/vsbackup and its library /usr/local/lib/vsbackup), its status and run-now folder (/var/lib/vsbackup) and its request units (vsbackup-request.path and .service); the age-mode signing key goes with /etc/vstacklet"
+	[[ -e /etc/systemd/system/vsbackup-request.path || -e /etc/systemd/system/vsbackup-request.service || -e /usr/local/sbin/vsbackup || -e /usr/local/lib/vsbackup || -e /var/lib/vsbackup ]] && vstacklet::shell::text::white " - remove vsbackup (/usr/local/sbin/vsbackup and its library /usr/local/lib/vsbackup), its status and run-now folder (/var/lib/vsbackup) and its request units (vsbackup-request.path and .service); the signing key (age mode and the heartbeat) and the heartbeat's URL go with /etc/vstacklet"
 	# @script-note: the age-mode trust anchor goes with /etc/vstacklet: its public half, fingerprint and the server id are shown first, to be kept, since a restore on a new server trusts that key and the server id names this server's folders at the remotes, which no later run rotates
 	if [[ -f /etc/vstacklet/backup-sign.key ]]; then
 		local spub ssid

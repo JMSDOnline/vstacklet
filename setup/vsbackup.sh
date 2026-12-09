@@ -9,7 +9,7 @@
 #
 # @path: setup/vsbackup.sh
 #
-# @brief: vsbackup runs the backup commands of its library (vStacklet's backup module, checked against the SHA-256 pinned here, so a library from another version is refused) on any server, a vStacklet 3.x or 4.x server or none, with the options the schedule saved in /etc/vstacklet/backup.conf: `vsbackup run` takes a backup now, `vsbackup check [set]` checks one, `vsbackup restore <set>` puts one back, `vsbackup schedule <HH:MM|off> [--tz ZONE] [--backup- options]` sets the one daily timer, `vsbackup status [--json]` shows the last run, and `vsbackup door` answers the site's run-now request (run by vsbackup-request.service). The module's own options (--backup, --backup-check, --restore, --backup-schedule, --backup-status and the --backup- options) are taken as they are, as the schedule's units run them. Every option is checked by the module; vsbackup reads backup.conf line by line and never runs it.
+# @brief: vsbackup runs the backup commands of its library (vStacklet's backup module, checked against the SHA-256 pinned here, so a library from another version is refused) on any server, a vStacklet 3.x or 4.x server or none, with the options the schedule saved in /etc/vstacklet/backup.conf: `vsbackup run` takes a backup now, `vsbackup check [set]` checks one, `vsbackup restore <set>` puts one back, `vsbackup schedule <HH:MM|off> [--tz ZONE] [--backup- options]` sets the one daily timer, `vsbackup status [--json]` shows the last run, `vsbackup door` answers the site's run-now request (run by vsbackup-request.service), and `vsbackup heartbeat --url URL` posts the status after each run, signed with the signing key, to URL (`--show-key` prints the key to register there, `--send` posts once now, `--off` stops it). The module's own options (--backup, --backup-check, --restore, --backup-schedule, --backup-status, --backup-heartbeat and the --backup- options) are taken as they are, as the schedule's units run them. Every option is checked by the module; vsbackup reads backup.conf line by line and never runs it.
 #
 # @save_tasks:
 #  automated_versioning: false
@@ -27,7 +27,7 @@ set -u
 export LC_ALL=C PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
 conf=/etc/vstacklet/backup.conf lib=/usr/local/lib/vsbackup/backup.sh
 # @script-note: the library's SHA-256, the backup module of the same vStacklet commit; written with the module (developer_resources/pin-modules.sh checks it)
-VSBACKUP_LIB_SHA256=8f1e7d86564ffeaa698eeea91f16296766d4577ebfc380d566ec5c9f9264df76
+VSBACKUP_LIB_SHA256=c869eeb4e2f4595697f3e55f455c15a4482b52f9537b43ebd4682dfd11d11445
 
 usage() {
 	printf '%s\n' "usage: vsbackup <command>" \
@@ -37,6 +37,7 @@ usage() {
 		"  schedule <HH:MM|off> [--tz ZONE] [--backup- options]   back up every day at that time (in ZONE), or remove the schedule" \
 		"  status [--json]                      the last run, each stage and remote, the next run and the signing key" \
 		"  door                                 answer the site's run-now request (vsbackup-request.service runs it)" \
+		"  heartbeat [--url URL|--off|--show-key|--send]   after each run post the status, signed, to URL; stop it; print the key to register; post once now" \
 		"Options and sets: vstacklet --help and the README's backups item."
 }
 
@@ -141,6 +142,21 @@ status)
 door)
 	(($# == 0)) || die "door takes no options."
 	vsb --backup-door
+	;;
+heartbeat)
+	(($#)) || vsb --backup-heartbeat
+	case "$1" in
+	--url)
+		(($# == 2)) || die "heartbeat --url takes one URL."
+		[[ $2 == https://* || $2 == http://* ]] || die "heartbeat --url takes a URL (https://...)."
+		vsb --backup-heartbeat "$2"
+		;;
+	--off | --show-key | --send)
+		(($# == 1)) || die "heartbeat $1 takes nothing else."
+		vsb --backup-heartbeat "${1#--}"
+		;;
+	*) die "heartbeat takes --url URL, --off, --show-key or --send (or nothing, to show it)." ;;
+	esac
 	;;
 help | -h | --help)
 	usage

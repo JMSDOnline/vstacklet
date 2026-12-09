@@ -42,6 +42,7 @@
 # @option: `--backup-dir <folder|none>` - back up this folder (repeat for more); `none` for no folder; by default /var/www
 # @option: `--backup-keep <1-365>` - keep the newest backups, here and at the remote, and remove older ones (the schedule keeps 7 unless told otherwise)
 # @option: `--backup-remote <remote:path>` - also copy each backup to this rclone remote
+# @option: `--backup-heartbeat [URL|off|show-key|send]` - after each backup run, post the status, the UTC time and a counter that only goes up to URL, signed with the signing key (/etc/vstacklet/backup-sign.key); `off` stops it, `show-key` prints the public key to register at the URL's owner, `send` posts once now; alone it shows the heartbeat
 # @example: vstacklet --backup
 # @example: vstacklet --backup-schedule 02:30 --backup-keep 14 --backup-remote offsite:vstacklet
 # @example: vstacklet --backup-check
@@ -57,7 +58,7 @@ vstacklet::backup::first() {
 	declare -g vsb_who="vStacklet backup"
 	[[ ${EUID} -eq 0 ]] || vstacklet::backup::die "run vstacklet as root."
 	declare -g vsb_root=/backup/vstacklet vsb_key=/root/vstacklet/backup.key vsb_rconf=/root/.config/rclone/rclone.conf vsb_unit=/etc/systemd/system/vstacklet-backup vsb_work="" vsb_scratch="" vsb_pg_scratch="" vsb_pg="" vsb_pre="" vsb_new=""
-	declare -g vsb_conf=/etc/vstacklet/backup.conf vsb_sign=/etc/vstacklet/backup-sign.key vsb_vconf=/etc/vstacklet/rclone.conf vsb_lib=/var/lib/vsbackup vsb_door=/etc/systemd/system/vsbackup-request vsb_sbin=/usr/local/sbin/vsbackup vsb_libfile=/usr/local/lib/vsbackup/backup.sh vsb_track=""
+	declare -g vsb_conf=/etc/vstacklet/backup.conf vsb_sign=/etc/vstacklet/backup-sign.key vsb_vconf=/etc/vstacklet/rclone.conf vsb_lib=/var/lib/vsbackup vsb_door=/etc/systemd/system/vsbackup-request vsb_sbin=/usr/local/sbin/vsbackup vsb_libfile=/usr/local/lib/vsbackup/backup.sh vsb_track="" vsb_hbconf=/etc/vstacklet/heartbeat.conf
 	vstacklet::backup::args "$@"
 	local t
 	for t in gpg gpgconf flock gzip tar findmnt; do
@@ -109,6 +110,7 @@ vstacklet::backup::first() {
 	backup-schedule) vstacklet::backup::schedule ;;
 	backup-status) vstacklet::backup::status_show ;;
 	backup-door) vstacklet::backup::door ;;
+	backup-heartbeat) vstacklet::backup::heartbeat ;;
 	esac
 	exit 0
 }
@@ -181,15 +183,19 @@ vstacklet::backup::cleanup() {
 # @description: Reads the backup commands' options strictly: one command, only `--backup-` options beside it, every value checked against a strict pattern before it is used (it may end up in the schedule's unit file).
 ##################################################################################
 vstacklet::backup::args() {
-	declare -g vsb_mode="" vsb_set="" vsb_keep="" vsb_remote="" vsb_time="" vsb_bundle="" vsb_kind="" vsb_tz="" vsb_delay="" vsb_wait="" vsb_json=""
+	declare -g vsb_mode="" vsb_set="" vsb_keep="" vsb_remote="" vsb_time="" vsb_bundle="" vsb_kind="" vsb_tz="" vsb_delay="" vsb_wait="" vsb_json="" vsb_hb=""
 	declare -ga vsb_dbs=() vsb_dirs=() vsb_recips=()
 	local d e
 	while (($#)); do
 		case "$1" in
-		--backup | --backup-check | --restore | --backup-schedule | --backup-status | --backup-door)
-			[[ -z ${vsb_mode} ]] || vstacklet::backup::die "use one of --backup, --backup-check, --restore, --backup-schedule and --backup-status at a time. Nothing was changed."
+		--backup | --backup-check | --restore | --backup-schedule | --backup-status | --backup-door | --backup-heartbeat)
+			[[ -z ${vsb_mode} ]] || vstacklet::backup::die "use one of --backup, --backup-check, --restore, --backup-schedule, --backup-status and --backup-heartbeat at a time. Nothing was changed."
 			vsb_mode="${1#--}"
-			if [[ $1 == --backup-check ]] && (($# > 1)) && [[ $2 != -* ]]; then
+			if [[ $1 == --backup-heartbeat ]] && (($# > 1)) && [[ $2 != -* ]]; then
+				[[ $2 == off || $2 == show-key || $2 == send ]] || vstacklet::backup::hb_urlok "$2" || vstacklet::backup::die "--backup-heartbeat takes an https:// URL (http:// only to this server itself: localhost, 127.0.0.1 or [::1]; letters, digits and . _ ~ / - in its path, 300 characters at most), off, show-key or send. Nothing was changed."
+				vsb_hb="$2"
+				shift
+			elif [[ $1 == --backup-check ]] && (($# > 1)) && [[ $2 != -* ]]; then
 				vstacklet::backup::setname "$1" "$2" any
 				shift
 			elif [[ $1 == --restore ]]; then
@@ -268,12 +274,12 @@ vstacklet::backup::args() {
 			shift
 			;;
 		*)
-			vstacklet::backup::die "${1} cannot go with the backup commands; run --backup, --backup-check, --restore, --backup-schedule or --backup-status with only the --backup- options. Nothing was changed."
+			vstacklet::backup::die "${1} cannot go with the backup commands; run --backup, --backup-check, --restore, --backup-schedule, --backup-status or --backup-heartbeat with only the --backup- options. Nothing was changed."
 			;;
 		esac
 	done
 	[[ -n ${vsb_mode} ]] || vstacklet::backup::die "the --backup- options go with --backup or --backup-schedule. Nothing was changed."
-	if [[ ${vsb_mode} == backup-check || ${vsb_mode} == restore || ${vsb_mode} == backup-status || ${vsb_mode} == backup-door || ${vsb_time} == off ]]; then
+	if [[ ${vsb_mode} == backup-check || ${vsb_mode} == restore || ${vsb_mode} == backup-status || ${vsb_mode} == backup-door || ${vsb_mode} == backup-heartbeat || ${vsb_time} == off ]]; then
 		if ((${#vsb_dbs[@]} + ${#vsb_dirs[@]} + ${#vsb_recips[@]})) || [[ -n ${vsb_keep}${vsb_remote}${vsb_bundle}${vsb_kind}${vsb_tz}${vsb_delay}${vsb_wait} ]]; then vstacklet::backup::die "--${vsb_mode}${vsb_time:+ ${vsb_time}} takes no other options. Nothing was changed."; fi
 	fi
 	[[ -n ${vsb_json} && ${vsb_mode} != backup-status ]] && vstacklet::backup::die "--backup-json goes with --backup-status. Nothing was changed."
@@ -826,15 +832,19 @@ vstacklet::backup::run() {
 # @script-note: age mode's own setup: this server's id (made once and kept in /etc/vstacklet/backup.conf; it names the server's folder at each remote, never its host or domain name), the signing key (made on the first age-mode run), and age's arguments for the keys given
 vstacklet::backup::agemode() {
 	local k
-	vstacklet::backup::conf_read
-	if [[ -z ${vsb_sid} ]]; then
-		vsb_sid="$(LC_ALL=C tr -dc '[:lower:]' </dev/urandom | head -c 12)"
-		[[ ${vsb_sid} =~ ^[a-z]{12}$ ]] || vstacklet::backup::die "cannot make this server's backup id."
-		vstacklet::backup::conf_write "${vsb_saved[@]}"
-	fi
+	vstacklet::backup::serverid
 	vstacklet::backup::signkey make
 	declare -ga vsb_age_args=()
 	for k in "${vsb_recips[@]}"; do vsb_age_args+=(-r "${k}"); done
+}
+
+# @script-note: this server's backup id, made once (12 random lowercase letters) and kept in backup.conf with the options saved there; age mode names the server's folder at each remote by it, and the heartbeat carries it
+vstacklet::backup::serverid() {
+	vstacklet::backup::conf_read
+	[[ -n ${vsb_sid} ]] && return 0
+	vsb_sid="$(LC_ALL=C tr -dc '[:lower:]' </dev/urandom | head -c 12)"
+	[[ ${vsb_sid} =~ ^[a-z]{12}$ ]] || vstacklet::backup::die "cannot make this server's backup id."
+	vstacklet::backup::conf_write "${vsb_saved[@]}"
 }
 
 ##################################################################################
@@ -1211,6 +1221,8 @@ vstacklet::backup::track_end() {
 		} >"${vsb_lib}/last-run.new" && mv -f "${vsb_lib}/last-run.new" "${vsb_lib}/last-run"
 	) || vstacklet::backup::say "warning: could not write ${vsb_lib}/last-run."
 	vstacklet::backup::status_write
+	# @script-note: the heartbeat goes after every run, a failed one too; a heartbeat that is not kept is a warning and never changes the run's result
+	vstacklet::backup::hb_post || true
 }
 
 # @script-note: ok when both of remote $1's stages passed, else failed
@@ -1345,6 +1357,7 @@ vstacklet::backup::status_show() {
 	vstacklet::backup::say "sets here: $(find "${vsb_root}" -mindepth 1 -maxdepth 1 -type d -printf '%f\n' 2>/dev/null | grep -cE '^((nightly|manual|door|prerestore|final)-)?[0-9]{8}T[0-9]{6}Z$') in ${vsb_root}; next run: $(x="$(vstacklet::backup::next_run)" && printf '%s' "${x:-none (no schedule)}")"
 	if [[ -f ${vsb_sign} ]]; then vstacklet::backup::signpub_say; fi
 	grep -q '^mode age' "${f}" 2>/dev/null && vstacklet::backup::say "warning: age identity not yet proven: no set has been decrypted with it yet (the identity stays off this server)."
+	vstacklet::backup::hb_say
 	return 0
 }
 
@@ -1415,6 +1428,182 @@ vstacklet::backup::doorfolder() {
 	local q="${vsb_lib}/requests"
 	[[ -L ${q} ]] && vstacklet::backup::die "${q} is a symbolic link. Nothing was changed."
 	if ! { install -d -m 1730 -o root -g "${vsb_grp}" "${q}" && chmod 1730 "${q}" && chown "root:${vsb_grp}" "${q}"; }; then vstacklet::backup::die "cannot make ${q}."; fi
+}
+
+##################################################################################
+# @name: vstacklet::backup::heartbeat
+# @description: `vsbackup heartbeat` (vstacklet --backup-heartbeat): after each backup run, a failed one too, vsbackup posts the run's status (status.json, format 1), the UTC time and a counter that only goes up to one URL, signed with the server's Ed25519 signing key (/etc/vstacklet/backup-sign.key, the key age mode signs sets with; made here when it is missing, in either mode), so the URL's owner can tell this server's word from anyone else's and a replayed post from a new one. The URL is kept in /etc/vstacklet/heartbeat.conf (root, mode 600: a URL may carry its own secret), and is never in a command line, the status or the journal.
+#
+# notes:
+# - the post: POST with the headers X-Vsbackup-Key (SHA256:<hex>, the signing key's fingerprint as vsbackup status prints it) and X-Vsbackup-Signature (base64 of the Ed25519 signature over the body's exact bytes); the body, at most 16 KiB, is {"format": 1, "server_id": <this server's backup id>, "time": "YYYY-MM-DDTHH:MM:SSZ", "counter": <whole number>, "status": <status.json>}
+# - the counter is the time in microseconds, or one more than the last one sent when that is higher (a clock set back), kept in /var/lib/vsbackup/heartbeat (root, 600) before the post; a server whose state was lost still sends a higher counter than before
+# - the answer: 204 means kept; any other is recorded with its status and, when the answer is {"error": tag}, the tag alone, never any other text of the answer; vsbackup status shows the last one
+# - an https:// URL, or http:// only to this server itself (localhost, 127.0.0.1, [::1]); redirects are never followed
+# @option: `--backup-heartbeat <URL>` - post to URL after each run (replaces the URL set before); prints the public key and fingerprint to register there
+# @option: `--backup-heartbeat off` - stop the heartbeat (the signing key and the counter stay)
+# @option: `--backup-heartbeat show-key` - print the signing key's public half and fingerprint
+# @option: `--backup-heartbeat send` - post the current status now, once (to check the key is registered); ends in an error when it is not kept
+# @option: `--backup-heartbeat` - show the URL's host, the last post and its answer
+# @example: vsbackup heartbeat --url https://backups.example.com/api/backups/heartbeat
+# @example: vsbackup heartbeat --send
+# @break
+##################################################################################
+vstacklet::backup::heartbeat() {
+	local t was=""
+	case "${vsb_hb}" in
+	"")
+		vstacklet::backup::hb_read || vstacklet::backup::die "${vsb_hbconf} is not as vStacklet writes it (above). Nothing was changed."
+		[[ -n ${vsb_hburl} ]] || vstacklet::backup::say "no heartbeat is set; set one with vsbackup heartbeat --url URL (vstacklet --backup-heartbeat URL)."
+		vstacklet::backup::hb_say
+		[[ -f ${vsb_sign} ]] && vstacklet::backup::signpub_say
+		;;
+	off)
+		[[ -e ${vsb_hbconf} || -L ${vsb_hbconf} ]] || { vstacklet::backup::say "no heartbeat is set; nothing was changed." && return 0; }
+		rm -f -- "${vsb_hbconf}" || vstacklet::backup::die "cannot remove ${vsb_hbconf}."
+		vstacklet::backup::say "the heartbeat is off; the signing key ${vsb_sign} and the counter stay, so turning it on again goes on from here."
+		;;
+	show-key)
+		[[ -e ${vsb_sign} || -L ${vsb_sign} ]] || vstacklet::backup::die "this server has no signing key yet; vsbackup heartbeat --url URL makes it, as does the first age-mode backup. Nothing was changed."
+		vstacklet::backup::signkey
+		vstacklet::backup::signpub_say
+		;;
+	send)
+		vstacklet::backup::hb_read || vstacklet::backup::die "${vsb_hbconf} is not as vStacklet writes it (above). Nothing was changed."
+		[[ -n ${vsb_hburl} ]] || vstacklet::backup::die "no heartbeat is set; set one with vsbackup heartbeat --url URL. Nothing was sent."
+		vstacklet::backup::signkey
+		vstacklet::backup::status_write
+		vstacklet::backup::hb_post || vstacklet::backup::die "the heartbeat was not kept (above)."
+		;;
+	*)
+		for t in curl openssl; do
+			command -v "${t}" >/dev/null 2>&1 || vstacklet::backup::die "${t} is not installed; the heartbeat needs it: apt-get install curl openssl. Nothing was changed."
+		done
+		vstacklet::backup::hb_read || vstacklet::backup::die "${vsb_hbconf} is not as vStacklet writes it (above); remove it with vsbackup heartbeat --off, then set the URL again. Nothing was changed."
+		[[ -n ${vsb_hburl} && ${vsb_hburl} != "${vsb_hb}" ]] && was="$(vstacklet::backup::hb_host "${vsb_hburl}")"
+		vstacklet::backup::signkey make
+		vstacklet::backup::serverid
+		vstacklet::backup::etcdir
+		[[ -L ${vsb_hbconf} ]] && vstacklet::backup::die "${vsb_hbconf} is a symbolic link. Nothing was changed."
+		if ! (umask 077 && printf '# Written by vStacklet (vsbackup heartbeat, vstacklet --backup-heartbeat); read line by line, never run\nurl=%s\n' "${vsb_hb}" >"${vsb_hbconf}.new" && mv -f "${vsb_hbconf}.new" "${vsb_hbconf}"); then
+			rm -f "${vsb_hbconf}.new"
+			vstacklet::backup::die "cannot write ${vsb_hbconf}."
+		fi
+		vstacklet::backup::say "heartbeat set${was:+ (it replaces the one to ${was})}: after each backup run the status is posted to $(vstacklet::backup::hb_host "${vsb_hb}"), signed with the signing key."
+		vstacklet::backup::say "register this public key with the heartbeat's owner: $(vstacklet::backup::signpub) ($(vstacklet::backup::signpub fp)); then check it with vsbackup heartbeat --send."
+		;;
+	esac
+}
+
+# @script-note: true when $1 is a URL the heartbeat takes: https:// to any host, http:// only to this server itself, a path of letters, digits and . _ ~ / - (no query, no user, no spaces or quotes, so it is safe in curl's config and the conf file), 300 characters at most
+vstacklet::backup::hb_urlok() {
+	local re='^(https://[A-Za-z0-9]([A-Za-z0-9.-]{0,251}[A-Za-z0-9])?|http://(localhost|127\.0\.0\.1|\[::1\]))(:[0-9]{1,5})?(/[A-Za-z0-9._~/-]*)?$'
+	[[ ${#1} -le 300 && $1 =~ ${re} ]]
+}
+
+# @script-note: the URL's scheme and host (and port), never its path, which may carry a secret
+vstacklet::backup::hb_host() {
+	local h="${1#*://}"
+	printf '%s://%s' "${1%%://*}" "${h%%/*}"
+}
+
+# @script-note: reads heartbeat.conf (root's, mode 600, one url= line checked as the option is) into vsb_hburl, empty when there is none; returns 1, saying why, when the file is not as vStacklet writes it
+vstacklet::backup::hb_read() {
+	local l
+	declare -g vsb_hburl=""
+	[[ -e ${vsb_hbconf} || -L ${vsb_hbconf} ]] || return 0
+	if ! [[ -f ${vsb_hbconf} && ! -L ${vsb_hbconf} && $(stat -c '%u %a' "${vsb_hbconf}") =~ ^0\ [46]00$ ]]; then vstacklet::backup::say "warning: ${vsb_hbconf} must be a file owned by root and readable by root only." && return 1; fi
+	while IFS= read -r l || [[ -n ${l} ]]; do
+		case "${l}" in
+		"" | \#*) ;;
+		url=*)
+			if [[ -n ${vsb_hburl} ]] || ! vstacklet::backup::hb_urlok "${l#url=}"; then vsb_hburl="" && vstacklet::backup::say "warning: ${vsb_hbconf} holds a url line vStacklet does not take, or two." && return 1; fi
+			vsb_hburl="${l#url=}"
+			;;
+		*) vsb_hburl="" && vstacklet::backup::say "warning: ${vsb_hbconf} holds a line vStacklet does not take." && return 1 ;;
+		esac
+	done <"${vsb_hbconf}"
+	return 0
+}
+
+# @script-note: one line on the heartbeat for vsbackup status: where it goes (the host only) and the last post's time, counter and answer
+vstacklet::backup::hb_say() {
+	local f="${vsb_lib}/heartbeat"
+	vstacklet::backup::hb_read || return 0
+	[[ -n ${vsb_hburl} ]] || return 0
+	if [[ -f ${f} ]] && grep -q '^sent ' "${f}"; then
+		vstacklet::backup::say "heartbeat: to $(vstacklet::backup::hb_host "${vsb_hburl}"); last sent $(sed -n 's/^sent //p' "${f}") with counter $(sed -n 's/^counter //p' "${f}"), answer: $(sed -n 's/^answer //p' "${f}")"
+	else
+		vstacklet::backup::say "heartbeat: to $(vstacklet::backup::hb_host "${vsb_hburl}"); not sent yet (vsbackup heartbeat --send sends one now)."
+	fi
+}
+
+##################################################################################
+# @name: vstacklet::backup::hb_post
+# @description: Posts one heartbeat when a URL is set (nothing, and true, when none is): status.json as written, this server's id, the UTC time and the next counter, signed with the signing key, to the URL through curl, whose URL and headers go in on its standard input (a URL may carry a secret, and a command line is readable by every user). True when the answer is 204 (kept); else it says why in one line and returns 1. It never stops the command it runs in.
+##################################################################################
+vstacklet::backup::hb_post() {
+	local d rc
+	vstacklet::backup::hb_read || { vstacklet::backup::say "warning: no heartbeat was sent." && return 1; }
+	[[ -n ${vsb_hburl} ]] || return 0
+	vstacklet::backup::libdir || { vstacklet::backup::say "warning: no heartbeat was sent (${vsb_lib})." && return 1; }
+	d="$(umask 077 && mktemp -d)" || { vstacklet::backup::say "warning: no heartbeat was sent (no private folder)." && return 1; }
+	vstacklet::backup::hb_send "${d}"
+	rc=$?
+	rm -rf -- "${d}"
+	return "${rc}"
+}
+
+# @script-note: hb_post's work in private folder $1: the counter, the body, the signature, the post and its answer, under the heartbeat's own lock so two posts never take one counter
+vstacklet::backup::hb_send() {
+	local d="$1" f="${vsb_lib}/heartbeat" host fp sig n us now code tag ans lk t p=https
+	host="$(vstacklet::backup::hb_host "${vsb_hburl}")"
+	for t in curl openssl; do
+		command -v "${t}" >/dev/null 2>&1 || { vstacklet::backup::say "warning: ${t} is not installed; no heartbeat was sent to ${host} (apt-get install curl openssl)." && return 1; }
+	done
+	if ! [[ -f ${vsb_sign} && ! -L ${vsb_sign} && $(stat -c '%u %a' "${vsb_sign}") =~ ^0\ [46]00$ ]] || ! fp="$(vstacklet::backup::signpub fp)"; then vstacklet::backup::say "warning: the signing key ${vsb_sign} is missing or not root's only; no heartbeat was sent to ${host} (vsbackup heartbeat --url URL makes the key)." && return 1; fi
+	[[ -n ${vsb_sid-} ]] || vstacklet::backup::conf_read
+	[[ ${vsb_sid-} =~ ^[a-z]{12}$ ]] || { vstacklet::backup::say "warning: this server has no backup id in ${vsb_conf}; no heartbeat was sent to ${host} (vsbackup heartbeat --url URL makes it)." && return 1; }
+	[[ -f ${vsb_lib}/status.json && ! -L ${vsb_lib}/status.json ]] || { vstacklet::backup::say "warning: ${vsb_lib}/status.json is missing; no heartbeat was sent to ${host}." && return 1; }
+	[[ -L ${f} || -L ${f}.lock ]] && { vstacklet::backup::say "warning: ${f} or its lock is a symbolic link; no heartbeat was sent to ${host}." && return 1; }
+	exec {lk}>>"${f}.lock" || { vstacklet::backup::say "warning: cannot open ${f}.lock; no heartbeat was sent to ${host}." && return 1; }
+	if ! flock -w 120 "${lk}"; then exec {lk}>&- && vstacklet::backup::say "warning: another heartbeat held ${f}.lock for 2 minutes; none was sent to ${host}." && return 1; fi
+	# @script-note: the counter: the time in microseconds, or one more than the last sent when the clock went back; saved before the post, so a post that stops part way never lets one counter go out twice
+	n="$(sed -n 's/^counter \([0-9]\{1,16\}\)$/\1/p' "${f}" 2>/dev/null | head -n 1)"
+	us="$(date -u +%s%6N)"
+	[[ ${us} =~ ^[0-9]{16}$ ]] || { exec {lk}>&- && vstacklet::backup::say "warning: cannot read the clock; no heartbeat was sent to ${host}." && return 1; }
+	now="${us:0:10}"
+	[[ -n ${n} ]] && ((10#${n} >= 10#${us})) && us="$((10#${n} + 1))"
+	us="$((10#${us}))"
+	t="$(date -u -d "@${now}" +%Y-%m-%dT%H:%M:%SZ)"
+	vstacklet::backup::hb_state "${us}" "$(sed -n 's/^sent //p' "${f}" 2>/dev/null | head -n 1)" "$(sed -n 's/^answer //p' "${f}" 2>/dev/null | head -n 1)" || { exec {lk}>&- && vstacklet::backup::say "warning: cannot write ${f}; no heartbeat was sent to ${host}." && return 1; }
+	{ printf '{"format":1,"server_id":"%s","time":"%s","counter":%s,"status":' "${vsb_sid}" "${t}" "${us}" && cat -- "${vsb_lib}/status.json" && printf '}'; } >"${d}/body" || { exec {lk}>&- && vstacklet::backup::say "warning: cannot compose the heartbeat; none was sent to ${host}." && return 1; }
+	(($(stat -c %s "${d}/body") <= 16384)) || { exec {lk}>&- && vstacklet::backup::say "warning: the heartbeat is over 16 KiB; none was sent to ${host}." && return 1; }
+	sig="$(openssl pkeyutl -sign -rawin -inkey "${vsb_sign}" -in "${d}/body" 2>/dev/null | base64 -w 0)"
+	[[ ${sig} =~ ^[A-Za-z0-9+/]{86}==$ ]] || { exec {lk}>&- && vstacklet::backup::say "warning: openssl did not sign the heartbeat; none was sent to ${host}." && return 1; }
+	[[ ${vsb_hburl} == http://* ]] && p=http
+	code="$(printf 'url = "%s"\nheader = "Content-Type: application/json"\nheader = "X-Vsbackup-Key: %s"\nheader = "X-Vsbackup-Signature: %s"\n' "${vsb_hburl}" "${fp}" "${sig}" | curl -sS -K - --proto "=${p}" --max-redirs 0 --connect-timeout 10 --max-time 30 --max-filesize 65536 -A vsbackup -o "${d}/answer" -w '%{http_code}' --data-binary "@${d}/body" 2>"${d}/err")"
+	rc=$?
+	if [[ ${code} == 204 && ${rc} -eq 0 ]]; then
+		ans=204
+	elif [[ ${code} =~ ^[1-5][0-9][0-9]$ ]]; then
+		tag="$(head -c 256 "${d}/answer" 2>/dev/null | sed -nE '1s/^\{ *"error" *: *"([a-z_]{1,24})" *\}$/\1/p')"
+		ans="${code} ${tag:-other}"
+	else
+		ans="no answer (curl exit ${rc})"
+	fi
+	vstacklet::backup::hb_state "${us}" "${t}" "${ans}" || vstacklet::backup::say "warning: could not write ${f}."
+	exec {lk}>&-
+	if [[ ${ans} == 204 ]]; then
+		vstacklet::backup::say "heartbeat kept at ${host} (counter ${us})."
+		return 0
+	fi
+	vstacklet::backup::say "warning: the heartbeat to ${host} was not kept: ${ans}$([[ ${ans} == no\ answer* ]] && printf ': %s' "$(head -c 200 "${d}/err" | LC_ALL=C tr -cd '\040-\176')")."
+	return 1
+}
+
+# @script-note: writes the heartbeat's root-only state file: $1 the counter, $2 when the last post was sent, $3 its answer
+vstacklet::backup::hb_state() {
+	(umask 077 && printf 'counter %s\nsent %s\nanswer %s\n' "$1" "${2:--}" "${3:--}" >"${vsb_lib}/heartbeat.new" && mv -f "${vsb_lib}/heartbeat.new" "${vsb_lib}/heartbeat")
 }
 
 # @script-note: picks the backup to check or restore (the newest when none is named), then checks its files against SHA256SUMS and decrypts its manifest into vsb_man
