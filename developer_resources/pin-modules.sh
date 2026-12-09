@@ -25,8 +25,8 @@ main() {
 	local miss
 	miss="$(comm -23 <(grep -hv '^[[:space:]]*#' "${root}/setup/lib/backup.sh" "${root}/setup/vsbackup.sh" "${root}/setup/lib/rollback.sh" "${root}/setup/lib/system.sh" | grep -oE 'vstacklet::backup::[a-z_]+' | sort -u) <(grep -oE '^vstacklet::backup::[a-z_]+\(\)' "${root}/setup/lib/backup.sh" | tr -d '()' | sort -u))"
 	[[ -z ${miss} ]] || { printf 'pin-modules: called and not defined in setup/lib/backup.sh: %s\n' "${miss//$'\n'/ }" >&2; exit 1; }
-	# @script-note: vsbackup loads the backup module alone, so the module calls no function of another vStacklet module
-	miss="$(grep -v '^[[:space:]]*#' "${root}/setup/lib/backup.sh" | grep -oE 'vstacklet::[a-z_]+::' | grep -vx 'vstacklet::backup::' | sort -u)"
+	# @script-note: vsbackup loads the backup module alone, so the module calls no function of another vStacklet module (grep -vx finding no other module is the good case, so it never ends the script under pipefail)
+	miss="$(grep -v '^[[:space:]]*#' "${root}/setup/lib/backup.sh" | grep -oE 'vstacklet::[a-z_]+::' | { grep -vx 'vstacklet::backup::' || true; } | sort -u)"
 	[[ -z ${miss} ]] || { printf 'pin-modules: setup/lib/backup.sh calls another module (vsbackup loads it alone): %s\n' "${miss//$'\n'/ }" >&2; exit 1; }
 	# @script-note: vsbackup (setup/vsbackup.sh) pins its library, the backup module, the same way, and the installer pins vsbackup itself (VSBACKUP_SHA256), which it checks before it installs it
 	local vsb="${root}/setup/vsbackup.sh" vline
