@@ -42,7 +42,7 @@
 # @option: `--backup-dir <folder|none>` - back up this folder (repeat for more); `none` for no folder; by default /var/www
 # @option: `--backup-keep <1-365>` - keep the newest backups, here and at the remote, and remove older ones (the schedule keeps 7 unless told otherwise)
 # @option: `--backup-remote <remote:path>` - also copy each backup to this rclone remote
-# @option: `--backup-heartbeat [URL|off|show-key|send]` - after each backup run, post the status, the UTC time and a counter that only goes up to URL, signed with the signing key (/etc/vstacklet/backup-sign.key); `off` stops it, `show-key` prints the public key to register at the URL's owner, `send` posts once now; alone it shows the heartbeat
+# @option: `--backup-heartbeat [URL|-|off|show-key|send]` - after each backup run, post the status, the UTC time and a counter that only goes up to URL, signed with the signing key (/etc/vstacklet/backup-sign.key); `off` stops it, `show-key` prints the public key to register at the URL's owner, `send` posts once now; alone it shows the heartbeat
 # @example: vstacklet --backup
 # @example: vstacklet --backup-schedule 02:30 --backup-keep 14 --backup-remote offsite:vstacklet
 # @example: vstacklet --backup-check
@@ -193,7 +193,15 @@ vstacklet::backup::args() {
 			vsb_mode="${1#--}"
 			if [[ $1 == --backup-heartbeat ]] && (($# > 1)) && [[ $2 == - ]]; then
 				# @script-note: the URL from standard input (one line, at most 300 characters), so it is not on the command line
-				IFS= read -r -n 301 vsb_hb || [[ -n ${vsb_hb} ]] || vstacklet::backup::die "--backup-heartbeat - reads the URL from standard input, and none came. Nothing was changed."
+				# @script-note: at a terminal the line is read with the terminal's own editing, not shown and asked for; from a pipe or file one line of at most 301 characters is read; a trailing CR is dropped
+				if [[ -t 0 ]]; then
+					IFS= read -r -s -p "URL for the heartbeat (not shown): " vsb_hb || [[ -n ${vsb_hb} ]] || { printf '\n' >&2 && vstacklet::backup::die "--backup-heartbeat - reads the URL from standard input, and none came. Nothing was changed."; }
+					printf '\n' >&2
+				else
+					IFS= read -r -n 301 vsb_hb || [[ -n ${vsb_hb} ]] || vstacklet::backup::die "--backup-heartbeat - reads the URL from standard input, and none came. Nothing was changed."
+				fi
+				vsb_hb="${vsb_hb%$'\r'}"
+				[[ -n ${vsb_hb} ]] || vstacklet::backup::die "--backup-heartbeat - reads the URL from standard input, and none came. Nothing was changed."
 				vstacklet::backup::hb_urlok "${vsb_hb}" || vstacklet::backup::die "--backup-heartbeat takes an https:// URL (http:// only to this server itself: localhost, 127.0.0.1 or [::1]; letters, digits and . _ ~ / - in its path, 300 characters at most). Nothing was changed."
 				shift
 			elif [[ $1 == --backup-heartbeat ]] && (($# > 1)) && [[ $2 != -* ]]; then
@@ -1211,7 +1219,7 @@ vstacklet::backup::track() {
 
 # @script-note: ends the run's tracking: $1 ok or failed, $2 the reason; writes the root-only last-run file, then status.json
 vstacklet::backup::track_end() {
-	local res="$1" why="$2" good="" i ok=1 kind="${vsb_kind}" mode=gpg
+	local res="$1" why="$2" good="" i ok=1 kind="${vsb_kind}" mode=gpg lr=0
 	vsb_track=""
 	((${#vsb_recips[@]})) && mode=age
 	[[ -n ${vsb_t_started-} ]] || return 0
@@ -1229,10 +1237,15 @@ vstacklet::backup::track_end() {
 			for i in "${!vsb_t_names[@]}"; do printf 'stage %s %s\n' "${vsb_t_res[i]}" "${vsb_t_names[i]}"; done
 			for i in "${!vsb_rn[@]}"; do printf 'remote %s %s %s %s %s\n' "${vsb_rn[i]}" "${vsb_rk[i]}" "${vsb_r_sets[i]:--}" "${vsb_r_free[i]:--}" "$(vstacklet::backup::remote_result "${vsb_rn[i]}")"; done
 		} >"${vsb_lib}/last-run.new" && mv -f "${vsb_lib}/last-run.new" "${vsb_lib}/last-run"
-	) || vstacklet::backup::say "warning: could not write ${vsb_lib}/last-run."
+	) || lr=1
+	((lr)) && vstacklet::backup::say "warning: could not write ${vsb_lib}/last-run."
 	vstacklet::backup::status_write
-	# @script-note: the heartbeat goes after every run, a failed one too; a heartbeat that is not kept is a warning and never changes the run's result
-	vstacklet::backup::hb_post || true
+	# @script-note: the heartbeat goes after every run, a failed one too; a heartbeat that is not kept is a warning and never changes the run's result. Without this run's last-run the status would carry the run before, so then no heartbeat is sent
+	if ((lr)); then
+		vstacklet::backup::hb_read && [[ -n ${vsb_hburl} ]] && vstacklet::backup::say "warning: no heartbeat was sent: this run's result could not be written, and an older one is not posted as this run's."
+	else
+		vstacklet::backup::hb_post || true
+	fi
 }
 
 # @script-note: ok when both of remote $1's stages passed, else failed
@@ -1442,7 +1455,7 @@ vstacklet::backup::doorfolder() {
 
 ##################################################################################
 # @name: vstacklet::backup::heartbeat
-# @description: `vsbackup heartbeat` (vstacklet --backup-heartbeat): after each backup run, a failed one too, vsbackup posts the run's status (status.json, format 1), the UTC time and a counter that only goes up to one URL, signed with the server's Ed25519 signing key (/etc/vstacklet/backup-sign.key, the key age mode signs sets with; made here when it is missing, in either mode), so the URL's owner can tell this server's word from anyone else's and a replayed post from a new one. The URL is kept in /etc/vstacklet/heartbeat.conf (root, mode 600: a URL may carry its own secret), never in a set, the status, the journal or curl's command line; given as `-` it is read from standard input, so it is not on vsbackup's command line either (where ps and the shell's history see it).
+# @description: `vsbackup heartbeat` (vstacklet --backup-heartbeat): after each backup run, a failed one too, vsbackup posts the run's status (status.json, format 1), the UTC time and a counter that only goes up to one URL, signed with the server's Ed25519 signing key (/etc/vstacklet/backup-sign.key, the key age mode signs sets with; made here when it is missing, in either mode), so the URL's owner can tell this server's word from anyone else's and a replayed post from a new one. The URL is kept in /etc/vstacklet/heartbeat.conf (root, mode 600: a URL may carry its own secret), never in a set, the status or curl's command line, and vsbackup never writes it to the journal; given as `-` it is read from standard input (at a terminal, asked for and not shown), so it is not on vsbackup's command line either, where ps, the shell's history and sudo's log see it.
 #
 # notes:
 # - the post: POST with the headers X-Vsbackup-Key (SHA256:<hex>, the signing key's fingerprint as vsbackup status prints it) and X-Vsbackup-Signature (base64 of the Ed25519 signature over the body's exact bytes); the body, at most 16 KiB, is {"format": 1, "server_id": <this server's backup id>, "time": "YYYY-MM-DDTHH:MM:SSZ", "counter": <whole number>, "status": <status.json>}
