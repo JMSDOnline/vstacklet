@@ -27,7 +27,7 @@ set -u
 export LC_ALL=C PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
 conf=/etc/vstacklet/backup.conf lib=/usr/local/lib/vsbackup/backup.sh
 # @script-note: the library's SHA-256, the backup module of the same vStacklet commit; written with the module (developer_resources/pin-modules.sh checks it)
-VSBACKUP_LIB_SHA256=c869eeb4e2f4595697f3e55f455c15a4482b52f9537b43ebd4682dfd11d11445
+VSBACKUP_LIB_SHA256=9c62b8fab80034d7fcbb724009f938ee24d7ec7ab0fe4f352b9d7e4cbb719077
 
 usage() {
 	printf '%s\n' "usage: vsbackup <command>" \
@@ -37,7 +37,7 @@ usage() {
 		"  schedule <HH:MM|off> [--tz ZONE] [--backup- options]   back up every day at that time (in ZONE), or remove the schedule" \
 		"  status [--json]                      the last run, each stage and remote, the next run and the signing key" \
 		"  door                                 answer the site's run-now request (vsbackup-request.service runs it)" \
-		"  heartbeat [--url URL|--off|--show-key|--send]   after each run post the status, signed, to URL; stop it; print the key to register; post once now" \
+		"  heartbeat [--url URL|-|--off|--show-key|--send]   after each run post the status, signed, to URL (- reads it from standard input); stop it; print the key to register; post once now" \
 		"Options and sets: vstacklet --help and the README's backups item."
 }
 
@@ -148,7 +148,7 @@ heartbeat)
 	case "$1" in
 	--url)
 		(($# == 2)) || die "heartbeat --url takes one URL."
-		[[ $2 == https://* || $2 == http://* ]] || die "heartbeat --url takes a URL (https://...)."
+		[[ $2 == https://* || $2 == http://* || $2 == - ]] || die "heartbeat --url takes a URL (https://...), or - to read it from standard input."
 		vsb --backup-heartbeat "$2"
 		;;
 	--off | --show-key | --send)
