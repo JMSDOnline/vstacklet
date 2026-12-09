@@ -3,13 +3,13 @@
 # <START METADATA>
 # @file_name: backup.sh
 # @version: 4.2.0
-# @description: vstacklet --backup, --backup-check, --restore and --backup-schedule: encrypted backups of the databases (MariaDB or MySQL, and PostgreSQL), the chosen folders (/var/www by default) and vStacklet's configuration.
+# @description: vstacklet --backup, --backup-check, --restore, --backup-schedule, --backup-status and --backup-heartbeat: encrypted backups of the databases (MariaDB or MySQL, and PostgreSQL), the chosen folders (/var/www by default) and vStacklet's configuration.
 #
 # @project_name: vstacklet
 #
 # @path: setup/lib/backup.sh
 #
-# @brief: vstacklet --backup, --backup-check, --restore and --backup-schedule: encrypted backups of the databases (MariaDB or MySQL, and PostgreSQL), the chosen folders (/var/www by default) and vStacklet's configuration. Sourced by setup/vstacklet-server-stack.sh through its loader; defines functions only, nothing runs at load time.
+# @brief: vstacklet --backup, --backup-check, --restore, --backup-schedule, --backup-status and --backup-heartbeat: encrypted backups of the databases (MariaDB or MySQL, and PostgreSQL), the chosen folders (/var/www by default) and vStacklet's configuration. Sourced by setup/vstacklet-server-stack.sh through its loader; defines functions only, nothing runs at load time.
 #
 # @save_tasks:
 #  automated_versioning: false
@@ -27,7 +27,7 @@
 
 ##################################################################################
 # @name: vstacklet::backup::first
-# @description: The backup commands, run by vstacklet on a finished vStacklet 4 install or by the standalone vsbackup on any server: `--backup` takes a backup now, `--backup-check` proves a backup can be restored, `--restore` puts one back, `--backup-schedule` runs `--backup` every day. They run before the release gates, after the root check, so a server whose release has left support can still be backed up, and they take only their own `--backup-` options.
+# @description: The backup commands, run by vstacklet on a finished vStacklet 4 install or by the standalone vsbackup on any server: `--backup` takes a backup now, `--backup-check` proves a backup can be restored, `--restore` puts one back, `--backup-schedule` runs `--backup` every day, `--backup-status` shows the last run and `--backup-heartbeat` posts it, signed, after every run. They run before the release gates, after the root check, so a server whose release has left support can still be backed up, and they take only their own `--backup-` options.
 #
 # notes:
 # - a backup is one folder, /backup/vstacklet/<UTC time>, holding the databases (each MariaDB or MySQL database dumped by root through the socket, each PostgreSQL database by postgres through its socket, with no password on any command line), the database accounts that hold grants on them and PostgreSQL's roles, the chosen folders (/var/www by default) and the configuration vStacklet writes, each file encrypted with gpg (AES256) from the key in /root/vstacklet/backup.key, never the database password
@@ -854,7 +854,7 @@ vstacklet::backup::serverid() {
 
 ##################################################################################
 # @name: vstacklet::backup::signkey
-# @description: The signing key of age mode: /etc/vstacklet/backup-sign.key, an Ed25519 key owned by root, mode 600, made on the first age-mode run. Every age-mode set's SHA256SUMS is signed with it (SHA256SUMS.sig), so a set is complete, here and at a remote, only when its signature is there and verifies. Its public half is printed with a line to keep a copy off the server, because a restore on a new server trusts that key. With "make" a missing key is made; otherwise a missing key stops the command.
+# @description: The signing key: /etc/vstacklet/backup-sign.key, an Ed25519 key owned by root, mode 600, made on the first age-mode run, or by `vsbackup heartbeat --url` in either mode. Every age-mode set's SHA256SUMS is signed with it (SHA256SUMS.sig), so a set is complete, here and at a remote, only when its signature is there and verifies. Its public half is printed with a line to keep a copy off the server, because a restore on a new server trusts that key; every heartbeat is signed with it too, so the heartbeat's receiver knows this server by it. With "make" a missing key is made; otherwise a missing key stops the command.
 ##################################################################################
 vstacklet::backup::signkey() {
 	# @script-note: with "check" it only says whether the key is there, root's only and readable (true or false, no message), for a caller that must not stop

@@ -27,7 +27,7 @@ set -u
 export LC_ALL=C PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
 conf=/etc/vstacklet/backup.conf lib=/usr/local/lib/vsbackup/backup.sh
 # @script-note: the library's SHA-256, the backup module of the same vStacklet commit; written with the module (developer_resources/pin-modules.sh checks it)
-VSBACKUP_LIB_SHA256=9c62b8fab80034d7fcbb724009f938ee24d7ec7ab0fe4f352b9d7e4cbb719077
+VSBACKUP_LIB_SHA256=ed29feefb559ca6454ce761a0dbb8714e330b64520be9176d16c397dfa74d6ce
 
 usage() {
 	printf '%s\n' "usage: vsbackup <command>" \
