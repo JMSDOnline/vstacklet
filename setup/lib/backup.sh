@@ -2186,15 +2186,23 @@ vstacklet::backup::ownacct() {
 	return 1
 }
 
-# @script-note: true when account $1@$2, where it exists here, holds rights on database $3 only: its sign-in line (USAGE on *.*) and grants on that database by its exact name (escaped as a GRANT takes it, or as written when it has no _ or %), nothing else: no role, no default role, no proxy, no other database, no pattern, no global privilege; an account not here has only the set's own grants, checked by accountsok
+# @script-note: true when account $1@$2, where it exists here, holds rights on database $3 only: its sign-in line (USAGE on *.*, its limits included) and grants on that database by its exact name (escaped as a GRANT takes it, or as written while that pattern matches this database alone here; vsb_odb names the others it matches), nothing else: no role, no default role, no proxy, no other database, no pattern beyond it, no global privilege, no GRANT OPTION; an account not here has only the set's own grants, checked by accountsok
 vstacklet::backup::onlydb() {
-	local g l e
+	local g l e m
+	declare -g vsb_odb=""
 	e="$(vstacklet::backup::grantdb "$3")"
 	g="$(vstacklet::backup::sql "SHOW GRANTS FOR '$1'@'$2';" 2>/dev/null)" || return 0
 	while IFS= read -r l; do
 		[[ -n ${l} ]] || continue
-		[[ ${l} == "GRANT USAGE ON *.* TO "* && ${l} != *" WITH "* ]] && continue
-		[[ ${l} == "GRANT "*" ON \`${e}\`.* TO "* || ${l} == "GRANT "*" ON \`${3}\`.* TO "* && ${e} == "${3}" ]] && [[ ${l} != *"GRANT OPTION"* ]] && continue
+		[[ ${l} == *"GRANT OPTION"* ]] && return 1
+		[[ ${l} == "GRANT USAGE ON *.* TO "* ]] && continue
+		[[ ${l} == "GRANT "*" ON \`${e}\`.* TO "* ]] && continue
+		if [[ ${l} == "GRANT "*" ON \`${3}\`.* TO "* ]]; then
+			# @script-note: a name with _ written as typed is a pattern to the server: it counts only while it matches this database alone here
+			m="$(vstacklet::backup::sql "SHOW DATABASES LIKE '${3}';" | grep -vxF -- "$3" | head -n 3 | tr '\n' ' ')"
+			[[ -z ${m} ]] && continue
+			vsb_odb="${m% }"
+		fi
 		return 1
 	done <<<"${g}"
 	return 0
@@ -2225,7 +2233,7 @@ vstacklet::backup::accountsok() {
 			made[${u}@${h}]=1
 			vsb_made+="${u} ${h}"$'\n'
 			[[ ${rest} == *"ACCOUNT LOCK"* ]] && vsb_locked+="${u} ${h}"$'\n'
-			[[ -z ${rest} || ${rest} == *"PASSWORD ''"* || ${rest} == " IDENTIFIED VIA "*" USING ''"* ]] && vsb_nopw+="${u} ${h}"$'\n'
+			[[ -z ${rest} || ${rest} == *"PASSWORD ''"* || ${rest} == " IDENTIFIED VIA "*" USING ''"* || ( ${rest} == " IDENTIFIED WITH "* && ${rest} != *" AS "* ) ]] && vsb_nopw+="${u} ${h}"$'\n'
 			printf '%s\n' "CREATE USER IF NOT EXISTS \`${u}\`@\`${h}\`${rest};" >>"${out}"
 		elif [[ ${line} =~ ${rg} ]]; then
 			pr="${BASH_REMATCH[1]}" db="${BASH_REMATCH[2]//\\_/_}" u="${BASH_REMATCH[3]}" h="${BASH_REMATCH[4]}"
@@ -2375,7 +2383,7 @@ vstacklet::backup::definer_ok() {
 	[[ ${c} == *"ACCOUNT LOCK"* ]] && { vsb_why="its DEFINER ${defs/ /@} is locked (ACCOUNT LOCK) here"; return 1; }
 	c="$(awk -v u="${defs% *}" -v h="${defs#* }" '$1 == u && $2 == h {print $3}' <<<"${vsb_acct}" | sort -u | grep -c .)"
 	((c == 1)) || { vsb_why="its DEFINER ${defs/ /@} has grants on more than one of the set's databases; a dump is loaded under an account with rights on its own database only"; return 1; }
-	vstacklet::backup::onlydb "${defs% *}" "${defs#* }" "${n}" || { vsb_why="its DEFINER ${defs/ /@} holds rights here beyond ${n} (a role, another database, a pattern or a global privilege); a dump is loaded under an account with rights on its own database only"; return 1; }
+	vstacklet::backup::onlydb "${defs% *}" "${defs#* }" "${n}" || { vsb_why="its DEFINER ${defs/ /@} holds rights here beyond ${n} (${vsb_odb:+its grant on ${n} as written also matches ${vsb_odb}; }a role, another database, a pattern, a global privilege or GRANT OPTION); a dump is loaded under an account with rights on its own database only"; return 1; }
 	vsb_def="${defs}"
 }
 
@@ -2404,8 +2412,16 @@ vstacklet::backup::agewp() {
 			[[ ${m} =~ ${re} ]] || continue
 			n="${BASH_REMATCH[1]}"
 			[[ ${n} == */wp-config.php ]] || continue
-			if [[ ${m} != -* || ${n} == *\\* ]]; then vsb_wpnote+="/${n:0:100} is a link or a hard link in the set, so the WordPress checks cannot read it"$'\n'; continue; fi
-			vals="$(vstacklet::backup::agecat "dir-${i}.tar.zst.age" | tar -xOf - -- "${n}" 2>/dev/null | vstacklet::backup::wpvals)"
+			cur="${n}"
+			# @script-note: a link to a plain file beside it (a name with no / and no ..) is read through that file; any other link, a hard link or an escaped name is left aside with a note
+			if [[ ${m} == l* && ${m} =~ \ -\>\ \"([^\"/\\]{1,200})\"$ && ${BASH_REMATCH[1]} != . && ${BASH_REMATCH[1]} != .. ]]; then
+				cur="${n%/*}/${BASH_REMATCH[1]}"
+				grep -qE "^-[^\"]* \"${cur//./\\.}\"\$" "${vsb_work}/list-${i}" || cur=""
+			elif [[ ${m} != -* ]]; then
+				cur=""
+			fi
+			if [[ -z ${cur} || ${n} == *\\* ]]; then vsb_wpnote+="/${n:0:100} is a link or a hard link in the set to nothing it can read beside it, so the WordPress checks cannot read it"$'\n'; continue; fi
+			vals="$(vstacklet::backup::agecat "dir-${i}.tar.zst.age" | tar -xOf - -- "${cur}" 2>/dev/null | vstacklet::backup::wpvals)"
 			{ IFS= read -r name; IFS= read -r user; IFS= read -r host; } <<<"${vals}"
 			if [[ -z ${name} ]]; then vsb_wpnote+="/${n} names its database by code or more than once, so the WordPress checks cannot read it"$'\n'; continue; fi
 			awk -v d="${name}" '$1 == "db" && $3 == d {f = 1} END {exit !f}' "${vsb_man}" || continue
@@ -2416,7 +2432,7 @@ vstacklet::backup::agewp() {
 			[[ ${host} =~ ^(localhost|127\.0\.0\.1)(:[0-9]{1,5}|:/[A-Za-z0-9_./-]{1,200})?$ ]] || { vsb_why="/${n}'s DB_HOST is not this server (localhost or 127.0.0.1)"; return 1; }
 			while IFS= read -r g; do
 				[[ -n ${g} ]] || continue
-				vstacklet::backup::onlydb "${user}" "${g}" "${name}" || { vsb_why="/${n}'s DB_USER ${user} holds rights here beyond ${name} (${user}@${g}: a role, another database, a pattern or a global privilege)"; return 1; }
+				vstacklet::backup::onlydb "${user}" "${g}" "${name}" || { vsb_why="/${n}'s DB_USER ${user} holds rights here beyond ${name} (${user}@${g}: ${vsb_odb:+its grant on ${name} as written also matches ${vsb_odb}; }a role, another database, a pattern, a global privilege or GRANT OPTION)"; return 1; }
 			done < <(vstacklet::backup::sql "SELECT Host FROM mysql.user WHERE User = '${user}';")
 			[[ ${1-} == restore ]] || continue
 			cur="/${n}"
