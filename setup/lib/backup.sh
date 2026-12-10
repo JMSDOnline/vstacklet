@@ -2294,7 +2294,7 @@ vstacklet::backup::asload() {
 # @script-note: the client's error from a failed load, from load.err: its first ERROR line with any quoted text and the near part taken out, never the statement the client echoes before it (which may hold row data)
 vstacklet::backup::loaderr() {
 	local e
-	e="$(grep -m 1 '^ERROR' "${vsb_work}/load.err" 2>/dev/null | sed -e "s/ near '.*//" -e "s/'[^']*'/'...'/g" | cut -c1-200)"
+	e="$(grep -m 1 '^ERROR' "${vsb_work}/load.err" 2>/dev/null | sed -E -e "s/ near '.*//" -e "s/(^|[ (=,])'[^']*'/\1'...'/g" | cut -c1-200)"
 	printf '%s' "${e:-the client stopped without an error line}"
 }
 
@@ -2367,9 +2367,9 @@ vstacklet::backup::definer_ok() {
 	[[ -n ${defs} ]] || return 0
 	c="$(grep -c . <<<"${defs}")"
 	((c == 1)) || { vsb_why="its views, triggers, routines or events name $(tr '\n' ',' <<<"${defs}" | sed 's/ /@/g; s/,$//; s/,/, /g') as their DEFINER; a restore loads them as one account, the database's own"; return 1; }
+	[[ ${defs#* } == localhost || ${defs#* } == % ]] || { vsb_why="its DEFINER ${defs/ /@} signs in from ${defs#* }; a restore loads a dump through this server's socket, which only an account at localhost or % reaches"; return 1; }
 	awk -v u="${defs% *}" -v h="${defs#* }" -v d="${n}" '$1 == u && $2 == h && $3 == d {f = 1} END {exit !f}' <<<"${vsb_acct}" || { vsb_why="its DEFINER ${defs/ /@} is not an account with a grant on ${n} in the set (a server's own or administrator account is never one)"; return 1; }
 	vstacklet::backup::ownacct "${defs% *}" && { vsb_why="its DEFINER ${defs/ /@} is the server's own account"; return 1; }
-	[[ ${defs#* } == localhost || ${defs#* } == % ]] || { vsb_why="its DEFINER ${defs/ /@} signs in from ${defs#* }; a restore loads a dump through this server's socket, which only an account at localhost or % reaches"; return 1; }
 	grep -qxF -- "${defs}" <<<"${vsb_locked}" && { vsb_why="its DEFINER ${defs/ /@} is locked (ACCOUNT LOCK) in the set"; return 1; }
 	c="$(vstacklet::backup::sql "SHOW CREATE USER '${defs% *}'@'${defs#* }';" 2>/dev/null)"
 	[[ ${c} == *"ACCOUNT LOCK"* ]] && { vsb_why="its DEFINER ${defs/ /@} is locked (ACCOUNT LOCK) here"; return 1; }
