@@ -2223,7 +2223,10 @@ vstacklet::backup::definers() {
 # @script-note: true when this server's database client has sandbox mode (MariaDB's --sandbox, which refuses the client's own commands such as \! and \. inside the input); else vsb_why names the client and its version
 vstacklet::backup::sandboxok() {
 	vsb_why=""
-	"${vsb_client}" --help 2>/dev/null | grep -q -- '--sandbox' && return 0
+	local h
+	# @script-note: the help is read whole first, so grep stopping early never fails the pipe under pipefail
+	h="$("${vsb_client}" --help 2>/dev/null)"
+	[[ ${h} == *--sandbox* ]] && return 0
 	vsb_why="this server's database client ($("${vsb_client}" --version 2>/dev/null | head -n 1 | cut -c1-100)) has no sandbox mode, which an age-mode set's dumps are loaded in; update it (MariaDB 10.5.25, 10.6.18, 10.11.8, 11.0.6 or later)"
 	return 1
 }
@@ -2349,7 +2352,9 @@ vstacklet::backup::agewp() {
 			[[ ${host} =~ ^(localhost|127\.0\.0\.1)(:[0-9]{1,5}|:/[A-Za-z0-9_./-]{1,200})?$ ]] || { vsb_why="/${n}'s DB_HOST is not this server (localhost or 127.0.0.1)"; return 1; }
 			while IFS= read -r g; do
 				[[ -n ${g} ]] || continue
-				if vstacklet::backup::sql "SHOW GRANTS FOR '${user}'@'${g}';" 2>/dev/null | grep ' ON \*\.\* ' | grep -qv '^GRANT USAGE ON \*\.\* '; then vsb_why="/${n}'s DB_USER ${user} is an administrator here (${user}@${g} has privileges on every database)"; return 1; fi
+				cur="$(vstacklet::backup::sql "SHOW GRANTS FOR '${user}'@'${g}';" 2>/dev/null)"
+				cur="$(grep ' ON \*\.\* ' <<<"${cur}" | grep -v '^GRANT USAGE ON \*\.\* ')"
+				if [[ -n ${cur} ]]; then vsb_why="/${n}'s DB_USER ${user} is an administrator here (${user}@${g} has privileges on every database)"; return 1; fi
 			done < <(vstacklet::backup::sql "SELECT Host FROM mysql.user WHERE User = '${user}';")
 			[[ ${1-} == restore ]] || continue
 			cur="/${n}"
