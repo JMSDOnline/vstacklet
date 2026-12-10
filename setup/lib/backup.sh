@@ -61,7 +61,7 @@ vstacklet::backup::first() {
 	[[ ${EUID} -eq 0 ]] || vstacklet::backup::die "run vstacklet as root."
 	declare -g vsb_root=/backup/vstacklet vsb_key=/root/vstacklet/backup.key vsb_rconf=/root/.config/rclone/rclone.conf vsb_unit=/etc/systemd/system/vstacklet-backup vsb_work="" vsb_scratch="" vsb_pg_scratch="" vsb_pg="" vsb_pre="" vsb_new=""
 	declare -g vsb_conf=/etc/vstacklet/backup.conf vsb_sign=/etc/vstacklet/backup-sign.key vsb_vconf=/etc/vstacklet/rclone.conf vsb_lib=/var/lib/vsbackup vsb_door=/etc/systemd/system/vsbackup-request vsb_sbin=/usr/local/sbin/vsbackup vsb_libfile=/usr/local/lib/vsbackup/backup.sh vsb_track="" vsb_hbconf=/etc/vstacklet/heartbeat.conf
-	declare -g vsb_idir="" vsb_ldir="" vsb_loaduser="" vsb_asaved="" vsb_auser=""
+	declare -g vsb_idir="" vsb_ldir="" vsb_loaduser="" vsb_asaved="" vsb_auser="" vsb_adb="" vsb_agrants=""
 	vstacklet::backup::args "$@"
 	local t
 	for t in gpg gpgconf flock gzip tar findmnt; do
@@ -1388,7 +1388,7 @@ vstacklet::backup::status_write() {
 			first=0
 			printf '\n    {"name": %s, "kind": %s, "sets": %s, "free_bytes": %s, "result": %s}' "$(vstacklet::backup::jstr "${n}")" "$(vstacklet::backup::jstr "${k}")" "$(vstacklet::backup::jnum "${v}")" "$(vstacklet::backup::jnum "${x}")" "$(vstacklet::backup::jstr "${res}")"
 		done < <(grep '^remote ' "${f}" 2>/dev/null)
-		printf '\n  ],\n  "last_good_nightly": %s,\n  "next_run": %s,\n  "identity": %s,\n' "$(vstacklet::backup::jstr "${good}")" "$(vstacklet::backup::jstr "$(vstacklet::backup::next_run)")" "$(if [[ ${mode} != age ]]; then printf null; elif [[ -f ${vsb_lib}/identity ]]; then printf '"proven"'; else printf '"not-proven"'; fi)"
+		printf '\n  ],\n  "last_good_nightly": %s,\n  "next_run": %s,\n  "identity": %s,\n' "$(vstacklet::backup::jstr "${good}")" "$(vstacklet::backup::jstr "$(vstacklet::backup::next_run)")" "$(if [[ ${mode} != age ]]; then printf null; elif vstacklet::backup::idok; then printf '"proven"'; else printf '"not-proven"'; fi)"
 		x="$(sed -n 's/^result //p' "${d}" 2>/dev/null)"
 		[[ ${x} == running && ! $(systemctl show -P ActiveState vsbackup-request.service 2>/dev/null) =~ ^(active|activating)$ ]] && x=failed
 		v="$(sed -n 's/^next_allowed //p' "${d}" 2>/dev/null)"
@@ -1421,8 +1421,8 @@ vstacklet::backup::status_show() {
 	vstacklet::backup::say "sets here: $(find "${vsb_root}" -mindepth 1 -maxdepth 1 -type d -printf '%f\n' 2>/dev/null | grep -cE '^((nightly|manual|door|prerestore|final)-)?[0-9]{8}T[0-9]{6}Z$') in ${vsb_root}; next run: $(x="$(vstacklet::backup::next_run)" && printf '%s' "${x:-none (no schedule)}")"
 	if [[ -f ${vsb_sign} ]]; then vstacklet::backup::signpub_say; fi
 	if grep -q '^mode age' "${f}" 2>/dev/null; then
-		x="$(sed -n 's/^proven \([^ ]*\) \([^ ]*\)$/\1, set \2/p' "${vsb_lib}/identity" 2>/dev/null)"
-		if [[ -n ${x} ]]; then vstacklet::backup::say "age identity proven: it opened a set here (${x}) with vsbackup check --identity or restore."; else vstacklet::backup::say "warning: age identity not yet proven: no set has been decrypted with it yet (the identity stays off this server); vsbackup check <set> --identity <file> with a trust anchor proves it."; fi
+		x="$(sed -n 's/^proven \([^ ]*\) \([^ ]*\) [^ ]*$/\1, set \2/p' "${vsb_lib}/identity" 2>/dev/null)"
+		if [[ -n ${x} ]] && vstacklet::backup::idok; then vstacklet::backup::say "age identity proven: it opened a set here (${x}) with vsbackup check --identity or restore."; else vstacklet::backup::say "warning: age identity not yet proven: no set has been decrypted with it yet (the identity stays off this server); vsbackup check <set> --identity <file> with a trust anchor proves it."; fi
 	fi
 	vstacklet::backup::hb_say
 	return 0
@@ -2040,7 +2040,7 @@ vstacklet::backup::agefiles() {
 vstacklet::backup::ageident() {
 	local id n
 	if [[ ${vsb_ident} == /dev/fd/* ]]; then
-		((10#${vsb_ident#/dev/fd/} > 2)) || vstacklet::backup::die "--backup-identity takes a descriptor other than standard input, output and error (the restore's typed yes is read from standard input). Nothing was changed."
+		((10#${vsb_ident#/dev/fd/} > 2 && 10#${vsb_ident#/dev/fd/} != 8)) || vstacklet::backup::die "--backup-identity takes a descriptor other than standard input, output and error (the restore's typed yes is read from standard input) and 8 (the backup lock's). Nothing was changed."
 		[[ -e ${vsb_ident} ]] || vstacklet::backup::die "--backup-identity ${vsb_ident}: no such descriptor is open. Nothing was changed."
 	else
 		[[ -f ${vsb_ident} && ! -L ${vsb_ident} ]] || vstacklet::backup::die "--backup-identity ${vsb_ident} is not a plain file. Nothing was changed."
@@ -2052,7 +2052,7 @@ vstacklet::backup::ageident() {
 	# @script-note: a descriptor handed over is closed once it is read, so nothing started later inherits it (its number was checked as digits above)
 	[[ ${vsb_ident} == /dev/fd/* ]] && eval "exec $((10#${vsb_ident#/dev/fd/}))<&-"
 	(($(stat -c %s "${id}.in") <= 65536)) || vstacklet::backup::die "the identity ${vsb_ident} is larger than an identity file. Nothing was changed."
-	if [[ $(head -c 21 "${id}.in") == age-encryption.org/v1 ]]; then
+	if [[ $(head -c 21 "${id}.in") == age-encryption.org/v1 || $(head -c 34 "${id}.in") == "-----BEGIN AGE ENCRYPTED FILE-----" ]]; then
 		[[ -t 0 ]] || vstacklet::backup::die "the identity ${vsb_ident} is protected by a passphrase, which age asks for at a terminal; run this at a terminal, or hand the identity over unprotected through /dev/fd/N. Nothing was changed."
 		vstacklet::backup::say "the identity is protected by a passphrase; age asks for it once:"
 		(umask 077 && age -d -o "${id}" "${id}.in") || vstacklet::backup::die "the passphrase did not open the identity ${vsb_ident}. Nothing was changed."
@@ -2164,6 +2164,7 @@ vstacklet::backup::tarok() {
 			[[ ${cur} == "${top}" || ${cur} == "${top}"/* ]] || { vsb_why="its link ${n:0:100} points outside /${top} (to ${lt:0:100})"; return 1; }
 		done
 	fi
+	if [[ -n ${top} && ${kind[${top}]-} != d ]]; then vsb_why="it does not hold /${top} as a folder (a link or a file in its place)"; return 1; fi
 	vsb_count="${#order[@]}"
 	return 0
 }
@@ -2173,40 +2174,68 @@ vstacklet::backup::agelist() {
 	vstacklet::backup::agecat "$1" | tar -tv --quoting-style=c --numeric-owner -f - >"$2" 2>/dev/null
 }
 
+# @script-note: a database name as a GRANT takes it literally: _ and % are patterns there, so each is escaped
+vstacklet::backup::grantdb() {
+	local n="${1//_/\\_}"
+	printf '%s' "${n//%/\\%}"
+}
+
+# @script-note: true when account name $1 is the server's own (never created, granted or loaded as by a restore)
+vstacklet::backup::ownacct() {
+	case "$1" in root | mysql | mysql.* | mariadb.sys | debian-sys-maint | healthcheck | PUBLIC) return 0 ;; esac
+	return 1
+}
+
+# @script-note: true when account $1@$2 exists here with privileges on every database (an administrator)
+vstacklet::backup::isadmin() {
+	local g
+	g="$(vstacklet::backup::sql "SHOW GRANTS FOR '$1'@'$2';" 2>/dev/null)" || return 1
+	g="$(grep ' ON \*\.\* ' <<<"${g}" | grep -v '^GRANT USAGE ON \*\.\* ')"
+	[[ -n ${g} ]]
+}
+
 ##################################################################################
 # @name: vstacklet::backup::accountsok
-# @description: Parses the decrypted accounts file $1 of an age-mode set statement by statement, never replaying it whole: each line is CREATE USER IF NOT EXISTS for an account that is not the server's own (root, mysql, mysql.*, mariadb.sys, debian-sys-maint, healthcheck, PUBLIC) with no role, grant or proxy clause, or a GRANT of database privileges on exactly one of the set's own databases (`db`.*) to an account, with no ON *.*, no WITH GRANT OPTION, no PROXY and no global privilege. Sets vsb_why on a refusal (naming the statement's kind and account, never its password hash) and vsb_acct (each account with a grant, "user host db" per line).
+# @description: Parses the decrypted accounts file $1 of an age-mode set statement by statement and writes a checked copy to $2, every statement rebuilt from its parsed parts (names quoted, database names escaped), so the file itself is never replayed: each line is CREATE USER IF NOT EXISTS for one account that is not the server's own (root, mysql, mysql.*, mariadb.sys, debian-sys-maint, healthcheck, PUBLIC), with only its sign-in and limits after it, or a GRANT of database privileges on exactly one of the set's own databases (`db`.*) to an account the file creates, with no ON *.*, no WITH GRANT OPTION, no PROXY and no global privilege. Sets vsb_why on a refusal (naming the statement's kind and account, never its password hash), vsb_acct (each grant, "user host db" per line) and vsb_made (each account created, "user host").
 ##################################################################################
 vstacklet::backup::accountsok() {
-	local line rc rg u h rest pr db p ok
+	local line rc rg ra u h rest pr db p ok out="$2"
 	local -a privs=()
-	declare -g vsb_why="" vsb_acct=""
+	local -A made=()
+	declare -g vsb_why="" vsb_acct="" vsb_made=""
 	# shellcheck disable=SC2016 # SQL's backquoted names, not shell expansions
-	rc='^CREATE USER IF NOT EXISTS `([A-Za-z0-9_.-]{1,80})`@`([A-Za-z0-9_.%:-]{1,255})`( [^;`]*)?;$'
+	rc='^CREATE USER IF NOT EXISTS `([A-Za-z0-9_.-]{1,80})`@`([A-Za-z0-9_.%:-]{1,255})`( .*)?;$'
 	# shellcheck disable=SC2016 # SQL's backquoted names, not shell expansions
 	rg='^GRANT ([A-Z][A-Z ,]*) ON `([A-Za-z0-9_\\]{1,128})`\.\* TO `([A-Za-z0-9_.-]{1,80})`@`([A-Za-z0-9_.%:-]{1,255})`;$'
+	# @script-note: the only clauses an account's CREATE USER may carry, as SHOW CREATE USER writes them: its sign-in (a password hash, a plugin and its string, or MySQL's plugin and hex), and the account's own limits and lock; a quoted string holds no quote or backslash, so nothing can follow it
+	ra="^( IDENTIFIED (BY PASSWORD '[^'\\\\]{0,200}'|VIA [a-z0-9_]{1,40}( USING ('[^'\\\\]{0,400}'|PASSWORD\\('[^'\\\\]{0,200}'\\)))?( OR [a-z0-9_]{1,40}( USING ('[^'\\\\]{0,400}'|PASSWORD\\('[^'\\\\]{0,200}'\\)))?){0,3}|WITH '?[a-z0-9_]{1,40}'?( AS (0x[0-9A-Fa-f]{1,600}|'[^'\\\\]{0,400}'))?))?( (REQUIRE NONE|PASSWORD EXPIRE( NEVER| DEFAULT| INTERVAL [0-9]{1,4} DAY)?|ACCOUNT (UN)?LOCK|PASSWORD HISTORY DEFAULT|PASSWORD REUSE INTERVAL DEFAULT|PASSWORD REQUIRE CURRENT DEFAULT|FAILED_LOGIN_ATTEMPTS [0-9]{1,4}|PASSWORD_LOCK_TIME ([0-9]{1,4}|UNBOUNDED)|WITH( MAX_[A-Z_]{1,40} [0-9]{1,9}){1,5}))*$"
+	: >"${out}" || { vsb_why="cannot write its checked copy"; return 1; }
 	while IFS= read -r line || [[ -n ${line} ]]; do
 		[[ -n ${line} ]] || continue
 		if [[ ${line} =~ ${rc} ]]; then
 			u="${BASH_REMATCH[1]}" h="${BASH_REMATCH[2]}" rest="${BASH_REMATCH[3]}"
-			case "${u}" in root | mysql | mysql.* | mariadb.sys | debian-sys-maint | healthcheck | PUBLIC)
-				vsb_why="it creates the server's own account ${u}@${h}"
-				return 1
-				;;
-			esac
-			if [[ " ${rest} " =~ \ (ROLE|GRANT|PROXY|SUPER|ADMIN)\  ]]; then vsb_why="its CREATE USER for ${u}@${h} carries a ${BASH_REMATCH[1]} clause"; return 1; fi
+			vstacklet::backup::ownacct "${u}" && { vsb_why="it creates the server's own account ${u}@${h}"; return 1; }
+			[[ ${rest} =~ ${ra} ]] || { vsb_why="its CREATE USER for ${u}@${h} carries a clause other than its sign-in and limits"; return 1; }
+			made[${u}@${h}]=1
+			vsb_made+="${u} ${h}"$'\n'
+			printf '%s\n' "CREATE USER IF NOT EXISTS \`${u}\`@\`${h}\`${rest};" >>"${out}"
 		elif [[ ${line} =~ ${rg} ]]; then
 			pr="${BASH_REMATCH[1]}" db="${BASH_REMATCH[2]//\\_/_}" u="${BASH_REMATCH[3]}" h="${BASH_REMATCH[4]}"
 			[[ ${db} != *\\* ]] || { vsb_why="its GRANT to ${u}@${h} names a database by a pattern"; return 1; }
+			vstacklet::backup::ownacct "${u}" && { vsb_why="it grants the server's own account ${u}@${h}"; return 1; }
+			[[ -n ${made[${u}@${h}]-} ]] || { vsb_why="it grants ${u}@${h}, an account it does not create"; return 1; }
 			awk -v d="${db}" '$1 == "db" && $3 == d {f = 1} END {exit !f}' "${vsb_man}" || { vsb_why="it grants ${u}@${h} privileges on ${db}, which is not one of the set's databases"; return 1; }
 			IFS=, read -r -a privs <<<"${pr}"
+			pr=""
 			for p in "${privs[@]}"; do
 				p="${p# }" p="${p% }"
 				ok=0
 				case "${p}" in "ALL PRIVILEGES" | ALL | SELECT | INSERT | UPDATE | DELETE | CREATE | DROP | REFERENCES | INDEX | ALTER | "CREATE TEMPORARY TABLES" | "LOCK TABLES" | EXECUTE | "CREATE VIEW" | "SHOW VIEW" | "CREATE ROUTINE" | "ALTER ROUTINE" | EVENT | TRIGGER | "DELETE HISTORY" | "SHOW CREATE ROUTINE") ok=1 ;; esac
 				((ok)) || { vsb_why="its GRANT to ${u}@${h} on ${db} carries ${p:0:40}, which is not a database privilege"; return 1; }
+				pr+="${pr:+, }${p}"
 			done
 			vsb_acct+="${u} ${h} ${db}"$'\n'
+			printf '%s\n' "GRANT ${pr} ON \`$(vstacklet::backup::grantdb "${db}")\`.* TO \`${u}\`@\`${h}\`;" >>"${out}"
 		else
 			vsb_why="it holds a statement that is neither a CREATE USER nor a GRANT on one of its databases (${line:0:12}...)"
 			return 1
@@ -2215,10 +2244,10 @@ vstacklet::backup::accountsok() {
 	return 0
 }
 
-# @script-note: the DEFINER accounts in dump $1 of the set (lines that are not row data), one "user host" per line; a definer inside row data is left to the server, which refuses it to an account without SET USER
+# @script-note: the DEFINER accounts in dump $1 of the set (lines that are not row data), one "user host" per line, nothing when it names none; a definer inside row data is left to the server, which refuses it to an account without SET USER
 vstacklet::backup::definers() {
 	# shellcheck disable=SC2016 # SQL's backquoted names, not shell expansions
-	vstacklet::backup::agecat "$1" | grep -v '^INSERT INTO ' | grep -oE 'DEFINER=`[^`]{1,80}`@`[^`]{1,255}`' | sed -E 's/^DEFINER=`([^`]*)`@`([^`]*)`$/\1 \2/' | LC_ALL=C sort -u
+	vstacklet::backup::agecat "$1" | { grep -v '^INSERT INTO ' || true; } | { grep -oE 'DEFINER=`[^`]{1,80}`@`[^`]{1,255}`' || true; } | sed -E 's/^DEFINER=`([^`]*)`@`([^`]*)`$/\1 \2/' | LC_ALL=C sort -u
 }
 
 # @script-note: true when this server's database client has sandbox mode (MariaDB's --sandbox, which refuses the client's own commands such as \! and \. inside the input); else vsb_why names the client and its version
@@ -2227,14 +2256,18 @@ vstacklet::backup::sandboxok() {
 	local h
 	# @script-note: the help is read whole first, so grep stopping early never fails the pipe under pipefail
 	h="$("${vsb_client}" --help 2>/dev/null)"
-	[[ ${h} == *--sandbox* ]] && return 0
+	if [[ ${h} == *--sandbox* ]]; then
+		command -v unshare >/dev/null 2>&1 && return 0
+		vsb_why="unshare is not installed; an age-mode set's dumps are loaded with no network (apt-get install util-linux)"
+		return 1
+	fi
 	vsb_why="this server's database client ($("${vsb_client}" --version 2>/dev/null | head -n 1 | cut -c1-100)) has no sandbox mode, which an age-mode set's dumps are loaded in; update it (MariaDB 10.5.25, 10.6.18, 10.11.8, 11.0.6 or later)"
 	return 1
 }
 
 ##################################################################################
 # @name: vstacklet::backup::asload
-# @description: Loads the SQL on stdin into database $1 as database account $2@$3 with password $4 (made by the caller for this load), by the database client in sandbox mode, running as nobody through the socket; the account and password go in an option file root writes in a folder root keeps on /run (mode 711, the file nobody's, mode 400), never in a command's arguments or the environment, and the folder is removed after the load. Returns the client's status; its first error lines are in load.err.
+# @description: Loads the SQL on stdin into database $1 (none when empty) as database account $2@$3 with password $4 (made by the caller for this load), by the database client in sandbox mode with LOAD DATA LOCAL off, running as nobody in a network namespace of its own (the socket is a file, so it is reached; a dump's connect to any host reaches nothing); the account and password go in an option file root writes in a folder root keeps on /run (mode 711, the file nobody's, mode 400), never in a command's arguments or the environment, and the folder is removed after the load. Returns the client's status; its first error lines are in load.err.
 ##################################################################################
 vstacklet::backup::asload() {
 	local f rc
@@ -2243,7 +2276,7 @@ vstacklet::backup::asload() {
 	f="${vsb_ldir}/client.cnf"
 	(umask 077 && printf '[client]\nuser=%s\npassword=%s\n' "$2" "$4" >"${f}") || return 1
 	chown nobody "${f}" && chmod 400 "${f}" || return 1
-	(cd / && export HOME=/nonexistent && runuser -u nobody -- "${vsb_client}" --defaults-extra-file="${f}" --sandbox --protocol=socket --batch "$1") >/dev/null 2>"${vsb_work}/load.err"
+	(cd / && export HOME=/nonexistent && unshare --net -- runuser -u nobody -- "${vsb_client}" --defaults-extra-file="${f}" --sandbox --local-infile=0 --protocol=socket --batch ${1:+"$1"}) >/dev/null 2>"${vsb_work}/load.err"
 	rc=$?
 	rm -rf -- "${vsb_ldir}"
 	vsb_ldir=""
@@ -2263,6 +2296,11 @@ vstacklet::backup::loadclean() {
 		vstacklet::backup::sql "DROP USER IF EXISTS \`${vsb_loaduser}\`@\`localhost\`;" >/dev/null 2>&1
 		vsb_loaduser=""
 	fi
+	if [[ -n ${vsb_adb-} && -n ${vsb_auser-} ]]; then
+		local u="${vsb_auser%@*}" h="${vsb_auser#*@}"
+		if ! { printf '%s\n' "REVOKE ALL PRIVILEGES ON \`$(vstacklet::backup::grantdb "${vsb_adb}")\`.* FROM '${u}'@'${h}';" && grep -v '^$' <<<"${vsb_agrants}" | sed 's/$/;/'; } | "${vsb_client}" --protocol=socket --batch >/dev/null 2>&1; then printf '%s: the database account %s kept all privileges on %s that the load gave it; set its grants there again by hand\n' "${vsb_who}" "${vsb_auser}" "${vsb_adb}" >&2; fi
+		vsb_adb="" vsb_agrants=""
+	fi
 	if [[ -n ${vsb_asaved-} ]]; then
 		if ! printf '%s;\n' "ALTER USER ${vsb_asaved#CREATE USER }" | "${vsb_client}" --protocol=socket --batch >/dev/null 2>&1; then printf '%s: the database account %s kept the password it had for the load; set its own again (ALTER USER ... IDENTIFIED BY ...), the one in its wp-config.php for a WordPress site\n' "${vsb_who}" "${vsb_auser}" >&2; fi
 		vsb_asaved="" vsb_auser=""
@@ -2281,7 +2319,7 @@ vstacklet::backup::agetrial() {
 	vsb_loaduser="vsbload_${rid}"
 	pw="$(vstacklet::backup::loadpw)"
 	# shellcheck disable=SC2016 # SQL's backquoted names, not shell expansions
-	if ! vstacklet::backup::sql "CREATE DATABASE \`${vsb_scratch}\` CHARACTER SET $3 COLLATE $4; CREATE USER \`${vsb_loaduser}\`@\`localhost\` IDENTIFIED BY '${pw}'; GRANT ALL PRIVILEGES ON \`${vsb_scratch}\`.* TO \`${vsb_loaduser}\`@\`localhost\`;" >/dev/null 2>&1; then
+	if ! vstacklet::backup::sql "CREATE DATABASE \`${vsb_scratch}\` CHARACTER SET $3 COLLATE $4; CREATE USER \`${vsb_loaduser}\`@\`localhost\` IDENTIFIED BY '${pw}'; GRANT ALL PRIVILEGES ON \`$(vstacklet::backup::grantdb "${vsb_scratch}")\`.* TO \`${vsb_loaduser}\`@\`localhost\`;" >/dev/null 2>&1; then
 		vsb_why="this server cannot make a scratch database with its character set $3 and collation $4, or its load account"
 		rc=1
 	elif ! vstacklet::backup::agecat "db-$1.sql.zst.age" | sed -E '/^INSERT INTO /!s/DEFINER=`[^`]{1,80}`@`[^`]{1,255}`//g' | vstacklet::backup::asload "${vsb_scratch}" "${vsb_loaduser}" localhost "${pw}"; then
@@ -2315,16 +2353,20 @@ vstacklet::backup::definer_ok() {
 	c="$(grep -c . <<<"${defs}")"
 	((c == 1)) || { vsb_why="its views, triggers, routines or events name $(tr '\n' ',' <<<"${defs}" | sed 's/ /@/g; s/,$//; s/,/, /g') as their DEFINER; a restore loads them as one account, the database's own"; return 1; }
 	awk -v u="${defs% *}" -v h="${defs#* }" -v d="${n}" '$1 == u && $2 == h && $3 == d {f = 1} END {exit !f}' <<<"${vsb_acct}" || { vsb_why="its DEFINER ${defs/ /@} is not an account with a grant on ${n} in the set (a server's own or administrator account is never one)"; return 1; }
+	vstacklet::backup::ownacct "${defs% *}" && { vsb_why="its DEFINER ${defs/ /@} is the server's own account"; return 1; }
+	vstacklet::backup::isadmin "${defs% *}" "${defs#* }" && { vsb_why="its DEFINER ${defs/ /@} is an administrator here (privileges on every database)"; return 1; }
 	vsb_def="${defs}"
 }
 
-# @script-note: the WordPress settings in a wp-config.php on stdin: prints DB_NAME, DB_USER and DB_HOST, one per line (empty when not set by a plain define with a quoted value)
+# @script-note: the WordPress settings in a wp-config.php on stdin, read as text, never run: prints DB_NAME, DB_USER and DB_HOST, one per line, each empty unless the file defines it exactly once, by a plain define of a quoted literal at the start of a line (a second define, one inside a comment or a computed value leaves it empty)
 vstacklet::backup::wpvals() {
-	local f k
+	local f k n v
 	f="$(head -c 65536)"
 	for k in DB_NAME DB_USER DB_HOST; do
-		sed -nE "s/^[[:space:]]*define[[:space:]]*\\([[:space:]]*['\"]${k}['\"][[:space:]]*,[[:space:]]*['\"]([^'\"]{0,200})['\"][[:space:]]*\\).*/\\1/p" <<<"${f}" | head -n 1
-		[[ -n $(sed -nE "s/^[[:space:]]*define[[:space:]]*\\([[:space:]]*['\"]${k}['\"].*/x/p" <<<"${f}" | head -n 1) ]] || printf '\n'
+		v=""
+		n="$(grep -cE "define[[:space:]]*\(?[[:space:]]*['\"]${k}['\"]" <<<"${f}")"
+		[[ ${n} == 1 ]] && v="$(sed -nE "s/^[[:space:]]*define[[:space:]]*\\([[:space:]]*['\"]${k}['\"][[:space:]]*,[[:space:]]*['\"]([^'\"]{1,200})['\"][[:space:]]*\\)[[:space:]]*;.*/\\1/p" <<<"${f}" | head -n 1)"
+		printf '%s\n' "${v}"
 	done
 }
 
@@ -2339,17 +2381,15 @@ vstacklet::backup::agewp() {
 		while IFS= read -r m; do
 			[[ ${m} =~ ${re} ]] || continue
 			n="${BASH_REMATCH[1]}"
-			[[ ${n} == */wp-config.php && ${n} != *\\* ]] || continue
+			[[ ${n} == */wp-config.php ]] || continue
+			[[ ${m} == -* && ${n} != *\\* ]] || { vsb_why="/${n:0:100} is not a plain file in the set (a link, a hard link or an escaped name)"; return 1; }
 			vals="$(vstacklet::backup::agecat "dir-${i}.tar.zst.age" | tar -xOf - -- "${n}" 2>/dev/null | vstacklet::backup::wpvals)"
 			{ IFS= read -r name; IFS= read -r user; IFS= read -r host; } <<<"${vals}"
+			[[ -n ${name} && -n ${user} && -n ${host} ]] || { vsb_why="/${n}'s DB_NAME, DB_USER or DB_HOST is not one plain quoted define each"; return 1; }
 			awk -v d="${name}" '$1 == "db" && $3 == d {f = 1} END {exit !f}' "${vsb_man}" || continue
 			vsb_wpdb+="${name} "
 			[[ ${user} =~ ^[A-Za-z0-9_.-]{1,80}$ ]] || { vsb_why="/${n}'s DB_USER is not a plain account name"; return 1; }
-			case "${user}" in root | mysql | mysql.* | mariadb.sys | debian-sys-maint | healthcheck | PUBLIC)
-				vsb_why="/${n}'s DB_USER is the server's own account ${user}"
-				return 1
-				;;
-			esac
+			vstacklet::backup::ownacct "${user}" && { vsb_why="/${n}'s DB_USER is the server's own account ${user}"; return 1; }
 			[[ ${host} =~ ^(localhost|127\.0\.0\.1)(:[0-9]{1,5}|:/[A-Za-z0-9_./-]{1,200})?$ ]] || { vsb_why="/${n}'s DB_HOST is not this server (localhost or 127.0.0.1)"; return 1; }
 			while IFS= read -r g; do
 				[[ -n ${g} ]] || continue
@@ -2369,16 +2409,30 @@ vstacklet::backup::agewp() {
 				if [[ -n $(vstacklet::backup::sql "SHOW DATABASES LIKE '${name//_/\\_}';") ]]; then vsb_why="onto a new site, the database ${name} must not exist here yet, and it does"; return 1; fi
 				if [[ -n $(vstacklet::backup::sql "SELECT Host FROM mysql.user WHERE User = '${user}';") ]]; then vsb_why="onto a new site, the account ${user} must not exist here yet, and it does"; return 1; fi
 			fi
-		done < <(grep -E '^-' "${vsb_work}/list-${i}")
+		done < <(grep -E '^[-lh]' "${vsb_work}/list-${i}")
 	done < <(grep '^dir ' "${vsb_man}")
 	return 0
 }
 
-# @script-note: records that the age identity opened a set here (vsbackup status and status.json show it proven from then on)
+# @script-note: records that the age identity opened a set here, with the keys this server saves now (vsbackup status and status.json show it proven while those keys stay the same)
 vstacklet::backup::idproven() {
 	vstacklet::backup::libdir || return 0
-	(umask 077 && printf 'proven %s %s\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "${vsb_set}" >"${vsb_lib}/identity.new" && mv -f "${vsb_lib}/identity.new" "${vsb_lib}/identity") || vstacklet::backup::say "warning: could not write ${vsb_lib}/identity."
+	(umask 077 && printf 'proven %s %s %s\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "${vsb_set}" "$(vstacklet::backup::recipset)" >"${vsb_lib}/identity.new" && mv -f "${vsb_lib}/identity.new" "${vsb_lib}/identity") || vstacklet::backup::say "warning: could not write ${vsb_lib}/identity."
 	vstacklet::backup::status_write
+}
+
+# @script-note: the keys this server's sets are encrypted to, as one hash (of the saved --backup-recipient lines, sorted); none when none are saved
+vstacklet::backup::recipset() {
+	local x
+	x="$(grep -h '^--backup-recipient ' "${vsb_conf}" 2>/dev/null | LC_ALL=C sort)"
+	if [[ -n ${x} ]]; then printf '%s' "${x}" | sha256sum | cut -c1-16; else printf none; fi
+}
+
+# @script-note: true when the identity was proven here for the keys saved now (a changed key list needs a new proof)
+vstacklet::backup::idok() {
+	local w
+	w="$(awk '$1 == "proven" {print $4}' "${vsb_lib}/identity" 2>/dev/null)"
+	[[ -n ${w} && ${w} == "$(vstacklet::backup::recipset)" ]]
 }
 
 ##################################################################################
@@ -2406,8 +2460,8 @@ vstacklet::backup::agefull() {
 			fails=$((fails + 1))
 		else
 			vstacklet::backup::agecat accounts.sql.zst.age >"${vsb_work}/accounts" 2>/dev/null || { vstacklet::backup::say "fail: the database accounts do not decrypt." && fails=$((fails + 1)); }
-			if vstacklet::backup::accountsok "${vsb_work}/accounts"; then vstacklet::backup::say "ok: the database accounts parse ($(grep -c '^CREATE USER ' "${vsb_work}/accounts") accounts, each grant on one of the set's databases)."; else vstacklet::backup::say "fail: the database accounts: ${vsb_why}."; fails=$((fails + 1)); fi
-			rm -f -- "${vsb_work}/accounts"
+			if vstacklet::backup::accountsok "${vsb_work}/accounts" "${vsb_work}/accounts.sql"; then vstacklet::backup::say "ok: the database accounts parse ($(grep -c '^CREATE USER ' "${vsb_work}/accounts") accounts, each grant on one of the set's databases)."; else vstacklet::backup::say "fail: the database accounts: ${vsb_why}."; fails=$((fails + 1)); fi
+			rm -f -- "${vsb_work}/accounts" "${vsb_work}/accounts.sql"
 			vstacklet::backup::scratch_sweep
 			vstacklet::backup::loaduser_sweep
 			vstacklet::backup::newer "${vsb_set_version}" "${vsb_version}" && vstacklet::backup::say "note: the set was taken on ${vsb_set_engine} ${vsb_set_version%%-*}, newer than this server's ${vsb_version%%-*}; a restore here is refused."
@@ -2481,7 +2535,8 @@ vstacklet::backup::agerestore() {
 		if vstacklet::backup::newer "${vsb_set_version}" "${vsb_version}"; then vstacklet::backup::die "${vsb_set} was taken on ${vsb_set_engine} ${vsb_set_version%%-*}, newer than this server's ${vsb_version%%-*}; restore it on a server with the same or a newer version. Nothing was changed."; fi
 		vstacklet::backup::sandboxok || vstacklet::backup::die "${vsb_why}. Nothing was changed."
 		vstacklet::backup::agecat accounts.sql.zst.age >"${vsb_work}/accounts" || vstacklet::backup::die "the database accounts of ${vsb_set} do not decrypt. Nothing was changed."
-		vstacklet::backup::accountsok "${vsb_work}/accounts" || vstacklet::backup::die "the database accounts of ${vsb_set} are refused: ${vsb_why}. Nothing was changed."
+		vstacklet::backup::accountsok "${vsb_work}/accounts" "${vsb_work}/accounts.sql" || vstacklet::backup::die "the database accounts of ${vsb_set} are refused: ${vsb_why}. Nothing was changed."
+		rm -f -- "${vsb_work}/accounts"
 		for n in "${dbs[@]}"; do
 			read -r i n _ <<<"${n}"
 			vstacklet::backup::definer_ok "${i}" "${n}" || vstacklet::backup::die "database ${n} is refused: ${vsb_why}. Nothing was changed."
@@ -2492,9 +2547,10 @@ vstacklet::backup::agerestore() {
 		vstacklet::backup::loaduser_sweep
 	fi
 	for d in "${dirs[@]}"; do
-		read -r i d _ <<<"${d}"
+		read -r i d count <<<"${d}"
 		vstacklet::backup::agelist "dir-${i}.tar.zst.age" "${vsb_work}/list-${i}" || vstacklet::backup::die "the archive of ${d} does not decrypt or list. Nothing was changed."
 		vstacklet::backup::tarok "${vsb_work}/list-${i}" "${d#/}" || vstacklet::backup::die "the archive of ${d} is refused: ${vsb_why}. Nothing was changed."
+		[[ ${vsb_count} == "${count}" ]] || vstacklet::backup::die "the archive of ${d} lists ${vsb_count} entries, the set took ${count}. Nothing was changed."
 		[[ -L ${d} ]] && vstacklet::backup::die "${d} is a symbolic link here; restore refuses to replace it. Nothing was changed."
 		[[ -e ${d} && ! -d ${d} ]] && vstacklet::backup::die "${d} is not a folder here; restore refuses to replace it. Nothing was changed."
 		if [[ -d ${d} ]]; then
@@ -2515,10 +2571,19 @@ vstacklet::backup::agerestore() {
 	vstacklet::backup::conf_read
 	vsb_recips=() vsb_bundle="" vsb_remote="" vsb_pg=""
 	for x in "${vsb_saved[@]}"; do [[ ${x} == "--backup-recipient "* ]] && vsb_recips+=("${x#--backup-recipient }"); done
-	if ((${#vsb_take_dbs[@]} + ${#vsb_take_dirs[@]})); then vstacklet::backup::room; fi
+	if ((${#vsb_take_dbs[@]} + ${#vsb_take_dirs[@]})); then
+		vstacklet::backup::room
+		if ((${#vsb_recips[@]})) && ! command -v openssl >/dev/null 2>&1; then vstacklet::backup::die "openssl is not installed; the set taken before the restore is signed with it (apt-get install openssl). Nothing was changed."; fi
+	fi
 	vstacklet::backup::say "${vsb_set} ($(sed -n 's/^host=//p' "${vsb_man}"), $(sed -n 's/^engine=//p' "${vsb_man}")) will be restored. It will:"
 	vstacklet::backup::say " - first take a set of these databases and folders as they are now, and load every dump into a scratch database to check it"
-	((${#dbs[@]})) && vstacklet::backup::say " - create the database accounts in the set that are missing here; existing accounts keep their passwords, and the set's grants on its databases are added to them"
+	if ((${#dbs[@]})); then
+		x=""
+		while read -r a pw; do
+			[[ -n ${a} && -z $(vstacklet::backup::sql "SELECT 1 FROM mysql.user WHERE User = '${a}' AND Host = '${pw}';") ]] && x+="${x:+, }${a}@${pw}"
+		done <<<"${vsb_made}"
+		vstacklet::backup::say " - create the database accounts in the set that are missing here (${x:-none}); existing accounts keep their passwords, and the set's grants on its databases are added to them"
+	fi
 	for n in "${dbs[@]}"; do
 		read -r _ n _ <<<"${n}"
 		x="${defn[${n}]}"
@@ -2559,8 +2624,8 @@ vstacklet::backup::agerestore() {
 	trap 'vstacklet::backup::die "stopped by a signal."' SIGINT SIGTERM
 	if ((${#dbs[@]})); then
 		before="$(vstacklet::backup::sql "SELECT COUNT(*) FROM mysql.user;")"
-		# @script-note: the accounts file was parsed above (CREATE USER IF NOT EXISTS and grants on the set's own databases only); it is still loaded in sandbox mode; an error here may quote a password hash, so only its number is shown
-		"${vsb_client}" --sandbox --protocol=socket --batch <"${vsb_work}/accounts" >/dev/null 2>"${vsb_work}/load.err" || vstacklet::backup::die "the database accounts did not load ($(grep -oE '^ERROR [0-9]+' "${vsb_work}/load.err" | head -n 1)); nothing else was restored."
+		# @script-note: the accounts loaded are the checked copy, every statement rebuilt from its parsed parts (CREATE USER IF NOT EXISTS, and grants on the set's own databases, by escaped name, to the accounts it creates); still in sandbox mode; an error here may quote a password hash, so only its number is shown
+		"${vsb_client}" --sandbox --local-infile=0 --protocol=socket --batch <"${vsb_work}/accounts.sql" >/dev/null 2>"${vsb_work}/load.err" || vstacklet::backup::die "the database accounts did not load ($(grep -oE '^ERROR [0-9]+' "${vsb_work}/load.err" | head -n 1)); nothing else was restored."
 		after="$(vstacklet::backup::sql "SELECT COUNT(*) FROM mysql.user;")"
 		vstacklet::backup::say "database accounts: $((after - before)) created; existing accounts kept their passwords."
 		grep '^skipped ' "${vsb_man}" | while IFS= read -r m; do m="${m#skipped }" && vstacklet::backup::say "note: account ${m%%: *} was not in the set: ${m#*: }."; done
@@ -2568,22 +2633,27 @@ vstacklet::backup::agerestore() {
 	for n in "${dbs[@]}"; do
 		read -r i n t cs co <<<"${n}"
 		vstacklet::backup::say "database ${n} ..."
-		vstacklet::backup::sql "DROP DATABASE IF EXISTS \`${n}\`; CREATE DATABASE \`${n}\` CHARACTER SET ${cs} COLLATE ${co};" >/dev/null || vstacklet::backup::die "cannot recreate the database ${n}."
 		pw="$(vstacklet::backup::loadpw)"
 		a="${defn[${n}]}"
 		if [[ -n ${a} ]]; then
-			# @script-note: the dump's definer is the database's own account, so it is loaded as that account: given all privileges on its database, signed in for the load with a password made for it, and its own sign-in (as SHOW CREATE USER gives it) put back after the load, or on any stop
+			# @script-note: the dump's definer is the database's own account, so it is loaded as that account: its own sign-in (as SHOW CREATE USER gives it) and its grants on this database are kept first, it is given all privileges on its database and a password made for the load, and its sign-in is tried before the database is dropped; after the load (or on any stop) its grants on the database are put back as they were and its own sign-in too
 			vsb_auser="${a/ /@}"
 			x="SHOW CREATE USER '${a% *}'@'${a#* }';"
 			[[ ${vsb_engine} == mysql ]] && x="SET print_identified_with_as_hex = ON; ${x}"
 			vsb_asaved="$(vstacklet::backup::sql "${x}")" || vsb_asaved=""
-			[[ ${vsb_asaved} == "CREATE USER "* ]] || { vsb_asaved=""; vstacklet::backup::die "cannot read the account ${vsb_auser}, the definer of ${n}."; }
-			vstacklet::backup::sql "GRANT ALL PRIVILEGES ON \`${n}\`.* TO '${a% *}'@'${a#* }'; ALTER USER '${a% *}'@'${a#* }' IDENTIFIED BY '${pw}';" >/dev/null || vstacklet::backup::die "cannot prepare the account ${vsb_auser} to load ${n}."
+			[[ ${vsb_asaved} == "CREATE USER "* ]] || { vsb_asaved=""; vstacklet::backup::die "cannot read the account ${vsb_auser}, the definer of ${n}; nothing of ${n} was changed."; }
+			x="$(vstacklet::backup::grantdb "${n}")"
+			vsb_agrants="$(vstacklet::backup::sql "SHOW GRANTS FOR '${a% *}'@'${a#* }';" | awk -v e=" ON \`${x}\`.* TO " -v r=" ON \`${n}\`.* TO " 'index($0, e) || index($0, r)')"
+			vsb_adb="${n}"
+			vstacklet::backup::sql "GRANT ALL PRIVILEGES ON \`${x}\`.* TO '${a% *}'@'${a#* }'; ALTER USER '${a% *}'@'${a#* }' IDENTIFIED BY '${pw}';" >/dev/null || vstacklet::backup::die "cannot prepare the account ${vsb_auser} to load ${n}; nothing of ${n} was changed."
+			printf 'SELECT 1;\n' | vstacklet::backup::asload "" "${a% *}" "${a#* }" "${pw}" || vstacklet::backup::die "the account ${vsb_auser}, the definer of ${n}, cannot sign in through the socket (its host is not localhost, or it is locked); nothing of ${n} was changed."
+			vstacklet::backup::sql "DROP DATABASE IF EXISTS \`${n}\`; CREATE DATABASE \`${n}\` CHARACTER SET ${cs} COLLATE ${co};" >/dev/null || vstacklet::backup::die "cannot recreate the database ${n}."
 			vstacklet::backup::agecat "db-${i}.sql.zst.age" | vstacklet::backup::asload "${n}" "${a% *}" "${a#* }" "${pw}" || vstacklet::backup::die "the database ${n} did not load: $(head -n 2 "${vsb_work}/load.err" | sed "s/ near '.*//" | tr '\n' ' ' | cut -c1-200)."
 			vstacklet::backup::loadclean
 		else
 			vsb_loaduser="vsbload_$(head -c 6 /dev/urandom | od -An -tx1 | tr -d ' \n')"
-			vstacklet::backup::sql "CREATE USER \`${vsb_loaduser}\`@\`localhost\` IDENTIFIED BY '${pw}'; GRANT ALL PRIVILEGES ON \`${n}\`.* TO \`${vsb_loaduser}\`@\`localhost\`;" >/dev/null || vstacklet::backup::die "cannot make the load account for ${n}."
+			vstacklet::backup::sql "CREATE USER \`${vsb_loaduser}\`@\`localhost\` IDENTIFIED BY '${pw}'; GRANT ALL PRIVILEGES ON \`$(vstacklet::backup::grantdb "${n}")\`.* TO \`${vsb_loaduser}\`@\`localhost\`;" >/dev/null || vstacklet::backup::die "cannot make the load account for ${n}; nothing of ${n} was changed."
+			vstacklet::backup::sql "DROP DATABASE IF EXISTS \`${n}\`; CREATE DATABASE \`${n}\` CHARACTER SET ${cs} COLLATE ${co};" >/dev/null || vstacklet::backup::die "cannot recreate the database ${n}."
 			vstacklet::backup::agecat "db-${i}.sql.zst.age" | vstacklet::backup::asload "${n}" "${vsb_loaduser}" localhost "${pw}" || vstacklet::backup::die "the database ${n} did not load: $(head -n 2 "${vsb_work}/load.err" | sed "s/ near '.*//" | tr '\n' ' ' | cut -c1-200)."
 			vstacklet::backup::loadclean
 		fi
@@ -2597,7 +2667,7 @@ vstacklet::backup::agerestore() {
 		vsb_new="$(mktemp -d "${parent%/}/.vstacklet-restore-XXXXXX")" || vstacklet::backup::die "cannot make a folder beside ${d}."
 		# @script-note: the listing was checked above; owners come back as in the set (numeric), modes without setuid, setgid or sticky bits and without write for others (umask 002)
 		vstacklet::backup::agecat "dir-${i}.tar.zst.age" | (umask 002 && tar -C "${vsb_new}" --numeric-owner --same-owner --no-same-permissions -xf -) 2>"${vsb_work}/tar.err" || vstacklet::backup::die "the archive of ${d} did not unpack: $(head -n 2 "${vsb_work}/tar.err" | tr '\n' ' ' | cut -c1-200); ${d} was left as it was."
-		[[ -d ${vsb_new}${d} ]] || vstacklet::backup::die "the archive of ${d} does not hold it; ${d} was left as it was."
+		[[ -d ${vsb_new}${d} && ! -L ${vsb_new}${d} ]] || vstacklet::backup::die "the archive of ${d} does not hold it as a folder; ${d} was left as it was."
 		if [[ -e ${d} ]]; then
 			old="$(mktemp -u "${parent%/}/.vstacklet-old-XXXXXX")"
 			mv -T -- "${d}" "${old}" || vstacklet::backup::die "cannot move ${d} aside; it was left as it was."
@@ -2775,7 +2845,7 @@ vstacklet::backup::restore() {
 		mkdir -p "${parent}" || vstacklet::backup::die "cannot make ${parent}."
 		vsb_new="$(mktemp -d "${parent%/}/.vstacklet-restore-XXXXXX")" || vstacklet::backup::die "cannot make a folder beside ${d}."
 		vstacklet::backup::cat "dir-${i}.tar.gz.gpg" | tar -C "${vsb_new}" -xpf - 2>"${vsb_work}/tar.err" || vstacklet::backup::die "the archive of ${d} did not unpack: $(head -n 2 "${vsb_work}/tar.err" | tr '\n' ' ' | cut -c1-200); ${d} was left as it was."
-		[[ -d ${vsb_new}${d} ]] || vstacklet::backup::die "the archive of ${d} does not hold it; ${d} was left as it was."
+		[[ -d ${vsb_new}${d} && ! -L ${vsb_new}${d} ]] || vstacklet::backup::die "the archive of ${d} does not hold it as a folder; ${d} was left as it was."
 		if [[ -e ${d} ]]; then
 			old="$(mktemp -u "${parent%/}/.vstacklet-old-XXXXXX")"
 			mv -T -- "${d}" "${old}" || vstacklet::backup::die "cannot move ${d} aside; it was left as it was."
