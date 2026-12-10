@@ -2375,7 +2375,8 @@ vstacklet::backup::wpvals() {
 # @description: For the WordPress database of an age-mode set only (the set's database a wp-config.php in one of its folders names in DB_NAME), the wp-config checks: DB_USER a plain account name, not the server's own and not an administrator here (an account with privileges on every database); DB_HOST this server (localhost or 127.0.0.1, with a port or socket); and, with $1 restore, in place (that wp-config.php is on this server now) DB_NAME and DB_USER equal the current site's, onto a new site neither the database nor the account exists here yet. Reads the folder listings in the work folder (list-<n>); sets vsb_why on a refusal, vsb_wpdb to the WordPress database names.
 ##################################################################################
 vstacklet::backup::agewp() {
-	local i d n m vals name user host cur cn cu owner g re='"((\\.|[^"\\])*)"$'
+	# @script-note: a listing line's member name is its first quoted string (a link's target is the second)
+	local i d n m vals name user host cur cn cu owner g re='^[^"]* "((\\.|[^"\\])*)"'
 	declare -g vsb_why="" vsb_wpdb=""
 	while read -r _ i d _; do
 		while IFS= read -r m; do
