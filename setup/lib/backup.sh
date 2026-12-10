@@ -37,6 +37,7 @@
 # @option: `--backup` - take a backup now
 # @option: `--backup-check [time]` - check a backup (the newest by default): its checksums, every file decrypted, each database (MariaDB, MySQL or PostgreSQL) loaded into a scratch database and dropped again, each archive listed, the remote copy compared
 # @option: `--restore <time>` - put a backup back, after a plan and a typed yes; a backup of the same databases and folders is taken first
+# @option: `--backup-identity <file|/dev/fd/N>` - with `--backup-check <set>` or `--restore <set>`, the age identity that opens an age-mode set (read once, never shown); it goes with a trust anchor: `--backup-expect-sha256 <hash>` (the SHA-256 of the set's SHA256SUMS) or `--backup-trust-key <key>` (the public signing key of the server that made the set, as `vsbackup status` prints it), or `--backup-untrusted` and a typed yes
 # @option: `--backup-schedule <HH:MM|off>` - run `--backup` every day at that time (server time), with the options given beside it; `off` removes the schedule
 # @option: `--backup-db <name|none>` - back up this database (repeat for more; a name on both MariaDB or MySQL and PostgreSQL takes both); `none` for no database; by default every database
 # @option: `--backup-dir <folder|none>` - back up this folder (repeat for more); `none` for no folder; by default /var/www
@@ -47,6 +48,7 @@
 # @example: vstacklet --backup-schedule 02:30 --backup-keep 14 --backup-remote offsite:vstacklet
 # @example: vstacklet --backup-check
 # @example: vstacklet --restore 20261201T023000Z
+# @example: vsbackup restore nightly-20261201T081500Z --identity /root/owner.key --trust-key MCowBQYDK2VwAyEA...
 # @break
 ##################################################################################
 vstacklet::backup::first() {
@@ -59,6 +61,7 @@ vstacklet::backup::first() {
 	[[ ${EUID} -eq 0 ]] || vstacklet::backup::die "run vstacklet as root."
 	declare -g vsb_root=/backup/vstacklet vsb_key=/root/vstacklet/backup.key vsb_rconf=/root/.config/rclone/rclone.conf vsb_unit=/etc/systemd/system/vstacklet-backup vsb_work="" vsb_scratch="" vsb_pg_scratch="" vsb_pg="" vsb_pre="" vsb_new=""
 	declare -g vsb_conf=/etc/vstacklet/backup.conf vsb_sign=/etc/vstacklet/backup-sign.key vsb_vconf=/etc/vstacklet/rclone.conf vsb_lib=/var/lib/vsbackup vsb_door=/etc/systemd/system/vsbackup-request vsb_sbin=/usr/local/sbin/vsbackup vsb_libfile=/usr/local/lib/vsbackup/backup.sh vsb_track="" vsb_hbconf=/etc/vstacklet/heartbeat.conf
+	declare -g vsb_idir="" vsb_ldir="" vsb_loaduser="" vsb_asaved="" vsb_auser="" vsb_adb="" vsb_agrants=""
 	vstacklet::backup::args "$@"
 	local t
 	for t in gpg gpgconf flock gzip tar findmnt; do
@@ -135,6 +138,9 @@ vstacklet::backup::onexit() {
 		vstacklet::backup::track_end failed "the run was stopped before it finished"
 	fi
 	vstacklet::backup::cleanup
+	# @script-note: the age identity's private folder (on /run, memory only) lives until the command ends, past the work folder's cleanups
+	if [[ -n ${vsb_idir-} && -d ${vsb_idir} ]]; then rm -rf -- "${vsb_idir}"; fi
+	vsb_idir=""
 }
 
 vstacklet::backup::say() {
@@ -144,7 +150,11 @@ vstacklet::backup::say() {
 vstacklet::backup::die() {
 	printf '%s: %s\n' "${vsb_who}" "$*" >&2
 	# @script-note: once a restore has begun changing things, every stop names the backup of the state before it
-	[[ -n ${vsb_pre} ]] && printf '%s: the restore stopped part way; backup %s holds the state before it: vstacklet --restore %s\n' "${vsb_who}" "${vsb_pre}" "${vsb_pre}" >&2
+	if [[ ${vsb_pre} =~ ^prerestore- ]]; then
+		printf '%s: the restore stopped part way; set %s holds the state before it: vsbackup restore %s --identity <file> --trust-key <this server'"'"'s signing key, vsbackup status prints it>\n' "${vsb_who}" "${vsb_pre}" "${vsb_pre}" >&2
+	elif [[ -n ${vsb_pre} ]]; then
+		printf '%s: the restore stopped part way; backup %s holds the state before it: vstacklet --restore %s\n' "${vsb_who}" "${vsb_pre}" "${vsb_pre}" >&2
+	fi
 	# @script-note: a backup run that stops still writes its status (the stage it reached failed, the reason in one line) for vsbackup status and the companion plugin
 	if [[ -n ${vsb_track-} ]]; then
 		local why="$*"
@@ -156,6 +166,7 @@ vstacklet::backup::die() {
 
 # @script-note: removes the private work folder and a scratch database left by a stopped check; the gpg agent started for the work folder is stopped first
 vstacklet::backup::cleanup() {
+	vstacklet::backup::loadclean
 	if [[ -n ${vsb_scratch} ]]; then
 		vstacklet::backup::sql "DROP DATABASE IF EXISTS \`${vsb_scratch}\`;" >/dev/null 2>&1
 		vsb_scratch=""
@@ -183,7 +194,7 @@ vstacklet::backup::cleanup() {
 # @description: Reads the backup commands' options strictly: one command, only `--backup-` options beside it, every value checked against a strict pattern before it is used (it may end up in the schedule's unit file).
 ##################################################################################
 vstacklet::backup::args() {
-	declare -g vsb_mode="" vsb_set="" vsb_keep="" vsb_remote="" vsb_time="" vsb_bundle="" vsb_kind="" vsb_tz="" vsb_delay="" vsb_wait="" vsb_json="" vsb_hb=""
+	declare -g vsb_mode="" vsb_set="" vsb_keep="" vsb_remote="" vsb_time="" vsb_bundle="" vsb_kind="" vsb_tz="" vsb_delay="" vsb_wait="" vsb_json="" vsb_hb="" vsb_ident="" vsb_expect="" vsb_trust="" vsb_untrusted=""
 	declare -ga vsb_dbs=() vsb_dirs=() vsb_recips=()
 	local d e
 	while (($#)); do
@@ -213,7 +224,6 @@ vstacklet::backup::args() {
 				shift
 			elif [[ $1 == --restore ]]; then
 				vstacklet::backup::need "$@"
-				if [[ $2 =~ ^(nightly|manual|door|prerestore|final)-[0-9]{8}T[0-9]{6}Z$ ]] && ! [[ $2 =~ ^door- && -f ${vsb_root}/$2/manifest.gpg ]]; then vstacklet::backup::die "$2 is an age-mode set: it opens only with an age identity, kept off this server, and this vStacklet does not restore one; vstacklet --backup-check $2 checks it without the identity. Nothing was changed."; fi
 				vstacklet::backup::setname "$1" "$2" any
 				shift
 			elif [[ $1 == --backup-schedule ]]; then
@@ -286,16 +296,47 @@ vstacklet::backup::args() {
 			vsb_json=1
 			shift
 			;;
+		--backup-identity)
+			vstacklet::backup::need "$@"
+			[[ $2 =~ ^/dev/fd/[0-9]{1,4}$ || ( ${#2} -le 200 && $2 =~ ^(/[A-Za-z0-9_.@+-]+)+$ && $2 != *..* ) ]] || vstacklet::backup::die "--backup-identity takes the age identity's file (an absolute path of letters, digits and . _ - @ +) or /dev/fd/N. Nothing was changed."
+			vsb_ident="$2"
+			shift 2
+			;;
+		--backup-expect-sha256)
+			vstacklet::backup::need "$@"
+			[[ $2 =~ ^[0-9a-f]{64}$ ]] || vstacklet::backup::die "--backup-expect-sha256 takes the SHA-256 of the set's SHA256SUMS (64 lowercase hex digits). Nothing was changed."
+			vsb_expect="$2"
+			shift 2
+			;;
+		--backup-trust-key)
+			vstacklet::backup::need "$@"
+			[[ $2 =~ ^MCowBQYDK2VwAyEA[A-Za-z0-9+/]{43}=$ ]] || vstacklet::backup::die "--backup-trust-key takes the signing key's public key as vsbackup status prints it (MCowBQYDK2VwAyEA followed by 44 characters). Nothing was changed."
+			vsb_trust="$2"
+			shift 2
+			;;
+		--backup-untrusted)
+			vsb_untrusted=1
+			shift
+			;;
 		*)
 			vstacklet::backup::die "${1} cannot go with the backup commands; run --backup, --backup-check, --restore, --backup-schedule, --backup-status or --backup-heartbeat with only the --backup- options. Nothing was changed."
 			;;
 		esac
 	done
 	[[ -n ${vsb_mode} ]] || vstacklet::backup::die "the --backup- options go with --backup or --backup-schedule. Nothing was changed."
-	if [[ ${vsb_mode} == backup-check || ${vsb_mode} == restore || ${vsb_mode} == backup-status || ${vsb_mode} == backup-door || ${vsb_mode} == backup-heartbeat || ${vsb_time} == off ]]; then
-		if ((${#vsb_dbs[@]} + ${#vsb_dirs[@]} + ${#vsb_recips[@]})) || [[ -n ${vsb_keep}${vsb_remote}${vsb_bundle}${vsb_kind}${vsb_tz}${vsb_delay}${vsb_wait} ]]; then vstacklet::backup::die "--${vsb_mode}${vsb_time:+ ${vsb_time}} takes no other options. Nothing was changed."; fi
+	if [[ ${vsb_mode} == backup-check || ${vsb_mode} == restore || ${vsb_mode} == backup-status || ${vsb_mode} == backup-door || ${vsb_mode} == backup-heartbeat || ${vsb_time} == off ]]; then		if ((${#vsb_dbs[@]} + ${#vsb_dirs[@]} + ${#vsb_recips[@]})) || [[ -n ${vsb_keep}${vsb_remote}${vsb_bundle}${vsb_kind}${vsb_tz}${vsb_delay}${vsb_wait} ]]; then vstacklet::backup::die "--${vsb_mode}${vsb_time:+ ${vsb_time}} takes no other options. Nothing was changed."; fi
 	fi
 	[[ -n ${vsb_json} && ${vsb_mode} != backup-status ]] && vstacklet::backup::die "--backup-json goes with --backup-status. Nothing was changed."
+	# @script-note: an age-mode set opens only with its identity, and the identity goes only with a trust anchor (the SHA-256 of the set's SHA256SUMS, or the signing key's public key), or with --backup-untrusted and a typed yes
+	if [[ -n ${vsb_ident}${vsb_expect}${vsb_trust}${vsb_untrusted} ]]; then
+		[[ ${vsb_mode} == backup-check || ${vsb_mode} == restore ]] || vstacklet::backup::die "--backup-identity, --backup-expect-sha256, --backup-trust-key and --backup-untrusted go with --backup-check or --restore. Nothing was changed."
+		[[ -n ${vsb_ident} ]] || vstacklet::backup::die "--backup-expect-sha256, --backup-trust-key and --backup-untrusted go with --backup-identity (an age-mode set is checked without its identity on its own). Nothing was changed."
+		[[ ${vsb_set} =~ ^(nightly|manual|door|prerestore|final)-[0-9]{8}T[0-9]{6}Z$ ]] || vstacklet::backup::die "--backup-identity takes an age-mode set, named by its kind and time (for example nightly-20261201T023000Z). Nothing was changed."
+		[[ -n ${vsb_untrusted} && -n ${vsb_expect}${vsb_trust} ]] && vstacklet::backup::die "--backup-untrusted is for a set with no trust anchor; it cannot go with --backup-expect-sha256 or --backup-trust-key. Nothing was changed."
+		[[ -n ${vsb_untrusted}${vsb_expect}${vsb_trust} ]] || vstacklet::backup::die "--backup-identity needs a trust anchor: --backup-expect-sha256 <the SHA-256 of the set's SHA256SUMS> or --backup-trust-key <the signing key's public key, as vsbackup status prints it on the server that made the set>; without one, --backup-untrusted and a typed yes. Nothing was changed."
+	elif [[ ${vsb_mode} == restore && ${vsb_set} =~ ^(nightly|manual|door|prerestore|final)- ]] && ! [[ ${vsb_set} =~ ^door- && -f ${vsb_root}/${vsb_set}/manifest.gpg ]]; then
+		vstacklet::backup::die "${vsb_set} is an age-mode set: it opens only with its age identity, kept off this server; restore it with --backup-identity <file or /dev/fd/N> and a trust anchor (vsbackup restore ${vsb_set} --identity <file> --expect-sha256 <hash> or --trust-key <key>). Nothing was changed."
+	fi
 	[[ -n ${vsb_tz}${vsb_delay} && ${vsb_mode} != backup-schedule ]] && vstacklet::backup::die "--backup-tz and --backup-delay go with --backup-schedule. Nothing was changed."
 	[[ -n ${vsb_kind}${vsb_wait} && ${vsb_mode} != backup ]] && vstacklet::backup::die "--backup-kind and --backup-wait go with --backup. Nothing was changed."
 	if { [[ -n ${vsb_kind} && ${vsb_kind} != door ]] || [[ -n ${vsb_bundle} ]]; } && ((${#vsb_recips[@]} == 0)); then vstacklet::backup::die "--backup-kind and --backup-bundle are for age mode: give the keys with --backup-recipient (in gpg mode only the run-now door's sets have a kind, door). Nothing was changed."; fi
@@ -1347,7 +1388,7 @@ vstacklet::backup::status_write() {
 			first=0
 			printf '\n    {"name": %s, "kind": %s, "sets": %s, "free_bytes": %s, "result": %s}' "$(vstacklet::backup::jstr "${n}")" "$(vstacklet::backup::jstr "${k}")" "$(vstacklet::backup::jnum "${v}")" "$(vstacklet::backup::jnum "${x}")" "$(vstacklet::backup::jstr "${res}")"
 		done < <(grep '^remote ' "${f}" 2>/dev/null)
-		printf '\n  ],\n  "last_good_nightly": %s,\n  "next_run": %s,\n  "identity": %s,\n' "$(vstacklet::backup::jstr "${good}")" "$(vstacklet::backup::jstr "$(vstacklet::backup::next_run)")" "$([[ ${mode} == age ]] && printf '"not-proven"' || printf null)"
+		printf '\n  ],\n  "last_good_nightly": %s,\n  "next_run": %s,\n  "identity": %s,\n' "$(vstacklet::backup::jstr "${good}")" "$(vstacklet::backup::jstr "$(vstacklet::backup::next_run)")" "$(if [[ ${mode} != age ]]; then printf null; elif vstacklet::backup::idok; then printf '"proven"'; else printf '"not-proven"'; fi)"
 		x="$(sed -n 's/^result //p' "${d}" 2>/dev/null)"
 		[[ ${x} == running && ! $(systemctl show -P ActiveState vsbackup-request.service 2>/dev/null) =~ ^(active|activating)$ ]] && x=failed
 		v="$(sed -n 's/^next_allowed //p' "${d}" 2>/dev/null)"
@@ -1379,7 +1420,10 @@ vstacklet::backup::status_show() {
 	fi
 	vstacklet::backup::say "sets here: $(find "${vsb_root}" -mindepth 1 -maxdepth 1 -type d -printf '%f\n' 2>/dev/null | grep -cE '^((nightly|manual|door|prerestore|final)-)?[0-9]{8}T[0-9]{6}Z$') in ${vsb_root}; next run: $(x="$(vstacklet::backup::next_run)" && printf '%s' "${x:-none (no schedule)}")"
 	if [[ -f ${vsb_sign} ]]; then vstacklet::backup::signpub_say; fi
-	grep -q '^mode age' "${f}" 2>/dev/null && vstacklet::backup::say "warning: age identity not yet proven: no set has been decrypted with it yet (the identity stays off this server)."
+	if grep -q '^mode age' "${f}" 2>/dev/null; then
+		x="$(sed -n 's/^proven \([^ ]*\) \([^ ]*\) [^ ]*$/\1, set \2/p' "${vsb_lib}/identity" 2>/dev/null)"
+		if [[ -n ${x} ]] && vstacklet::backup::idok; then vstacklet::backup::say "age identity proven: it opened a set here (${x}) with vsbackup check --identity or restore."; else vstacklet::backup::say "warning: age identity not yet proven: no set has been decrypted with it yet (the identity stays off this server); vsbackup check <set> --identity <file> with a trust anchor proves it."; fi
+	fi
 	vstacklet::backup::hb_say
 	return 0
 }
@@ -1632,6 +1676,21 @@ vstacklet::backup::hb_state() {
 	(umask 077 && printf 'counter %s\nsent %s\nanswer %s\n' "$1" "${2:--}" "${3:--}" >"${vsb_lib}/heartbeat.new" && mv -f "${vsb_lib}/heartbeat.new" "${vsb_lib}/heartbeat")
 }
 
+# @script-note: the decrypted manifest's database, folder and PostgreSQL lines, each checked against a strict pattern before its names reach SQL or a path (a manifest is authenticated by its key, and its names are still checked); sets vsb_set_engine, vsb_set_version and vsb_set_pg
+vstacklet::backup::mancheck() {
+	declare -g vsb_set_engine vsb_set_version vsb_set_pg
+	vsb_set_engine="$(sed -n 's/^engine=\([a-z]*\).*/\1/p' "${vsb_man}")"
+	vsb_set_version="$(sed -n 's/^engine=[a-z]* //p' "${vsb_man}")"
+	local x y z
+	while read -r _ x y z; do [[ ${x} =~ ^[0-9]{1,4}$ && ${y} =~ ^[A-Za-z0-9_]{1,64}$ && ${z} =~ ^[0-9]{1,6}\ [a-z0-9_]{1,64}\ [a-z0-9_]{1,64}$ ]] || vstacklet::backup::die "the manifest of ${vsb_set} has a database line this vStacklet does not accept. Nothing was changed."; done < <(grep '^db ' "${vsb_man}")
+	while read -r _ x y z; do [[ ${x} =~ ^[0-9]{1,4}$ && ${z} =~ ^[0-9]+$ ]] || vstacklet::backup::die "the manifest of ${vsb_set} has a folder line this vStacklet does not accept. Nothing was changed."; vstacklet::backup::dirok "${y}" >/dev/null; done < <(grep '^dir ' "${vsb_man}")
+	while read -r _ x y z; do [[ ${x} =~ ^[0-9]{1,4}$ && ${y} =~ ^[A-Za-z0-9_]{1,63}$ && ${z} =~ ^[0-9]{1,6}\ [A-Za-z0-9_]{1,63}\ [A-Z0-9_]{1,20}\ [cib]\ [A-Za-z0-9_.@-]{1,64}\ [A-Za-z0-9_.@-]{1,64}\ [A-Za-z0-9_.@-]{1,64}$ ]] || vstacklet::backup::die "the manifest of ${vsb_set} has a PostgreSQL database line this vStacklet does not accept. Nothing was changed."; done < <(grep '^pgdb ' "${vsb_man}")
+	while read -r _ x y; do [[ ${x} =~ ^[0-9]{1,4}$ && ${y} =~ ^(-|!|[A-Za-z0-9_]{1,63}(,[A-Za-z0-9_]{1,63})*)$ ]] || vstacklet::backup::die "the manifest of ${vsb_set} has a PostgreSQL roles line this vStacklet does not accept. Nothing was changed."; done < <(grep '^pgneeds ' "${vsb_man}")
+	while read -r _ x; do [[ ${x} =~ ^[A-Za-z0-9_]{1,63}$ ]] || vstacklet::backup::die "the manifest of ${vsb_set} has a PostgreSQL role line this vStacklet does not accept. Nothing was changed."; done < <(grep '^pgrole ' "${vsb_man}")
+	grep -qE '^pgdb [0-9]+ (postgres|template0|template1) ' "${vsb_man}" && vstacklet::backup::die "the manifest of ${vsb_set} names PostgreSQL's own database, which this vStacklet never restores. Nothing was changed."
+	vsb_set_pg="$(sed -n 's/^pg=\([0-9][0-9.]*\).*/\1/p' "${vsb_man}")"
+}
+
 # @script-note: picks the backup to check or restore (the newest when none is named), then checks its files against SHA256SUMS and decrypts its manifest into vsb_man
 vstacklet::backup::load() {
 	local s
@@ -1647,19 +1706,9 @@ vstacklet::backup::load() {
 	vstacklet::backup::workdir
 	vstacklet::backup::open <"${s}/manifest.gpg" >"${vsb_work}/manifest" 2>/dev/null || vstacklet::backup::die "the manifest of ${vsb_set} cannot be decrypted with ${vsb_key}: a different key, or a changed file. Nothing was changed."
 	grep -qx 'format=1' "${vsb_work}/manifest" || vstacklet::backup::die "${vsb_set} is in a format this vStacklet does not read. Nothing was changed."
-	declare -g vsb_man="${vsb_work}/manifest" vsb_set_engine vsb_set_version
-	vsb_set_engine="$(sed -n 's/^engine=\([a-z]*\).*/\1/p' "${vsb_man}")"
-	vsb_set_version="$(sed -n 's/^engine=[a-z]* //p' "${vsb_man}")"
+	declare -g vsb_man="${vsb_work}/manifest"
 	# @script-note: the manifest is authenticated by the key, and its names are still checked before they reach SQL or a path
-	local x y z
-	while read -r _ x y z; do [[ ${x} =~ ^[0-9]{1,4}$ && ${y} =~ ^[A-Za-z0-9_]{1,64}$ && ${z} =~ ^[0-9]{1,6}\ [a-z0-9_]{1,64}\ [a-z0-9_]{1,64}$ ]] || vstacklet::backup::die "the manifest of ${vsb_set} has a database line this vStacklet does not accept. Nothing was changed."; done < <(grep '^db ' "${vsb_man}")
-	while read -r _ x y z; do [[ ${x} =~ ^[0-9]{1,4}$ && ${z} =~ ^[0-9]+$ ]] || vstacklet::backup::die "the manifest of ${vsb_set} has a folder line this vStacklet does not accept. Nothing was changed."; vstacklet::backup::dirok "${y}" >/dev/null; done < <(grep '^dir ' "${vsb_man}")
-	while read -r _ x y z; do [[ ${x} =~ ^[0-9]{1,4}$ && ${y} =~ ^[A-Za-z0-9_]{1,63}$ && ${z} =~ ^[0-9]{1,6}\ [A-Za-z0-9_]{1,63}\ [A-Z0-9_]{1,20}\ [cib]\ [A-Za-z0-9_.@-]{1,64}\ [A-Za-z0-9_.@-]{1,64}\ [A-Za-z0-9_.@-]{1,64}$ ]] || vstacklet::backup::die "the manifest of ${vsb_set} has a PostgreSQL database line this vStacklet does not accept. Nothing was changed."; done < <(grep '^pgdb ' "${vsb_man}")
-	while read -r _ x y; do [[ ${x} =~ ^[0-9]{1,4}$ && ${y} =~ ^(-|!|[A-Za-z0-9_]{1,63}(,[A-Za-z0-9_]{1,63})*)$ ]] || vstacklet::backup::die "the manifest of ${vsb_set} has a PostgreSQL roles line this vStacklet does not accept. Nothing was changed."; done < <(grep '^pgneeds ' "${vsb_man}")
-	while read -r _ x; do [[ ${x} =~ ^[A-Za-z0-9_]{1,63}$ ]] || vstacklet::backup::die "the manifest of ${vsb_set} has a PostgreSQL role line this vStacklet does not accept. Nothing was changed."; done < <(grep '^pgrole ' "${vsb_man}")
-	grep -qE '^pgdb [0-9]+ (postgres|template0|template1) ' "${vsb_man}" && vstacklet::backup::die "the manifest of ${vsb_set} names PostgreSQL's own database, which this vStacklet never restores. Nothing was changed."
-	declare -g vsb_set_pg
-	vsb_set_pg="$(sed -n 's/^pg=\([0-9][0-9.]*\).*/\1/p' "${vsb_man}")"
+	vstacklet::backup::mancheck
 	vsb_rhost="$(sed -n 's/^rhost //p' "${vsb_man}")"
 }
 
@@ -1800,7 +1849,7 @@ vstacklet::backup::check() {
 		[[ -n ${vsb_set} ]] || vstacklet::backup::die "there is no backup in ${vsb_root}. Nothing was changed."
 	fi
 	if [[ ${vsb_set} =~ ^[a-z]+- && ! -f ${vsb_root}/${vsb_set}/manifest.gpg ]]; then
-		vstacklet::backup::agecheck
+		if [[ -n ${vsb_ident} ]]; then vstacklet::backup::agefull; else vstacklet::backup::agecheck; fi
 		return
 	fi
 	vstacklet::backup::load
@@ -1920,6 +1969,811 @@ vstacklet::backup::agecheck() {
 	vstacklet::backup::say "${vsb_set} passed the checks that need no identity; its contents are decrypted only with the age identity, kept off this server."
 }
 
+# @script-note: the file names an age-mode set holds (SHA256SUMS lists them; the counts file is listed too and stays on the server that made the set)
+vstacklet::backup::agename() {
+	[[ $1 =~ ^(db-[0-9]{1,4}\.sql|accounts\.sql|dir-[0-9]{1,4}\.tar|config\.tar|pgdb-[0-9]{1,4}\.sql|pgroles\.sql)\.zst\.age$|^(pg-[0-9]{1,4}\.dump|manifest)\.age$ ]]
+}
+
+##################################################################################
+# @name: vstacklet::backup::agefiles
+# @description: An age-mode set's files before any of them is decrypted: the set's folder holds only regular files with the set's own names (set.tar, the bundle of the same files, is left aside); SHA256SUMS is checked against the trust anchor (its SHA-256 against `--backup-expect-sha256`, SHA256SUMS.sig against `--backup-trust-key`), or used without one only after `--backup-untrusted` and a typed yes; every line of SHA256SUMS is strict and names a set file once, every file it names matches it, and every file in the folder is named in it. The counts file is the one line a copy fetched from a remote lacks; where it is here, it must match too.
+##################################################################################
+vstacklet::backup::agefiles() {
+	local s="${vsb_root}/${vsb_set}" t n line sum f confirm
+	local -A seen=()
+	[[ -d ${s} && ! -L ${s} ]] || vstacklet::backup::die "there is no set ${vsb_set} in ${vsb_root}; fetch it into ${s} first (every file of the set's folder at the remote, or the files inside its set.tar). Nothing was changed."
+	while IFS= read -r line; do
+		t="${line%% *}" n="${line#* }"
+		if [[ ${t} == f ]] && { vstacklet::backup::agename "${n}" || [[ ${n} == SHA256SUMS || ${n} == SHA256SUMS.sig || ${n} == set.tar ]]; }; then continue; fi
+		vstacklet::backup::die "${s} holds ${n:0:80}, which is not a file of a set (only the set's own files, as plain files). Nothing was changed."
+	done < <(find "${s}" -mindepth 1 -printf '%y %P\n')
+	[[ -f ${s}/SHA256SUMS ]] || vstacklet::backup::die "${vsb_set} has no SHA256SUMS: it is not a whole set. Nothing was changed."
+	(($(stat -c %s "${s}/SHA256SUMS") <= 65536)) || vstacklet::backup::die "SHA256SUMS of ${vsb_set} is larger than a set's. Nothing was changed."
+	[[ -f ${s}/set.tar ]] && vstacklet::backup::say "note: set.tar (the bundle of the same files) is left aside; the set's own files are used."
+	if [[ -n ${vsb_expect} ]]; then
+		[[ $(sha256sum <"${s}/SHA256SUMS" | cut -c1-64) == "${vsb_expect}" ]] || vstacklet::backup::die "the SHA256SUMS of ${vsb_set} is not the one --backup-expect-sha256 names: the set was changed, or it is another set. Nothing was changed."
+		vstacklet::backup::say "ok: SHA256SUMS matches --backup-expect-sha256."
+	fi
+	if [[ -n ${vsb_trust} ]]; then
+		command -v openssl >/dev/null 2>&1 || vstacklet::backup::die "openssl is not installed; --backup-trust-key verifies the set's signature with it (apt-get install openssl). Nothing was changed."
+		[[ -f ${s}/SHA256SUMS.sig ]] || vstacklet::backup::die "${vsb_set} has no SHA256SUMS.sig, so --backup-trust-key has nothing to verify: it is not a whole set. Nothing was changed."
+		if ! { printf '%s' "${vsb_trust}" | base64 -d >"${vsb_work}/trust.der" && openssl pkey -pubin -inform DER -in "${vsb_work}/trust.der" -out "${vsb_work}/trust.pem" 2>/dev/null; }; then vstacklet::backup::die "--backup-trust-key is not an Ed25519 public key openssl reads. Nothing was changed."; fi
+		openssl pkeyutl -verify -pubin -inkey "${vsb_work}/trust.pem" -rawin -in "${s}/SHA256SUMS" -sigfile "${s}/SHA256SUMS.sig" >/dev/null 2>&1 || vstacklet::backup::die "SHA256SUMS.sig of ${vsb_set} does not verify with --backup-trust-key: the set was changed, or another server signed it. Nothing was changed."
+		vstacklet::backup::say "ok: SHA256SUMS.sig verifies with --backup-trust-key."
+	fi
+	if [[ -n ${vsb_untrusted} ]]; then
+		[[ -t 0 ]] || vstacklet::backup::die "--backup-untrusted asks for a typed yes at a terminal; give a trust anchor instead (--backup-expect-sha256 or --backup-trust-key). Nothing was changed."
+		vstacklet::backup::say "warning: ${vsb_set} has no trust anchor: nothing proves it is a set this server or yours made. Every check below still runs on it. Type yes to go on with it untrusted:"
+		printf '> '
+		read -r confirm || confirm=""
+		[[ ${confirm} == yes ]] || vstacklet::backup::die "cancelled; nothing was changed."
+	fi
+	while IFS= read -r line || [[ -n ${line} ]]; do
+		[[ ${line} =~ ^([0-9a-f]{64})\ \ (.{1,80})$ ]] || vstacklet::backup::die "SHA256SUMS of ${vsb_set} has a line this vsbackup does not read. Nothing was changed."
+		sum="${BASH_REMATCH[1]}" n="${BASH_REMATCH[2]}"
+		[[ -z ${seen[${n}]-} ]] || vstacklet::backup::die "SHA256SUMS of ${vsb_set} names ${n} twice. Nothing was changed."
+		seen[${n}]=1
+		if [[ ${n} == "${vsb_set}.counts" ]]; then
+			f="${vsb_root}/${n}"
+			[[ -e ${f} ]] || continue
+			[[ -f ${f} && ! -L ${f} ]] || vstacklet::backup::die "${f} is not a plain file. Nothing was changed."
+		elif vstacklet::backup::agename "${n}"; then
+			f="${s}/${n}"
+			[[ -f ${f} ]] || vstacklet::backup::die "${n} of ${vsb_set} is missing from ${s}. Nothing was changed."
+		else
+			vstacklet::backup::die "SHA256SUMS of ${vsb_set} names ${n}, which is not a file of a set. Nothing was changed."
+		fi
+		[[ $(sha256sum <"${f}" | cut -c1-64) == "${sum}" ]] || vstacklet::backup::die "${n} of ${vsb_set} does not match SHA256SUMS: the file was changed or damaged. Nothing was changed."
+	done <"${s}/SHA256SUMS"
+	[[ -n ${seen[manifest.age]-} ]] || vstacklet::backup::die "SHA256SUMS of ${vsb_set} names no manifest.age: it is not a whole set. Nothing was changed."
+	while IFS= read -r n; do
+		[[ ${n} == SHA256SUMS || ${n} == SHA256SUMS.sig || ${n} == set.tar ]] && continue
+		[[ -n ${seen[${n}]-} ]] || vstacklet::backup::die "${n} is in ${s} and not in its SHA256SUMS. Nothing was changed."
+	done < <(find "${s}" -mindepth 1 -maxdepth 1 -printf '%f\n')
+	vstacklet::backup::say "ok: every file of ${vsb_set} matches SHA256SUMS, before any is decrypted."
+}
+
+##################################################################################
+# @name: vstacklet::backup::ageident
+# @description: The age identity that opens a set, given with `--backup-identity` as a file or as /dev/fd/N (a descriptor whoever holds the identity hands over), read once into a private folder on /run (memory, root's only) and never shown or put in a command's arguments: one or more AGE-SECRET-KEY-1 lines, with comments and blank lines; an identity file protected by a passphrase (age -p) is opened once by age at the terminal. The folder goes when the command ends.
+##################################################################################
+vstacklet::backup::ageident() {
+	local id n
+	if [[ ${vsb_ident} == /dev/fd/* ]]; then
+		((10#${vsb_ident#/dev/fd/} > 2 && 10#${vsb_ident#/dev/fd/} != 8)) || vstacklet::backup::die "--backup-identity takes a descriptor other than standard input, output and error (the restore's typed yes is read from standard input) and 8 (the backup lock's). Nothing was changed."
+		[[ -e ${vsb_ident} ]] || vstacklet::backup::die "--backup-identity ${vsb_ident}: no such descriptor is open. Nothing was changed."
+	else
+		[[ -f ${vsb_ident} && ! -L ${vsb_ident} ]] || vstacklet::backup::die "--backup-identity ${vsb_ident} is not a plain file. Nothing was changed."
+	fi
+	vsb_idir="$(mktemp -d /run/vsbackup-id-XXXXXX)" || vstacklet::backup::die "cannot make a private folder on /run for the identity. Nothing was changed."
+	chmod 700 "${vsb_idir}" || vstacklet::backup::die "cannot make ${vsb_idir} root's only. Nothing was changed."
+	id="${vsb_idir}/identity"
+	(umask 077 && head -c 65537 -- "${vsb_ident}" >"${id}.in") || vstacklet::backup::die "cannot read the identity ${vsb_ident}. Nothing was changed."
+	# @script-note: a descriptor handed over is closed once it is read, so nothing started later inherits it (its number was checked as digits above)
+	[[ ${vsb_ident} == /dev/fd/* ]] && eval "exec $((10#${vsb_ident#/dev/fd/}))<&-"
+	(($(stat -c %s "${id}.in") <= 65536)) || vstacklet::backup::die "the identity ${vsb_ident} is larger than an identity file. Nothing was changed."
+	if [[ $(head -c 21 "${id}.in") == age-encryption.org/v1 || $(head -c 34 "${id}.in") == "-----BEGIN AGE ENCRYPTED FILE-----" ]]; then
+		[[ -t 0 ]] || vstacklet::backup::die "the identity ${vsb_ident} is protected by a passphrase, which age asks for at a terminal; run this at a terminal, or hand the identity over unprotected through /dev/fd/N. Nothing was changed."
+		vstacklet::backup::say "the identity is protected by a passphrase; age asks for it once:"
+		(umask 077 && age -d -o "${id}" "${id}.in") || vstacklet::backup::die "the passphrase did not open the identity ${vsb_ident}. Nothing was changed."
+		rm -f -- "${id}.in"
+	else
+		mv -f -- "${id}.in" "${id}" || vstacklet::backup::die "cannot keep the identity in ${vsb_idir}. Nothing was changed."
+	fi
+	grep -qvE '^(AGE-SECRET-KEY-1[0-9A-Z]{58}|#.*|)$' "${id}" && vstacklet::backup::die "the identity ${vsb_ident} holds a line that is neither an age secret key nor a comment. Nothing was changed."
+	n="$(grep -cE '^AGE-SECRET-KEY-1[0-9A-Z]{58}$' "${id}")"
+	((n > 0)) || vstacklet::backup::die "the identity ${vsb_ident} holds no age secret key. Nothing was changed."
+	declare -g vsb_idfile="${id}"
+}
+
+# @script-note: decrypts stdin to stdout with the age identity
+vstacklet::backup::ageopen() {
+	age -d -i "${vsb_idfile}"
+}
+
+# @script-note: streams set file $1 decrypted and decompressed to stdout
+vstacklet::backup::agecat() {
+	vstacklet::backup::ageopen <"${vsb_root}/${vsb_set}/$1" | zstd -dcq
+}
+
+##################################################################################
+# @name: vstacklet::backup::ageman
+# @description: Decrypts an age-mode set's manifest with the identity (the identity's first proof: a set encrypted to other keys stops here) and checks it: format 1, mode age, the same strict database, folder and PostgreSQL lines as the gpg restore, and every database and folder it names present in the set as its own file.
+##################################################################################
+vstacklet::backup::ageman() {
+	local s="${vsb_root}/${vsb_set}" i
+	vstacklet::backup::ageopen <"${s}/manifest.age" >"${vsb_work}/manifest" 2>/dev/null || vstacklet::backup::die "the identity does not open ${vsb_set} (its manifest does not decrypt with it): the set is encrypted to other keys, or the identity is another. Nothing was changed."
+	declare -g vsb_man="${vsb_work}/manifest"
+	if ! grep -qx 'format=1' "${vsb_man}" || ! grep -qx 'mode=age' "${vsb_man}"; then vstacklet::backup::die "${vsb_set} is in a format this vsbackup does not read. Nothing was changed."; fi
+	vstacklet::backup::mancheck
+	while read -r _ i _; do [[ -f ${s}/db-${i}.sql.zst.age ]] || vstacklet::backup::die "${vsb_set}'s manifest names database ${i}, and its file is not in the set. Nothing was changed."; done < <(grep '^db ' "${vsb_man}")
+	while read -r _ i _; do [[ -f ${s}/dir-${i}.tar.zst.age ]] || vstacklet::backup::die "${vsb_set}'s manifest names folder ${i}, and its file is not in the set. Nothing was changed."; done < <(grep '^dir ' "${vsb_man}")
+	if grep -q '^db ' "${vsb_man}" && [[ ! -f ${s}/accounts.sql.zst.age ]]; then vstacklet::backup::die "${vsb_set} has databases and no accounts file. Nothing was changed."; fi
+	return 0
+}
+
+# @script-note: true when tar member name $1 (as tar lists it, C-quoted) is relative, has no empty, . or .. part, and is folder $2 or inside it ($2 empty: anywhere)
+vstacklet::backup::tarname() {
+	local c
+	local -a parts=()
+	[[ -n $1 && $1 != /* ]] || return 1
+	IFS=/ read -r -a parts <<<"$1"
+	for c in "${parts[@]}"; do [[ -n ${c} && ${c} != . && ${c} != .. ]] || return 1; done
+	[[ ${1} != */ ]] || return 1
+	[[ -z $2 || $1 == "$2" || $1 == "$2"/* ]]
+}
+
+##################################################################################
+# @name: vstacklet::backup::tarok
+# @description: Checks the full listing of an archive before anything of it is unpacked (tar's own listing in file $1, names C-quoted, owners numeric): every member is a plain file, a folder, a symbolic link or a hard link (no device, FIFO or other kind); its name is relative, without an empty, . or .. part, and inside folder $2 (relative to /; empty for the configuration archive); no name comes twice; no member lies under a symbolic link member; a hard link points to an earlier plain file; and, unless $3 is config, a symbolic link's target, read from the link's own folder (or from / when absolute), stays inside $2 without passing through another link member. The configuration archive is unpacked only for comparing, so its links may point anywhere, and are never followed. Sets vsb_count to the members, vsb_why on a refusal.
+##################################################################################
+vstacklet::backup::tarok() {
+	local list="$1" top="$2" mode="${3-}" re line t n lt ht p c cur j
+	local -A kind=()
+	local -a order=() lname=() ltgt=() parts=() path=()
+	declare -g vsb_count=0 vsb_why=""
+	re='^([^ ])[-rwxsStT]{9} [0-9]+/[0-9]+ +[0-9,]+ [0-9]{4}-[0-9]{2}-[0-9]{2} [0-9]{2}:[0-9]{2}(:[0-9]{2})? "((\\.|[^"\\])*)"( -> "((\\.|[^"\\])*)"| link to "((\\.|[^"\\])*)")?$'
+	while IFS= read -r line || [[ -n ${line} ]]; do
+		[[ ${line} =~ ${re} ]] || { vsb_why="its listing has a line this vsbackup does not read (${line:0:100})"; return 1; }
+		# @script-note: the groups: 1 the kind, 3 the name, 5 the link part, 6 a symbolic link's target, 8 a hard link's target (4, 7 and 9 are the last character each repeat matched)
+		t="${BASH_REMATCH[1]}" n="${BASH_REMATCH[3]}" lt="${BASH_REMATCH[6]}" ht="${BASH_REMATCH[8]}"
+		[[ ${t} == d ]] && n="${n%/}"
+		[[ ${t} == - && ${BASH_REMATCH[5]} == " link to "* ]] && t=h
+		case "${t}" in
+		- | d) [[ -z ${BASH_REMATCH[5]} ]] || { vsb_why="its listing has a line this vsbackup does not read (${line:0:100})"; return 1; } ;;
+		l) [[ ${BASH_REMATCH[5]} == " -> "* && -n ${lt} ]] || { vsb_why="its link ${n:0:100} has no target"; return 1; } ;;
+		h) [[ ${BASH_REMATCH[5]} == " link to "* ]] || { vsb_why="its hard link ${n:0:100} has no target"; return 1; } ;;
+		*)
+			vsb_why="it holds ${n:0:100}, a device, FIFO or other special file"
+			return 1
+			;;
+		esac
+		vstacklet::backup::tarname "${n}" "${top}" || { vsb_why="it holds ${n:0:100}, a name that is absolute, has an empty, . or .. part, or is outside /${top}"; return 1; }
+		[[ -z ${kind[${n}]+x} ]] || { vsb_why="it holds ${n:0:100} twice"; return 1; }
+		if [[ ${t} == h && ${kind[${ht}]-} != - ]]; then vsb_why="its hard link ${n:0:100} points to ${ht:0:100}, which is not an earlier plain file in it"; return 1; fi
+		kind[${n}]="${t}"
+		order+=("${n}")
+		[[ ${t} == l ]] && lname+=("${n}") && ltgt+=("${lt}")
+	done <"${list}"
+	for n in "${order[@]}"; do
+		p="${n}"
+		while [[ ${p} == */* ]]; do
+			p="${p%/*}"
+			[[ ${kind[${p}]-} == l ]] && { vsb_why="it holds ${n:0:100}, under the link ${p:0:100}"; return 1; }
+		done
+	done
+	if [[ ${mode} != config ]]; then
+		for j in "${!lname[@]}"; do
+			n="${lname[j]}" lt="${ltgt[j]}"
+			path=()
+			if [[ ${lt} != /* && ${n} == */* ]]; then IFS=/ read -r -a path <<<"${n%/*}"; fi
+			IFS=/ read -r -a parts <<<"${lt#/}"
+			for c in "${!parts[@]}"; do
+				case "${parts[c]}" in
+				"" | .) ;;
+				..)
+					((${#path[@]})) || { vsb_why="its link ${n:0:100} points above /"; return 1; }
+					unset 'path[${#path[@]}-1]'
+					;;
+				*) path+=("${parts[c]}") ;;
+				esac
+				cur="$(IFS=/ && printf '%s' "${path[*]}")"
+				if ((c < ${#parts[@]} - 1)) && [[ ${kind[${cur}]-} == l ]]; then vsb_why="its link ${n:0:100} points through the link ${cur:0:100}"; return 1; fi
+			done
+			cur="$(IFS=/ && printf '%s' "${path[*]}")"
+			[[ ${cur} == "${top}" || ${cur} == "${top}"/* ]] || { vsb_why="its link ${n:0:100} points outside /${top} (to ${lt:0:100})"; return 1; }
+		done
+	fi
+	if [[ -n ${top} && ${kind[${top}]-} != d ]]; then vsb_why="it does not hold /${top} as a folder (a link or a file in its place)"; return 1; fi
+	vsb_count="${#order[@]}"
+	return 0
+}
+
+# @script-note: tar's listing of set file $1 (an archive), C-quoted names and numeric owners, written to file $2
+vstacklet::backup::agelist() {
+	vstacklet::backup::agecat "$1" | tar -tv --quoting-style=c --numeric-owner -f - >"$2" 2>/dev/null
+}
+
+# @script-note: a database name as a GRANT takes it literally: _ and % are patterns there, so each is escaped
+vstacklet::backup::grantdb() {
+	local n="${1//_/\\_}"
+	printf '%s' "${n//%/\\%}"
+}
+
+# @script-note: true when account name $1 is the server's own (never created, granted or loaded as by a restore)
+vstacklet::backup::ownacct() {
+	case "$1" in root | mysql | mysql.* | mariadb.sys | debian-sys-maint | healthcheck | PUBLIC) return 0 ;; esac
+	return 1
+}
+
+# @script-note: true when account $1@$2, where it exists here, holds rights on database $3 only: its sign-in line (USAGE on *.*, its limits included) and grants on that database by its exact name (escaped as a GRANT takes it, or as written while that pattern matches this database alone here; vsb_odb names the others it matches), nothing else: no role, no default role, no proxy, no other database, no pattern beyond it, no global privilege, no GRANT OPTION; an account not here has only the set's own grants, checked by accountsok
+vstacklet::backup::onlydb() {
+	local g l e m
+	declare -g vsb_odb=""
+	e="$(vstacklet::backup::grantdb "$3")"
+	g="$(vstacklet::backup::sql "SHOW GRANTS FOR '$1'@'$2';" 2>/dev/null)" || return 0
+	while IFS= read -r l; do
+		[[ -n ${l} ]] || continue
+		[[ ${l} == *"GRANT OPTION"* ]] && return 1
+		[[ ${l} == "GRANT USAGE ON *.* TO "* ]] && continue
+		[[ ${l} == "GRANT "*" ON \`${e}\`.* TO "* ]] && continue
+		if [[ ${l} == "GRANT "*" ON \`${3}\`.* TO "* ]]; then
+			# @script-note: a name with _ written as typed is a pattern to the server: it counts only while it matches this database alone here
+			m="$(vstacklet::backup::sql "SHOW DATABASES LIKE '${3}';" | grep -vxF -- "$3" | head -n 3 | tr '\n' ' ')"
+			[[ -z ${m} ]] && continue
+			vsb_odb="${m% }"
+		fi
+		return 1
+	done <<<"${g}"
+	return 0
+}
+
+##################################################################################
+# @name: vstacklet::backup::accountsok
+# @description: Parses the decrypted accounts file $1 of an age-mode set statement by statement and writes a checked copy to $2, every statement rebuilt from its parsed parts (names quoted, database names escaped), so the file itself is never replayed: each line is CREATE USER IF NOT EXISTS for one account that is not the server's own (root, mysql, mysql.*, mariadb.sys, debian-sys-maint, healthcheck, PUBLIC), with only its sign-in and limits after it, or a GRANT of database privileges on exactly one of the set's own databases (`db`.*) to an account the file creates, with no ON *.*, no WITH GRANT OPTION, no PROXY and no global privilege. Sets vsb_why on a refusal (naming the statement's kind and account, never its password hash), vsb_acct (each grant, "user host db" per line) and vsb_made (each account created, "user host").
+##################################################################################
+vstacklet::backup::accountsok() {
+	local line rc rg ra u h rest pr db p ok out="$2"
+	local -a privs=()
+	local -A made=()
+	declare -g vsb_why="" vsb_acct="" vsb_made="" vsb_locked="" vsb_nopw=""
+	# shellcheck disable=SC2016 # SQL's backquoted names, not shell expansions
+	rc='^CREATE USER IF NOT EXISTS `([A-Za-z0-9_.-]{1,80})`@`([A-Za-z0-9_.%:-]{1,255})`( .*)?;$'
+	# shellcheck disable=SC2016 # SQL's backquoted names, not shell expansions
+	rg='^GRANT ([A-Z][A-Z ,]*) ON `([A-Za-z0-9_\\]{1,128})`\.\* TO `([A-Za-z0-9_.-]{1,80})`@`([A-Za-z0-9_.%:-]{1,255})`;$'
+	# @script-note: the only clauses an account's CREATE USER may carry, as SHOW CREATE USER writes them: its sign-in (a password hash, a plugin and its string, or MySQL's plugin and hex), and the account's own limits and lock; a quoted string holds no quote or backslash, so nothing can follow it
+	ra="^( IDENTIFIED (BY PASSWORD '[^'\\\\]{0,200}'|VIA [a-z0-9_]{1,40}( USING ('[^'\\\\]{0,400}'|PASSWORD\\('[^'\\\\]{0,200}'\\)))?( OR [a-z0-9_]{1,40}( USING ('[^'\\\\]{0,400}'|PASSWORD\\('[^'\\\\]{0,200}'\\)))?){0,3}|WITH '?[a-z0-9_]{1,40}'?( AS (0x[0-9A-Fa-f]{1,600}|'[^'\\\\]{0,400}'))?))?( (REQUIRE NONE|PASSWORD EXPIRE( NEVER| DEFAULT| INTERVAL [0-9]{1,4} DAY)?|ACCOUNT (UN)?LOCK|PASSWORD HISTORY DEFAULT|PASSWORD REUSE INTERVAL DEFAULT|PASSWORD REQUIRE CURRENT DEFAULT|FAILED_LOGIN_ATTEMPTS [0-9]{1,4}|PASSWORD_LOCK_TIME ([0-9]{1,4}|UNBOUNDED)|WITH( MAX_[A-Z_]{1,40} [0-9]{1,9}){1,5}))*$"
+	: >"${out}" || { vsb_why="cannot write its checked copy"; return 1; }
+	while IFS= read -r line || [[ -n ${line} ]]; do
+		[[ -n ${line} ]] || continue
+		if [[ ${line} =~ ${rc} ]]; then
+			u="${BASH_REMATCH[1]}" h="${BASH_REMATCH[2]}" rest="${BASH_REMATCH[3]}"
+			vstacklet::backup::ownacct "${u}" && { vsb_why="it creates the server's own account ${u}@${h}"; return 1; }
+			[[ ${rest} =~ ${ra} ]] || { vsb_why="its CREATE USER for ${u}@${h} carries a clause other than its sign-in and limits"; return 1; }
+			made[${u}@${h}]=1
+			vsb_made+="${u} ${h}"$'\n'
+			[[ ${rest} == *"ACCOUNT LOCK"* ]] && vsb_locked+="${u} ${h}"$'\n'
+			[[ -z ${rest} || ${rest} == *"PASSWORD ''"* || ${rest} == " IDENTIFIED VIA "*" USING ''"* || ( ${rest} == " IDENTIFIED WITH "* && ${rest} != *" AS "* ) ]] && vsb_nopw+="${u} ${h}"$'\n'
+			printf '%s\n' "CREATE USER IF NOT EXISTS \`${u}\`@\`${h}\`${rest};" >>"${out}"
+		elif [[ ${line} =~ ${rg} ]]; then
+			pr="${BASH_REMATCH[1]}" db="${BASH_REMATCH[2]//\\_/_}" u="${BASH_REMATCH[3]}" h="${BASH_REMATCH[4]}"
+			[[ ${db} != *\\* ]] || { vsb_why="its GRANT to ${u}@${h} names a database by a pattern"; return 1; }
+			vstacklet::backup::ownacct "${u}" && { vsb_why="it grants the server's own account ${u}@${h}"; return 1; }
+			[[ -n ${made[${u}@${h}]-} ]] || { vsb_why="it grants ${u}@${h}, an account it does not create"; return 1; }
+			awk -v d="${db}" '$1 == "db" && $3 == d {f = 1} END {exit !f}' "${vsb_man}" || { vsb_why="it grants ${u}@${h} privileges on ${db}, which is not one of the set's databases"; return 1; }
+			IFS=, read -r -a privs <<<"${pr}"
+			pr=""
+			for p in "${privs[@]}"; do
+				p="${p# }" p="${p% }"
+				ok=0
+				case "${p}" in "ALL PRIVILEGES" | ALL | SELECT | INSERT | UPDATE | DELETE | CREATE | DROP | REFERENCES | INDEX | ALTER | "CREATE TEMPORARY TABLES" | "LOCK TABLES" | EXECUTE | "CREATE VIEW" | "SHOW VIEW" | "CREATE ROUTINE" | "ALTER ROUTINE" | EVENT | TRIGGER | "DELETE HISTORY" | "SHOW CREATE ROUTINE") ok=1 ;; esac
+				((ok)) || { vsb_why="its GRANT to ${u}@${h} on ${db} carries ${p:0:40}, which is not a database privilege"; return 1; }
+				pr+="${pr:+, }${p}"
+			done
+			vsb_acct+="${u} ${h} ${db}"$'\n'
+			printf '%s\n' "GRANT ${pr} ON \`$(vstacklet::backup::grantdb "${db}")\`.* TO \`${u}\`@\`${h}\`;" >>"${out}"
+		else
+			vsb_why="it holds a statement that is neither a CREATE USER nor a GRANT on one of its databases (${line:0:12}...)"
+			return 1
+		fi
+	done <"$1"
+	return 0
+}
+
+# @script-note: the DEFINER accounts in dump $1 of the set (lines that are not row data), one "user host" per line, nothing when it names none; a definer inside row data is left to the server, which refuses it to an account without SET USER
+vstacklet::backup::definers() {
+	# shellcheck disable=SC2016 # SQL's backquoted names, not shell expansions
+	vstacklet::backup::agecat "$1" | { grep -v '^INSERT INTO ' || true; } | { grep -oE 'DEFINER=`[^`]{1,80}`@`[^`]{1,255}`' || true; } | sed -E 's/^DEFINER=`([^`]*)`@`([^`]*)`$/\1 \2/' | LC_ALL=C sort -u
+}
+
+# @script-note: true when this server's database client has sandbox mode (MariaDB's --sandbox, which refuses the client's own commands such as \! and \. inside the input); else vsb_why names the client and its version
+vstacklet::backup::sandboxok() {
+	vsb_why=""
+	local h
+	# @script-note: the help is read whole first, so grep stopping early never fails the pipe under pipefail
+	h="$("${vsb_client}" --help 2>/dev/null)"
+	if [[ ${h} == *--sandbox* ]]; then
+		command -v unshare >/dev/null 2>&1 && return 0
+		vsb_why="unshare is not installed; an age-mode set's dumps are loaded with no network (apt-get install util-linux)"
+		return 1
+	fi
+	vsb_why="this server's database client ($("${vsb_client}" --version 2>/dev/null | head -n 1 | cut -c1-100)) has no sandbox mode, which an age-mode set's dumps are loaded in; update it (MariaDB 10.5.25, 10.6.18, 10.11.8, 11.0.6 or later)"
+	return 1
+}
+
+##################################################################################
+# @name: vstacklet::backup::asload
+# @description: Loads the SQL on stdin into database $1 (none when empty) as database account $2@$3 with password $4 (made by the caller for this load), by the database client in sandbox mode with LOAD DATA LOCAL off, running as nobody in a network namespace of its own (the socket is a file, so it is reached; a dump's connect to any host reaches nothing); the account and password go in an option file root writes in a folder root keeps on /run (mode 711, the file nobody's, mode 400), never in a command's arguments or the environment, and the folder is removed after the load. Returns the client's status; its first error lines are in load.err.
+##################################################################################
+vstacklet::backup::asload() {
+	local f rc
+	vsb_ldir="$(mktemp -d /run/vsbackup-load-XXXXXX)" || return 1
+	chmod 711 "${vsb_ldir}" || return 1
+	f="${vsb_ldir}/client.cnf"
+	(umask 077 && printf '[client]\nuser=%s\npassword=%s\n' "$2" "$4" >"${f}") || return 1
+	chown nobody "${f}" && chmod 400 "${f}" || return 1
+	(cd / && export HOME=/nonexistent && unshare --net -- runuser -u nobody -- "${vsb_client}" --defaults-extra-file="${f}" --sandbox --local-infile=0 --protocol=socket --batch ${1:+"$1"}) >/dev/null 2>"${vsb_work}/load.err"
+	rc=$?
+	rm -rf -- "${vsb_ldir}"
+	vsb_ldir=""
+	return "${rc}"
+}
+
+# @script-note: the client's error from a failed load, from load.err: its first ERROR line with any quoted text and the near part taken out, never the statement the client echoes before it (which may hold row data)
+vstacklet::backup::loaderr() {
+	local e
+	e="$(grep -m 1 '^ERROR' "${vsb_work}/load.err" 2>/dev/null | sed -E -e "s/ near '.*//" -e "s/(^|[ (=,])'[^']*'/\1'...'/g" | cut -c1-200)"
+	printf '%s' "${e:-the client stopped without an error line}"
+}
+
+# @script-note: a random password for a load account, made for one load
+vstacklet::backup::loadpw() {
+	head -c 24 /dev/urandom | od -An -tx1 | tr -d ' \n'
+}
+
+# @script-note: what a load left: the transient load account dropped, a restored account's own sign-in put back, the load folder removed (also on a stop)
+vstacklet::backup::loadclean() {
+	if [[ -n ${vsb_ldir-} && -d ${vsb_ldir} ]]; then rm -rf -- "${vsb_ldir}"; fi
+	vsb_ldir=""
+	if [[ -n ${vsb_loaduser-} ]]; then
+		vstacklet::backup::sql "DROP USER IF EXISTS \`${vsb_loaduser}\`@\`localhost\`;" >/dev/null 2>&1
+		vsb_loaduser=""
+	fi
+	if [[ -n ${vsb_adb-} && -n ${vsb_auser-} ]]; then
+		local u="${vsb_auser%@*}" h="${vsb_auser#*@}"
+		if ! { printf '%s\n' "REVOKE ALL PRIVILEGES ON \`$(vstacklet::backup::grantdb "${vsb_adb}")\`.* FROM '${u}'@'${h}';" && grep -v '^$' <<<"${vsb_agrants}" | sed 's/$/;/'; } | "${vsb_client}" --protocol=socket --batch >/dev/null 2>&1; then printf '%s: the database account %s kept all privileges on %s that the load gave it; set its grants there again by hand\n' "${vsb_who}" "${vsb_auser}" "${vsb_adb}" >&2; fi
+		vsb_adb="" vsb_agrants=""
+	fi
+	if [[ -n ${vsb_asaved-} ]]; then
+		if ! printf '%s;\n' "ALTER USER ${vsb_asaved#CREATE USER }" | "${vsb_client}" --protocol=socket --batch >/dev/null 2>&1; then printf '%s: the database account %s kept the password it had for the load; set its own again (ALTER USER ... IDENTIFIED BY ...), the one in its wp-config.php for a WordPress site\n' "${vsb_who}" "${vsb_auser}" >&2; fi
+		vsb_asaved="" vsb_auser=""
+	fi
+}
+
+##################################################################################
+# @name: vstacklet::backup::agetrial
+# @description: Loads dump number $1 of an age-mode set into a scratch database made with its character set $3 and collation $4, under a load account made for it with rights on that scratch database only, in sandbox mode as nobody (DEFINER clauses outside row data taken out, since the load account is not their account; a definer left inside row data is refused by the server), compares its table count with $2, then drops the scratch database and the account. vsb_why says why on failure.
+##################################################################################
+vstacklet::backup::agetrial() {
+	local got rid rc=0 pw
+	vsb_why=""
+	rid="$(head -c 6 /dev/urandom | od -An -tx1 | tr -d ' \n')"
+	vsb_scratch="vstacklet_check_${rid}"
+	vsb_loaduser="vsbload_${rid}"
+	pw="$(vstacklet::backup::loadpw)"
+	# shellcheck disable=SC2016 # SQL's backquoted names, not shell expansions
+	if ! vstacklet::backup::sql "CREATE DATABASE \`${vsb_scratch}\` CHARACTER SET $3 COLLATE $4; CREATE USER \`${vsb_loaduser}\`@\`localhost\` IDENTIFIED BY '${pw}'; GRANT ALL PRIVILEGES ON \`$(vstacklet::backup::grantdb "${vsb_scratch}")\`.* TO \`${vsb_loaduser}\`@\`localhost\`;" >/dev/null 2>&1; then
+		vsb_why="this server cannot make a scratch database with its character set $3 and collation $4, or its load account"
+		rc=1
+	elif ! vstacklet::backup::agecat "db-$1.sql.zst.age" | sed -E '/^INSERT INTO /!s/DEFINER=`[^`]{1,80}`@`[^`]{1,255}`//g' | vstacklet::backup::asload "${vsb_scratch}" "${vsb_loaduser}" localhost "${pw}"; then
+		vsb_why="it does not load in sandbox mode under an account with rights on that one database: $(vstacklet::backup::loaderr)"
+		rc=1
+	else
+		got="$(vstacklet::backup::sql "SELECT COUNT(*) FROM information_schema.tables WHERE table_schema = '${vsb_scratch}';")"
+		[[ ${got} == "$2" ]] || { vsb_why="it loaded with ${got} tables, the set took $2"; rc=1; }
+	fi
+	vstacklet::backup::sql "DROP DATABASE IF EXISTS \`${vsb_scratch}\`; DROP USER IF EXISTS \`${vsb_loaduser}\`@\`localhost\`;" >/dev/null || rc=1
+	vsb_scratch="" vsb_loaduser=""
+	return "${rc}"
+}
+
+# @script-note: load accounts a check stopped by a kill left behind; dropped under the lock, where no check or restore is running
+vstacklet::backup::loaduser_sweep() {
+	local n
+	while IFS= read -r n; do
+		[[ ${n} =~ ^vsbload_[0-9a-f]{12}$ ]] && vstacklet::backup::sql "DROP USER IF EXISTS \`${n}\`@\`localhost\`;" >/dev/null
+	done < <(vstacklet::backup::sql "SELECT User FROM mysql.user WHERE User LIKE 'vsbload\\_%' AND Host = 'localhost';")
+	return 0
+}
+
+# @script-note: the definer each database of the set may have: none, or one account that has a grant on that database in the set's accounts (the database's own account); sets vsb_def to it ("user host", empty for none), or vsb_why naming the definer that is refused
+vstacklet::backup::definer_ok() {
+	local i="$1" n="$2" defs c
+	declare -g vsb_def=""
+	vsb_why=""
+	defs="$(vstacklet::backup::definers "db-${i}.sql.zst.age")" || { vsb_why="its dump does not decrypt"; return 1; }
+	[[ -n ${defs} ]] || return 0
+	c="$(grep -c . <<<"${defs}")"
+	((c == 1)) || { vsb_why="its views, triggers, routines or events name $(tr '\n' ',' <<<"${defs}" | sed 's/ /@/g; s/,$//; s/,/, /g') as their DEFINER; a restore loads them as one account, the database's own"; return 1; }
+	[[ ${defs#* } == localhost || ${defs#* } == % ]] || { vsb_why="its DEFINER ${defs/ /@} signs in from ${defs#* }; a restore loads a dump through this server's socket, which only an account at localhost or % reaches"; return 1; }
+	awk -v u="${defs% *}" -v h="${defs#* }" -v d="${n}" '$1 == u && $2 == h && $3 == d {f = 1} END {exit !f}' <<<"${vsb_acct}" || { vsb_why="its DEFINER ${defs/ /@} is not an account with a grant on ${n} in the set (a server's own or administrator account is never one)"; return 1; }
+	vstacklet::backup::ownacct "${defs% *}" && { vsb_why="its DEFINER ${defs/ /@} is the server's own account"; return 1; }
+	grep -qxF -- "${defs}" <<<"${vsb_locked}" && { vsb_why="its DEFINER ${defs/ /@} is locked (ACCOUNT LOCK) in the set"; return 1; }
+	c="$(vstacklet::backup::sql "SHOW CREATE USER '${defs% *}'@'${defs#* }';" 2>/dev/null)"
+	[[ ${c} == *"ACCOUNT LOCK"* ]] && { vsb_why="its DEFINER ${defs/ /@} is locked (ACCOUNT LOCK) here"; return 1; }
+	c="$(awk -v u="${defs% *}" -v h="${defs#* }" '$1 == u && $2 == h {print $3}' <<<"${vsb_acct}" | sort -u | grep -c .)"
+	((c == 1)) || { vsb_why="its DEFINER ${defs/ /@} has grants on more than one of the set's databases; a dump is loaded under an account with rights on its own database only"; return 1; }
+	vstacklet::backup::onlydb "${defs% *}" "${defs#* }" "${n}" || { vsb_why="its DEFINER ${defs/ /@} holds rights here beyond ${n} (${vsb_odb:+its grant on ${n} as written also matches ${vsb_odb}; }a role, another database, a pattern, a global privilege or GRANT OPTION); a dump is loaded under an account with rights on its own database only"; return 1; }
+	vsb_def="${defs}"
+}
+
+# @script-note: the WordPress settings in a wp-config.php on stdin, read as text, never run: prints DB_NAME, DB_USER and DB_HOST, one per line, each empty unless the file defines it exactly once (define in any letter case, or const), by a plain define of a quoted literal at the start of a line (a second definition, one inside a comment or a computed value leaves it empty)
+vstacklet::backup::wpvals() {
+	local f k n v
+	f="$(head -c 65536)"
+	for k in DB_NAME DB_USER DB_HOST; do
+		v=""
+		n="$(grep -ciE "define[[:space:]]*\(?[[:space:]]*['\"]${k}['\"]|^[[:space:]]*const[[:space:]]+${k}[[:space:]]*=" <<<"${f}")"
+		[[ ${n} == 1 ]] && v="$(sed -nE "s/^[[:space:]]*define[[:space:]]*\\([[:space:]]*['\"]${k}['\"][[:space:]]*,[[:space:]]*['\"]([^'\"]{1,200})['\"][[:space:]]*\\)[[:space:]]*;.*/\\1/p" <<<"${f}" | head -n 1)"
+		printf '%s\n' "${v}"
+	done
+}
+
+##################################################################################
+# @name: vstacklet::backup::agewp
+# @description: For the WordPress database of an age-mode set only (the set's database a wp-config.php in one of its folders names in DB_NAME), the wp-config checks: DB_USER a plain account name, not the server's own and not an administrator here (an account with privileges on every database); DB_HOST this server (localhost or 127.0.0.1, with a port or socket); and, with $1 restore, in place (that wp-config.php is on this server now) DB_NAME and DB_USER equal the current site's, onto a new site neither the database nor the account exists here yet. Reads the folder listings in the work folder (list-<n>); sets vsb_why on a refusal, vsb_wpdb to the WordPress database names.
+##################################################################################
+vstacklet::backup::agewp() {
+	# @script-note: a listing line's member name is its first quoted string (a link's target is the second)
+	local i d n m vals name user host cur cn cu owner g re='^[^"]* "((\\.|[^"\\])*)"'
+	declare -g vsb_why="" vsb_wpdb="" vsb_wpnote=""
+	while read -r _ i d _; do
+		while IFS= read -r m; do
+			[[ ${m} =~ ${re} ]] || continue
+			n="${BASH_REMATCH[1]}"
+			[[ ${n} == */wp-config.php ]] || continue
+			cur="${n}"
+			# @script-note: a link to a plain file beside it (a name with no / and no ..) is read through that file; any other link, a hard link or an escaped name is left aside with a note
+			if [[ ${m} == l* && ${m} =~ \ -\>\ \"([^\"/\\]{1,200})\"$ && ${BASH_REMATCH[1]} != . && ${BASH_REMATCH[1]} != .. ]]; then
+				cur="${n%/*}/${BASH_REMATCH[1]}"
+				grep -qE "^-[^\"]* \"${cur//./\\.}\"\$" "${vsb_work}/list-${i}" || cur=""
+			elif [[ ${m} != -* ]]; then
+				cur=""
+			fi
+			if [[ -z ${cur} || ${n} == *\\* ]]; then vsb_wpnote+="/${n:0:100} is a link or a hard link in the set to nothing it can read beside it, so the WordPress checks cannot read it"$'\n'; continue; fi
+			vals="$(vstacklet::backup::agecat "dir-${i}.tar.zst.age" | tar -xOf - -- "${cur}" 2>/dev/null | vstacklet::backup::wpvals)"
+			{ IFS= read -r name; IFS= read -r user; IFS= read -r host; } <<<"${vals}"
+			if [[ -z ${name} ]]; then vsb_wpnote+="/${n} names its database by code or more than once, so the WordPress checks cannot read it"$'\n'; continue; fi
+			awk -v d="${name}" '$1 == "db" && $3 == d {f = 1} END {exit !f}' "${vsb_man}" || continue
+			[[ -n ${user} && -n ${host} ]] || { vsb_why="/${n} names the set's database ${name}, and its DB_USER or DB_HOST is not one plain quoted define"; return 1; }
+			vsb_wpdb+="${name} "
+			[[ ${user} =~ ^[A-Za-z0-9_.-]{1,80}$ ]] || { vsb_why="/${n}'s DB_USER is not a plain account name"; return 1; }
+			vstacklet::backup::ownacct "${user}" && { vsb_why="/${n}'s DB_USER is the server's own account ${user}"; return 1; }
+			[[ ${host} =~ ^(localhost|127\.0\.0\.1)(:[0-9]{1,5}|:/[A-Za-z0-9_./-]{1,200})?$ ]] || { vsb_why="/${n}'s DB_HOST is not this server (localhost or 127.0.0.1)"; return 1; }
+			while IFS= read -r g; do
+				[[ -n ${g} ]] || continue
+				vstacklet::backup::onlydb "${user}" "${g}" "${name}" || { vsb_why="/${n}'s DB_USER ${user} holds rights here beyond ${name} (${user}@${g}: ${vsb_odb:+its grant on ${name} as written also matches ${vsb_odb}; }a role, another database, a pattern, a global privilege or GRANT OPTION)"; return 1; }
+			done < <(vstacklet::backup::sql "SELECT Host FROM mysql.user WHERE User = '${user}';")
+			[[ ${1-} == restore ]] || continue
+			cur="/${n}"
+			if [[ -e ${cur} || -L ${cur} ]]; then
+				# @script-note: the site's wp-config.php here is read by the set's rule: a plain file, or a link to a plain file beside it (a name with no / and no ..), read through that file
+				if [[ -L ${cur} ]]; then
+					g="$(readlink -- "${cur}")"
+					[[ ${g} =~ ^[^/]{1,200}$ && ${g} != . && ${g} != .. ]] || { vsb_why="${cur} here is a link to something other than a file beside it"; return 1; }
+					cur="${cur%/*}/${g}"
+				fi
+				[[ -f ${cur} && ! -L ${cur} ]] || { vsb_why="${cur} is here and is not a plain file"; return 1; }
+				owner="$(stat -c %U -- "${cur}")"
+				vals="$(runuser -u "${owner}" -- cat -- "${cur}" 2>/dev/null | vstacklet::backup::wpvals)"
+				{ IFS= read -r cn; IFS= read -r cu; } <<<"${vals}"
+				[[ ${cn} == "${name}" && ${cu} == "${user}" ]] || { vsb_why="in place, ${cur} here names DB_NAME and DB_USER other than the set's; restore it onto a new site, or make them the same first"; return 1; }
+			else
+				if [[ -n $(vstacklet::backup::sql "SHOW DATABASES LIKE '${name//_/\\_}';") ]]; then vsb_why="onto a new site, the database ${name} must not exist here yet, and it does"; return 1; fi
+				if [[ -n $(vstacklet::backup::sql "SELECT Host FROM mysql.user WHERE User = '${user}';") ]]; then vsb_why="onto a new site, the account ${user} must not exist here yet, and it does"; return 1; fi
+			fi
+		done < <(grep -E '^[-lh]' "${vsb_work}/list-${i}")
+	done < <(grep '^dir ' "${vsb_man}")
+	return 0
+}
+
+# @script-note: records that the age identity opened a set here, when its public key is one of the keys this server saves (vsbackup status and status.json show it proven while those keys stay the same); another server's identity is noted, never recorded
+vstacklet::backup::idproven() {
+	local pubs k
+	vstacklet::backup::libdir || return 0
+	pubs="$(age-keygen -y "${vsb_idfile}" 2>/dev/null)"
+	for k in ${pubs}; do
+		if grep -qxF -- "--backup-recipient ${k}" "${vsb_conf}" 2>/dev/null; then
+			(umask 077 && printf 'proven %s %s %s\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "${vsb_set}" "$(vstacklet::backup::recipset)" >"${vsb_lib}/identity.new" && mv -f "${vsb_lib}/identity.new" "${vsb_lib}/identity") || vstacklet::backup::say "warning: could not write ${vsb_lib}/identity."
+			vstacklet::backup::status_write
+			return 0
+		fi
+	done
+	vstacklet::backup::say "note: the identity opened ${vsb_set}, and it is not one of the keys this server's sets are encrypted to, so the status's identity warning stays."
+	return 0
+}
+
+# @script-note: the keys this server's sets are encrypted to, as one hash (of the saved --backup-recipient lines, sorted); none when none are saved
+vstacklet::backup::recipset() {
+	local x
+	x="$(grep -h '^--backup-recipient ' "${vsb_conf}" 2>/dev/null | LC_ALL=C sort)"
+	if [[ -n ${x} ]]; then printf '%s' "${x}" | sha256sum | cut -c1-16; else printf none; fi
+}
+
+# @script-note: true when the identity was proven here for the keys saved now (a changed key list needs a new proof)
+vstacklet::backup::idok() {
+	local w
+	w="$(awk '$1 == "proven" {print $4}' "${vsb_lib}/identity" 2>/dev/null)"
+	[[ -n ${w} && ${w} == "$(vstacklet::backup::recipset)" ]]
+}
+
+##################################################################################
+# @name: vstacklet::backup::agefull
+# @description: `vsbackup check <set> --identity <file|/dev/fd/N>` with a trust anchor: the full check of an age-mode set under the restore's rules, changing nothing but its scratch databases and load accounts, which it drops: the files against the anchored SHA256SUMS before any is decrypted, the manifest opened with the identity, each database's DEFINER checked and its dump loaded into a scratch database in sandbox mode as nobody under an account with rights on that database only, its table count matched; the accounts file parsed; PostgreSQL databases refused (age mode does not restore them yet); each folder archive's and the configuration archive's full listing checked and counted; the WordPress database's wp-config checks. A pass records the identity as proven.
+##################################################################################
+vstacklet::backup::agefull() {
+	local - i n t d count cs co x fails=0
+	set -o pipefail
+	vstacklet::backup::workdir
+	vstacklet::backup::agefiles
+	vstacklet::backup::ageident
+	vstacklet::backup::ageman
+	vstacklet::backup::say "checking ${vsb_set} with its identity ..."
+	if grep -q '^db ' "${vsb_man}"; then
+		vstacklet::backup::engine
+		if [[ -z ${vsb_engine} ]]; then
+			vstacklet::backup::say "fail: the set holds databases, but no MariaDB or MySQL server is installed to load them into."
+			fails=$((fails + 1))
+		elif [[ ${vsb_engine} != "${vsb_set_engine}" ]]; then
+			vstacklet::backup::say "fail: the set's databases are from ${vsb_set_engine}, and this server runs ${vsb_engine}."
+			fails=$((fails + 1))
+		elif ! vstacklet::backup::sandboxok; then
+			vstacklet::backup::say "fail: ${vsb_why}."
+			fails=$((fails + 1))
+		else
+			vstacklet::backup::agecat accounts.sql.zst.age >"${vsb_work}/accounts" 2>/dev/null || { vstacklet::backup::say "fail: the database accounts do not decrypt." && fails=$((fails + 1)); }
+			if vstacklet::backup::accountsok "${vsb_work}/accounts" "${vsb_work}/accounts.sql"; then vstacklet::backup::say "ok: the database accounts parse ($(grep -c '^CREATE USER ' "${vsb_work}/accounts") accounts, each grant on one of the set's databases)."; else vstacklet::backup::say "fail: the database accounts: ${vsb_why}."; fails=$((fails + 1)); fi
+			rm -f -- "${vsb_work}/accounts" "${vsb_work}/accounts.sql"
+			vstacklet::backup::scratch_sweep
+			vstacklet::backup::loaduser_sweep
+			vstacklet::backup::newer "${vsb_set_version}" "${vsb_version}" && vstacklet::backup::say "note: the set was taken on ${vsb_set_engine} ${vsb_set_version%%-*}, newer than this server's ${vsb_version%%-*}; a restore here is refused."
+			while read -r _ i n t cs co; do
+				if ! vstacklet::backup::definer_ok "${i}" "${n}"; then vstacklet::backup::say "fail: database ${n}: ${vsb_why}."; fails=$((fails + 1)); continue; fi
+				if vstacklet::backup::agetrial "${i}" "${t}" "${cs}" "${co}"; then vstacklet::backup::say "ok: database ${n} loads into a scratch database with all ${t} tables, in sandbox mode under an account with rights on that database only."; else vstacklet::backup::say "fail: database ${n}: ${vsb_why}."; fails=$((fails + 1)); fi
+			done < <(grep '^db ' "${vsb_man}")
+		fi
+	fi
+	if grep -q '^pgdb ' "${vsb_man}"; then
+		vstacklet::backup::say "fail: the set holds PostgreSQL databases, which an age-mode restore refuses until their own load rules are written; restore them by hand with pg_restore as a non-superuser owner."
+		fails=$((fails + 1))
+	fi
+	while read -r _ i d count; do
+		if ! vstacklet::backup::agelist "dir-${i}.tar.zst.age" "${vsb_work}/list-${i}"; then
+			vstacklet::backup::say "fail: the archive of ${d} does not decrypt or list."
+			fails=$((fails + 1))
+		elif ! vstacklet::backup::tarok "${vsb_work}/list-${i}" "${d#/}"; then
+			vstacklet::backup::say "fail: the archive of ${d}: ${vsb_why}."
+			fails=$((fails + 1))
+		elif [[ ${vsb_count} != "${count}" ]]; then
+			vstacklet::backup::say "fail: the archive of ${d} lists ${vsb_count} entries, the set took ${count}."
+			fails=$((fails + 1))
+		else
+			vstacklet::backup::say "ok: the archive of ${d} lists all ${count} entries, each a plain file, folder or link inside ${d}."
+		fi
+	done < <(grep '^dir ' "${vsb_man}")
+	if [[ -f ${vsb_root}/${vsb_set}/config.tar.zst.age ]]; then
+		if vstacklet::backup::agelist config.tar.zst.age "${vsb_work}/list-config" && vstacklet::backup::tarok "${vsb_work}/list-config" "" config && ((vsb_count > 0)); then vstacklet::backup::say "ok: the configuration archive lists ${vsb_count} entries."; else vstacklet::backup::say "fail: the configuration archive: ${vsb_why:-it does not list}."; fails=$((fails + 1)); fi
+	fi
+	if ((fails == 0)) && grep -q '^db ' "${vsb_man}"; then
+		if vstacklet::backup::agewp check; then
+			while IFS= read -r x; do [[ -n ${x} ]] && vstacklet::backup::say "note: ${x}."; done <<<"${vsb_wpnote}"
+			[[ -n ${vsb_wpdb} ]] && vstacklet::backup::say "ok: the WordPress database ${vsb_wpdb% }: its wp-config.php names a plain account with rights on that database only here, on this server."
+		else
+			vstacklet::backup::say "fail: ${vsb_why}."
+			fails=$((fails + 1))
+		fi
+	fi
+	vstacklet::backup::cleanup
+	if ((fails)); then vstacklet::backup::die "${vsb_set} failed ${fails} checks (above)."; fi
+	vstacklet::backup::idproven
+	vstacklet::backup::say "${vsb_set} passed with its identity: it can be restored with vsbackup restore ${vsb_set} and the same identity and anchor."
+}
+
+##################################################################################
+# @name: vstacklet::backup::agerestore
+# @description: `vsbackup restore <set> --identity <file|/dev/fd/N>` with a trust anchor puts an age-mode set back, under the age-mode rules: every file against the anchored SHA256SUMS before any is decrypted; the manifest opened with the identity; PostgreSQL databases refused; the accounts file parsed, never replayed whole; each database's DEFINER only the database's own account; every folder archive's and the configuration archive's full listing checked before anything is unpacked; the WordPress database's wp-config checks (in place, the same DB_NAME and DB_USER as the site here; onto a new site, neither exists yet); the database client's sandbox mode. Then, as the gpg restore: a plan, a typed yes, a prerestore set of what is here (in age mode to the keys the schedule saved), every dump loaded into a scratch database first; then the accounts created (existing ones keep their passwords), each database replaced and loaded in sandbox mode as nobody under the database's own account (its DEFINER; it gets all privileges on that database, and its own sign-in is put back after the load) or a load account with rights on that database only, each folder unpacked beside it with owners as in the set and no setuid, setgid or world-write bits, then swapped in; the configuration unpacked to /root/vstacklet/restore-<set> for comparing, never applied, with the Nginx and PHP files that differ listed.
+##################################################################################
+vstacklet::backup::agerestore() {
+	local - i n t d count confirm before after parent old cfgdir have="" cs co m diffs a pw x
+	local -a dbs=() dirs=()
+	local -A defn=()
+	set -o pipefail
+	if ! command -v age >/dev/null 2>&1 || ! command -v zstd >/dev/null 2>&1; then vstacklet::backup::die "age and zstd are needed to restore an age-mode set (apt-get install age zstd). Nothing was changed."; fi
+	vstacklet::backup::workdir
+	vstacklet::backup::agefiles
+	vstacklet::backup::ageident
+	vstacklet::backup::ageman
+	grep -q '^pgdb ' "${vsb_man}" && vstacklet::backup::die "${vsb_set} holds PostgreSQL databases, which an age-mode restore refuses until their own load rules are written; restore them by hand with pg_restore as a non-superuser owner. Nothing was changed."
+	vstacklet::backup::say "checking that every file of ${vsb_set} decrypts ..."
+	for d in "${vsb_root}/${vsb_set}"/*.age; do
+		vstacklet::backup::ageopen <"${d}" >/dev/null 2>&1 || vstacklet::backup::die "${d##*/} of ${vsb_set} does not decrypt whole with the identity. Nothing was changed."
+	done
+	while read -r _ i n t cs co; do dbs+=("${i} ${n} ${t} ${cs} ${co}"); done < <(grep '^db ' "${vsb_man}")
+	while read -r _ i d count; do dirs+=("${i} ${d} ${count}"); done < <(grep '^dir ' "${vsb_man}")
+	mapfile -t dirs < <(printf '%s\n' "${dirs[@]}" | awk 'NF {print length($2), $0}' | sort -n | cut -d' ' -f2-)
+	vstacklet::backup::engine
+	if ((${#dbs[@]})); then
+		[[ -n ${vsb_engine} ]] || vstacklet::backup::die "${vsb_set} holds databases from ${vsb_set_engine}, and no MariaDB or MySQL server is installed here; install the same one first. Nothing was changed."
+		[[ ${vsb_engine} == "${vsb_set_engine}" ]] || vstacklet::backup::die "${vsb_set} holds databases from ${vsb_set_engine}, and this server runs ${vsb_engine}; a dump from one does not load reliably into the other. Nothing was changed."
+		if vstacklet::backup::newer "${vsb_set_version}" "${vsb_version}"; then vstacklet::backup::die "${vsb_set} was taken on ${vsb_set_engine} ${vsb_set_version%%-*}, newer than this server's ${vsb_version%%-*}; restore it on a server with the same or a newer version. Nothing was changed."; fi
+		vstacklet::backup::sandboxok || vstacklet::backup::die "${vsb_why}. Nothing was changed."
+		vstacklet::backup::agecat accounts.sql.zst.age >"${vsb_work}/accounts" || vstacklet::backup::die "the database accounts of ${vsb_set} do not decrypt. Nothing was changed."
+		vstacklet::backup::accountsok "${vsb_work}/accounts" "${vsb_work}/accounts.sql" || vstacklet::backup::die "the database accounts of ${vsb_set} are refused: ${vsb_why}. Nothing was changed."
+		rm -f -- "${vsb_work}/accounts"
+		for n in "${dbs[@]}"; do
+			read -r i n _ <<<"${n}"
+			vstacklet::backup::definer_ok "${i}" "${n}" || vstacklet::backup::die "database ${n} is refused: ${vsb_why}. Nothing was changed."
+			defn[${n}]="${vsb_def}"
+		done
+		have="$(vstacklet::backup::sql 'SHOW DATABASES;')" || vstacklet::backup::die "cannot list the databases. Nothing was changed."
+		vstacklet::backup::scratch_sweep
+		vstacklet::backup::loaduser_sweep
+	fi
+	for d in "${dirs[@]}"; do
+		read -r i d count <<<"${d}"
+		vstacklet::backup::agelist "dir-${i}.tar.zst.age" "${vsb_work}/list-${i}" || vstacklet::backup::die "the archive of ${d} does not decrypt or list. Nothing was changed."
+		vstacklet::backup::tarok "${vsb_work}/list-${i}" "${d#/}" || vstacklet::backup::die "the archive of ${d} is refused: ${vsb_why}. Nothing was changed."
+		[[ ${vsb_count} == "${count}" ]] || vstacklet::backup::die "the archive of ${d} lists ${vsb_count} entries, the set took ${count}. Nothing was changed."
+		[[ -L ${d} ]] && vstacklet::backup::die "${d} is a symbolic link here; restore refuses to replace it. Nothing was changed."
+		[[ -e ${d} && ! -d ${d} ]] && vstacklet::backup::die "${d} is not a folder here; restore refuses to replace it. Nothing was changed."
+		if [[ -d ${d} ]]; then
+			mountpoint -q -- "${d}" && vstacklet::backup::die "${d} is a mount point; restore its files by hand from the archive (see the README's backups item). Nothing was changed."
+			m="$(vstacklet::backup::mounts_in "${d}")"
+			[[ -z ${m} ]] || vstacklet::backup::die "${d} holds another file system mounted at ${m//$'\n'/, }; unmount it before the restore, or restore by hand. Nothing was changed."
+		fi
+	done
+	if [[ -f ${vsb_root}/${vsb_set}/config.tar.zst.age ]]; then
+		vsb_why=""
+		if ! { vstacklet::backup::agelist config.tar.zst.age "${vsb_work}/list-config" && vstacklet::backup::tarok "${vsb_work}/list-config" "" config; }; then vstacklet::backup::die "the configuration archive of ${vsb_set} is refused: ${vsb_why:-it does not decrypt or list}. Nothing was changed."; fi
+	fi
+	if ((${#dbs[@]})); then
+		vstacklet::backup::agewp restore || vstacklet::backup::die "${vsb_why}. Nothing was changed."
+		while IFS= read -r x; do [[ -n ${x} ]] && vstacklet::backup::say "note: ${x}."; done <<<"${vsb_wpnote}"
+	fi
+	# @script-note: the set before the restore: the same databases and folders, where they exist now; in age mode to the keys the schedule saved, else with the gpg key as the gpg restore does; no rotation and no remote copy. The room for it is checked before the plan
+	vsb_take_dbs=() vsb_take_dirs=() vsb_take_pgdbs=()
+	for n in "${dbs[@]}"; do read -r _ n _ <<<"${n}"; grep -qxF -- "${n}" <<<"${have}" && vsb_take_dbs+=("${n}"); done
+	for d in "${dirs[@]}"; do read -r _ d _ <<<"${d}"; [[ -d ${d} ]] && vsb_take_dirs+=("${d}"); done
+	vstacklet::backup::conf_read
+	vsb_recips=() vsb_bundle="" vsb_remote="" vsb_pg=""
+	for x in "${vsb_saved[@]}"; do [[ ${x} == "--backup-recipient "* ]] && vsb_recips+=("${x#--backup-recipient }"); done
+	if ((${#vsb_take_dbs[@]} + ${#vsb_take_dirs[@]})); then
+		vstacklet::backup::room
+		if ((${#vsb_recips[@]})) && ! command -v openssl >/dev/null 2>&1; then vstacklet::backup::die "openssl is not installed; the set taken before the restore is signed with it (apt-get install openssl). Nothing was changed."; fi
+	fi
+	vstacklet::backup::say "${vsb_set} ($(sed -n 's/^host=//p' "${vsb_man}"), $(sed -n 's/^engine=//p' "${vsb_man}")) will be restored. It will:"
+	vstacklet::backup::say " - first take a set of these databases and folders as they are now, and load every dump into a scratch database to check it"
+	if ((${#dbs[@]})); then
+		x=""
+		while read -r a pw; do
+			[[ -n ${a} && -z $(vstacklet::backup::sql "SELECT 1 FROM mysql.user WHERE User = '${a}' AND Host = '${pw}';") ]] && x+="${x:+, }${a}@${pw}"
+		done <<<"${vsb_made}"
+		vstacklet::backup::say " - create the database accounts in the set that are missing here (${x:-none}); existing accounts keep their passwords, and the set's grants on its databases are added to them"
+		# @script-note: every account the set grants, existing ones included, with the databases its grants cover; one with no password, or one that signs in from anywhere but this server, on a line of its own
+		while read -r a pw; do
+			[[ -n ${a} ]] || continue
+			x="$(awk -v u="${a}" -v h="${pw}" '$1 == u && $2 == h {print $3}' <<<"${vsb_acct}" | sort -u | tr '\n' ' ')"
+			vstacklet::backup::say " - grant ${a}@${pw} ($([[ -n $(vstacklet::backup::sql "SELECT 1 FROM mysql.user WHERE User = '${a}' AND Host = '${pw}';") ]] && echo "already here" || echo "created")) rights on: ${x% }"
+			grep -qxF -- "${a} ${pw}" <<<"${vsb_nopw}" && vstacklet::backup::say " - note: ${a}@${pw} has no password in the set: anyone who reaches the database server as ${pw} signs in as it"
+			[[ ${pw} == localhost || ${pw} == 127.0.0.1 || ${pw} == ::1 ]] || vstacklet::backup::say " - note: ${a}@${pw} signs in from ${pw}, not only from this server"
+		done <<<"${vsb_made}"
+	fi
+	for n in "${dbs[@]}"; do
+		read -r _ n _ <<<"${n}"
+		x="${defn[${n}]}"
+		if grep -qxF -- "${n}" <<<"${have}"; then vstacklet::backup::say " - replace the database ${n} (its current tables are dropped)${x:+, loaded as its own account ${x/ /@}}"; else vstacklet::backup::say " - create the database ${n}${x:+, loaded as its own account ${x/ /@}}"; fi
+	done
+	for d in "${dirs[@]}"; do
+		read -r _ d _ <<<"${d}"
+		if [[ -e ${d} ]]; then vstacklet::backup::say " - replace the folder ${d} ($(du -sh -- "${d}" 2>/dev/null | cut -f1)) with the one in the set"; else vstacklet::backup::say " - create the folder ${d}"; fi
+	done
+	[[ -f ${vsb_root}/${vsb_set}/config.tar.zst.age ]] && vstacklet::backup::say " - unpack the set's configuration to /root/vstacklet/restore-${vsb_set} for you to compare (nothing in /etc is changed)"
+	vstacklet::backup::say "Type yes to restore as listed above (run this inside screen or tmux if your connection may drop):"
+	printf '> '
+	read -r confirm || confirm=""
+	[[ ${confirm} == yes ]] || vstacklet::backup::die "restore cancelled; nothing was changed."
+	trap '' SIGHUP
+	local keep_set="${vsb_set}" keep_work="${vsb_work}" keep_man pre=""
+	keep_man="${vsb_man}"
+	if ((${#vsb_take_dbs[@]} + ${#vsb_take_dirs[@]})); then
+		if ((${#vsb_recips[@]})); then
+			vsb_kind=prerestore
+			vstacklet::backup::agemode
+		else
+			vsb_kind=""
+			vstacklet::backup::key make
+		fi
+		vstacklet::backup::take "before restoring ${keep_set}"
+		pre="${vsb_stamp}"
+		vstacklet::backup::say "the state before the restore is set ${pre}."
+	fi
+	vsb_set="${keep_set}" vsb_work="${keep_work}" vsb_man="${keep_man}"
+	# @script-note: every dump is loaded into a scratch database before the first database is dropped, so a dump this server cannot load stops the restore with nothing changed
+	for n in "${dbs[@]}"; do
+		read -r i n t cs co <<<"${n}"
+		vstacklet::backup::agetrial "${i}" "${t}" "${cs}" "${co}" || vstacklet::backup::die "database ${n}: ${vsb_why}; nothing was restored."
+		vstacklet::backup::say "database ${n} loads into a scratch database."
+	done
+	vsb_pre="${pre}"
+	trap 'vstacklet::backup::die "stopped by a signal."' SIGINT SIGTERM
+	if ((${#dbs[@]})); then
+		before="$(vstacklet::backup::sql "SELECT COUNT(*) FROM mysql.user;")"
+		# @script-note: the accounts loaded are the checked copy, every statement rebuilt from its parsed parts (CREATE USER IF NOT EXISTS, and grants on the set's own databases, by escaped name, to the accounts it creates); still in sandbox mode; an error here may quote a password hash, so only its number is shown
+		"${vsb_client}" --sandbox --local-infile=0 --protocol=socket --batch <"${vsb_work}/accounts.sql" >/dev/null 2>"${vsb_work}/load.err" || vstacklet::backup::die "the database accounts did not load ($(grep -oE '^ERROR [0-9]+' "${vsb_work}/load.err" | head -n 1)); nothing else was restored."
+		after="$(vstacklet::backup::sql "SELECT COUNT(*) FROM mysql.user;")"
+		vstacklet::backup::say "database accounts: $((after - before)) created; existing accounts kept their passwords."
+		grep '^skipped ' "${vsb_man}" | while IFS= read -r m; do m="${m#skipped }" && vstacklet::backup::say "note: account ${m%%: *} was not in the set: ${m#*: }."; done
+	fi
+	# @script-note: every definer's sign-in through the socket is tried before the first database is replaced, its own sign-in put back at once, so a definer that cannot sign in stops the restore with no database changed
+	for n in "${dbs[@]}"; do
+		read -r i n _ <<<"${n}"
+		a="${defn[${n}]}"
+		[[ -n ${a} ]] || continue
+		vsb_auser="${a/ /@}"
+		x="SHOW CREATE USER '${a% *}'@'${a#* }';"
+		[[ ${vsb_engine} == mysql ]] && x="SET print_identified_with_as_hex = ON; ${x}"
+		vsb_asaved="$(vstacklet::backup::sql "${x}")" || vsb_asaved=""
+		[[ ${vsb_asaved} == "CREATE USER "* ]] || { vsb_asaved=""; vstacklet::backup::die "cannot read the account ${vsb_auser}, the definer of ${n}; no database was replaced."; }
+		pw="$(vstacklet::backup::loadpw)"
+		vstacklet::backup::sql "ALTER USER '${a% *}'@'${a#* }' IDENTIFIED BY '${pw}';" >/dev/null || vstacklet::backup::die "cannot prepare the account ${vsb_auser}, the definer of ${n}; no database was replaced."
+		printf 'SELECT 1;\n' | vstacklet::backup::asload "" "${a% *}" "${a#* }" "${pw}" || vstacklet::backup::die "the account ${vsb_auser}, the definer of ${n}, cannot sign in through the socket; no database was replaced."
+		vstacklet::backup::loadclean
+	done
+	for n in "${dbs[@]}"; do
+		read -r i n t cs co <<<"${n}"
+		vstacklet::backup::say "database ${n} ..."
+		pw="$(vstacklet::backup::loadpw)"
+		a="${defn[${n}]}"
+		if [[ -n ${a} ]]; then
+			# @script-note: the dump's definer is the database's own account, so it is loaded as that account: its own sign-in (as SHOW CREATE USER gives it) and its grants on this database are kept first, it is given all privileges on its database and a password made for the load, and its sign-in is tried before the database is dropped; after the load (or on any stop) its grants on the database are put back as they were and its own sign-in too
+			vsb_auser="${a/ /@}"
+			x="SHOW CREATE USER '${a% *}'@'${a#* }';"
+			[[ ${vsb_engine} == mysql ]] && x="SET print_identified_with_as_hex = ON; ${x}"
+			vsb_asaved="$(vstacklet::backup::sql "${x}")" || vsb_asaved=""
+			[[ ${vsb_asaved} == "CREATE USER "* ]] || { vsb_asaved=""; vstacklet::backup::die "cannot read the account ${vsb_auser}, the definer of ${n}; nothing of ${n} was changed."; }
+			x="$(vstacklet::backup::grantdb "${n}")"
+			vsb_agrants="$(vstacklet::backup::sql "SHOW GRANTS FOR '${a% *}'@'${a#* }';" | awk -v e=" ON \`${x}\`.* TO " -v r=" ON \`${n}\`.* TO " 'index($0, e) || index($0, r)')"
+			vsb_adb="${n}"
+			vstacklet::backup::sql "GRANT ALL PRIVILEGES ON \`${x}\`.* TO '${a% *}'@'${a#* }'; ALTER USER '${a% *}'@'${a#* }' IDENTIFIED BY '${pw}';" >/dev/null || vstacklet::backup::die "cannot prepare the account ${vsb_auser} to load ${n}; nothing of ${n} was changed."
+			printf 'SELECT 1;\n' | vstacklet::backup::asload "" "${a% *}" "${a#* }" "${pw}" || vstacklet::backup::die "the account ${vsb_auser}, the definer of ${n}, cannot sign in through the socket (its host is not localhost, or it is locked); nothing of ${n} was changed."
+			vstacklet::backup::sql "DROP DATABASE IF EXISTS \`${n}\`; CREATE DATABASE \`${n}\` CHARACTER SET ${cs} COLLATE ${co};" >/dev/null || vstacklet::backup::die "cannot recreate the database ${n}."
+			vstacklet::backup::agecat "db-${i}.sql.zst.age" | vstacklet::backup::asload "${n}" "${a% *}" "${a#* }" "${pw}" || vstacklet::backup::die "the database ${n} did not load: $(vstacklet::backup::loaderr)."
+			vstacklet::backup::loadclean
+		else
+			vsb_loaduser="vsbload_$(head -c 6 /dev/urandom | od -An -tx1 | tr -d ' \n')"
+			vstacklet::backup::sql "CREATE USER \`${vsb_loaduser}\`@\`localhost\` IDENTIFIED BY '${pw}'; GRANT ALL PRIVILEGES ON \`$(vstacklet::backup::grantdb "${n}")\`.* TO \`${vsb_loaduser}\`@\`localhost\`;" >/dev/null || vstacklet::backup::die "cannot make the load account for ${n}; nothing of ${n} was changed."
+			vstacklet::backup::sql "DROP DATABASE IF EXISTS \`${n}\`; CREATE DATABASE \`${n}\` CHARACTER SET ${cs} COLLATE ${co};" >/dev/null || vstacklet::backup::die "cannot recreate the database ${n}."
+			vstacklet::backup::agecat "db-${i}.sql.zst.age" | vstacklet::backup::asload "${n}" "${vsb_loaduser}" localhost "${pw}" || vstacklet::backup::die "the database ${n} did not load: $(vstacklet::backup::loaderr)."
+			vstacklet::backup::loadclean
+		fi
+	done
+	for d in "${dirs[@]}"; do
+		read -r i d _ <<<"${d}"
+		vstacklet::backup::say "folder ${d} ..."
+		parent="${d%/*}"
+		[[ -n ${parent} ]] || parent=/
+		mkdir -p "${parent}" || vstacklet::backup::die "cannot make ${parent}."
+		vsb_new="$(mktemp -d "${parent%/}/.vstacklet-restore-XXXXXX")" || vstacklet::backup::die "cannot make a folder beside ${d}."
+		# @script-note: the listing was checked above; owners come back as in the set (numeric), modes without setuid, setgid or sticky bits and without write for others (umask 002)
+		vstacklet::backup::agecat "dir-${i}.tar.zst.age" | (umask 002 && tar -C "${vsb_new}" --numeric-owner --same-owner --no-same-permissions -xf -) 2>"${vsb_work}/tar.err" || vstacklet::backup::die "the archive of ${d} did not unpack: $(head -n 2 "${vsb_work}/tar.err" | tr '\n' ' ' | cut -c1-200); ${d} was left as it was."
+		[[ -d ${vsb_new}${d} && ! -L ${vsb_new}${d} ]] || vstacklet::backup::die "the archive of ${d} does not hold it as a folder; ${d} was left as it was."
+		if [[ -e ${d} ]]; then
+			old="$(mktemp -u "${parent%/}/.vstacklet-old-XXXXXX")"
+			mv -T -- "${d}" "${old}" || vstacklet::backup::die "cannot move ${d} aside; it was left as it was."
+			mv -T -- "${vsb_new}${d}" "${d}" || { mv -T -- "${old}" "${d}"; vstacklet::backup::die "cannot put ${d} in place; the current one was put back."; }
+			rm -rf --one-file-system -- "${old}"
+		else
+			mv -T -- "${vsb_new}${d}" "${d}" || vstacklet::backup::die "cannot put ${d} in place."
+		fi
+		rm -rf --one-file-system -- "${vsb_new}"
+		vsb_new=""
+	done
+	if [[ -f ${vsb_root}/${vsb_set}/config.tar.zst.age ]]; then
+		cfgdir="/root/vstacklet/restore-${vsb_set}"
+		if ! { install -d -m 700 /root/vstacklet && rm -rf --one-file-system -- "${cfgdir}" && mkdir -m 700 "${cfgdir}" && vstacklet::backup::agecat config.tar.zst.age | (umask 077 && tar -C "${cfgdir}" --no-same-owner --no-same-permissions -xf -); }; then vstacklet::backup::die "the configuration did not unpack to ${cfgdir}; the databases and folders are restored."; fi
+		vstacklet::backup::say "the set's configuration is in ${cfgdir} (compare it with /etc; nothing there was changed)."
+		for x in nginx php; do
+			[[ -d ${cfgdir}/etc/${x} && -d /etc/${x} ]] || continue
+			diffs="$(diff -rq --no-dereference "${cfgdir}/etc/${x}" "/etc/${x}" 2>/dev/null | sed -e "s#^Files ${cfgdir}/etc/${x}/\([^ ]*\) and .*#\1#" -e "s#^Symbolic links ${cfgdir}/etc/${x}/\([^ ]*\) and .*#\1#" -e "s#^Only in ${cfgdir}/etc/${x}\(/[^:]*\)\{0,1\}: #only in the set: \1/#" -e "s#^Only in /etc/${x}\(/[^:]*\)\{0,1\}: #only here: \1/#" | head -n 20)"
+			[[ -n ${diffs} ]] && vstacklet::backup::say "these ${x} files differ from the set's (compare them with ${cfgdir}/etc/${x}, nothing was copied): ${diffs//$'\n'/; }."
+		done
+	fi
+	vsb_pre=""
+	vstacklet::backup::cleanup
+	vstacklet::backup::idproven
+	vstacklet::backup::say "${vsb_set} restored: ${#dbs[@]} databases and ${#dirs[@]} folders.${pre:+ The state before the restore is set ${pre}.}"
+}
+
 ##################################################################################
 # @name: vstacklet::backup::restore
 # @description: `vstacklet --restore <time>` puts a backup back. It runs only on that flag, after checking the backup (SHA256SUMS, the key, every file decrypted whole) and what is installed (the same database server, not older than the one the backup was taken on; for PostgreSQL databases, PostgreSQL of the same or a newer major, and every role each database needs on the server or in the backup, its roles, settings and grants tried on a scratch database first; no folder that is, or holds, a mount point), and stops with nothing changed when they do not match. It shows its plan and goes ahead only on the word yes. Before any change it takes a backup of the same databases and folders as they are now, and loads every dump into a scratch database; then it replaces each database (dropped and loaded, with its own character set and collation), creates the accounts that are missing (existing accounts keep their passwords; the backup's grants on these databases are added to them), creates the PostgreSQL roles that are missing (existing roles keep their passwords) and replaces each PostgreSQL database (dropped, created with its owner, encoding and locales, and loaded with its owners and grants in one transaction), and replaces each folder (unpacked beside it, then swapped in). The configuration is unpacked to /root/vstacklet/restore-<time> for comparing and is never applied; the Nginx files that differ from it are listed. A stop after the first change names the backup of the state before.
@@ -1929,6 +2783,10 @@ vstacklet::backup::restore() {
 	local -a dbs=() dirs=() pgdbs=()
 	set -o pipefail
 	vstacklet::backup::folders
+	if [[ -n ${vsb_ident} ]]; then
+		vstacklet::backup::agerestore
+		return
+	fi
 	vstacklet::backup::load
 	# @script-note: gpg finds a changed file only at its end, after it has streamed what it read, so every file is decrypted whole once before anything is changed
 	vstacklet::backup::say "checking that every file of ${vsb_set} decrypts ..."
@@ -2032,7 +2890,7 @@ vstacklet::backup::restore() {
 		read -r i n t cs co <<<"${n}"
 		vstacklet::backup::say "database ${n} ..."
 		vstacklet::backup::sql "DROP DATABASE IF EXISTS \`${n}\`; CREATE DATABASE \`${n}\` CHARACTER SET ${cs} COLLATE ${co};" >/dev/null || vstacklet::backup::die "cannot recreate the database ${n}."
-		vstacklet::backup::cat "db-${i}.sql.gz.gpg" | "${vsb_client}" --protocol=socket "${n}" >/dev/null 2>"${vsb_work}/load.err" || vstacklet::backup::die "the database ${n} did not load: $(head -n 2 "${vsb_work}/load.err" | sed "s/ near '.*//" | tr '\n' ' ' | cut -c1-200)."
+		vstacklet::backup::cat "db-${i}.sql.gz.gpg" | "${vsb_client}" --protocol=socket "${n}" >/dev/null 2>"${vsb_work}/load.err" || vstacklet::backup::die "the database ${n} did not load: $(vstacklet::backup::loaderr)."
 	done
 	if ((${#dbs[@]})); then
 		before="$(vstacklet::backup::sql "SELECT COUNT(*) FROM mysql.user;")"
@@ -2066,7 +2924,7 @@ vstacklet::backup::restore() {
 		mkdir -p "${parent}" || vstacklet::backup::die "cannot make ${parent}."
 		vsb_new="$(mktemp -d "${parent%/}/.vstacklet-restore-XXXXXX")" || vstacklet::backup::die "cannot make a folder beside ${d}."
 		vstacklet::backup::cat "dir-${i}.tar.gz.gpg" | tar -C "${vsb_new}" -xpf - 2>"${vsb_work}/tar.err" || vstacklet::backup::die "the archive of ${d} did not unpack: $(head -n 2 "${vsb_work}/tar.err" | tr '\n' ' ' | cut -c1-200); ${d} was left as it was."
-		[[ -d ${vsb_new}${d} ]] || vstacklet::backup::die "the archive of ${d} does not hold it; ${d} was left as it was."
+		[[ -d ${vsb_new}${d} && ! -L ${vsb_new}${d} ]] || vstacklet::backup::die "the archive of ${d} does not hold it as a folder; ${d} was left as it was."
 		if [[ -e ${d} ]]; then
 			old="$(mktemp -u "${parent%/}/.vstacklet-old-XXXXXX")"
 			mv -T -- "${d}" "${old}" || vstacklet::backup::die "cannot move ${d} aside; it was left as it was."

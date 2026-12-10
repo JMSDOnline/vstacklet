@@ -27,13 +27,15 @@ set -u
 export LC_ALL=C PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
 conf=/etc/vstacklet/backup.conf lib=/usr/local/lib/vsbackup/backup.sh
 # @script-note: the library's SHA-256, the backup module of the same vStacklet commit; written with the module (developer_resources/pin-modules.sh checks it)
-VSBACKUP_LIB_SHA256=599c25582b39d7032f5ea329bc44211a0b053fe6743927f41ca703156b844930
+VSBACKUP_LIB_SHA256=c138612981718bd7e8216631da461dd509a9ccf1c40ce8994d9c5db611df33bc
 
 usage() {
 	printf '%s\n' "usage: vsbackup <command>" \
 		"  run [--final]                        take a backup now with the schedule's options (--final: the final set, kept until you remove it)" \
 		"  check [set]                          check a backup (the newest by default); an age-mode set is checked without its identity" \
+		"  check <set> --identity FILE|/dev/fd/N (--expect-sha256 HASH | --trust-key KEY | --untrusted)   decrypt an age-mode set and check it under the restore's rules" \
 		"  restore <set>                        put a backup back, after a plan and a typed yes" \
+		"  restore <set> --identity FILE|/dev/fd/N (--expect-sha256 HASH | --trust-key KEY | --untrusted)   put an age-mode set back (HASH: the SHA-256 of its SHA256SUMS; KEY: the signing key vsbackup status printed)" \
 		"  schedule <HH:MM|off> [--tz ZONE] [--backup- options]   back up every day at that time (in ZONE), or remove the schedule" \
 		"  status [--json]                      the last run, each stage and remote, the next run and the signing key" \
 		"  door                                 answer the site's run-now request (vsbackup-request.service runs it)" \
@@ -104,13 +106,35 @@ run)
 	[[ ${kind} == final ]] && die "--final is a kind of age-mode set; set age mode with vsbackup schedule ... --backup-recipient <key>."
 	vsb --backup "${opts[@]}"
 	;;
-check)
-	(($# <= 1)) || die "check takes at most one set name."
-	vsb --backup-check "$@"
-	;;
-restore)
-	(($# == 1)) || die "restore takes one set name."
-	vsb --restore "$1"
+check | restore)
+	# the set's name, then the identity and its trust anchor, as the backup module's own options
+	a=()
+	set_name=""
+	while (($#)); do
+		case "$1" in
+		--identity | --expect-sha256 | --trust-key)
+			(($# > 1)) || die "${cmd} $1 takes a value."
+			a+=("--backup-${1#--}" "$2")
+			shift 2
+			;;
+		--untrusted)
+			a+=(--backup-untrusted)
+			shift
+			;;
+		-*) die "${cmd} takes a set name, --identity, --expect-sha256, --trust-key and --untrusted." ;;
+		*)
+			[[ -z ${set_name} ]] || die "${cmd} takes one set name."
+			set_name="$1"
+			shift
+			;;
+		esac
+	done
+	if [[ ${cmd} == restore ]]; then
+		[[ -n ${set_name} ]] || die "restore takes one set name."
+		vsb --restore "${set_name}" "${a[@]}"
+	fi
+	if [[ -n ${set_name} ]]; then vsb --backup-check "${set_name}" "${a[@]}"; fi
+	vsb --backup-check "${a[@]}"
 	;;
 schedule)
 	(($#)) || die "schedule takes a time of day (HH:MM) or off."
