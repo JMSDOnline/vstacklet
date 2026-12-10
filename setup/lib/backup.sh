@@ -2115,7 +2115,8 @@ vstacklet::backup::tarok() {
 	re='^([^ ])[-rwxsStT]{9} [0-9]+/[0-9]+ +[0-9,]+ [0-9]{4}-[0-9]{2}-[0-9]{2} [0-9]{2}:[0-9]{2}(:[0-9]{2})? "((\\.|[^"\\])*)"( -> "((\\.|[^"\\])*)"| link to "((\\.|[^"\\])*)")?$'
 	while IFS= read -r line || [[ -n ${line} ]]; do
 		[[ ${line} =~ ${re} ]] || { vsb_why="its listing has a line this vsbackup does not read (${line:0:100})"; return 1; }
-		t="${BASH_REMATCH[1]}" n="${BASH_REMATCH[3]}" lt="${BASH_REMATCH[7]}" ht="${BASH_REMATCH[9]}"
+		# @script-note: the groups: 1 the kind, 3 the name, 5 the link part, 6 a symbolic link's target, 8 a hard link's target (4, 7 and 9 are the last character each repeat matched)
+		t="${BASH_REMATCH[1]}" n="${BASH_REMATCH[3]}" lt="${BASH_REMATCH[6]}" ht="${BASH_REMATCH[8]}"
 		[[ ${t} == d ]] && n="${n%/}"
 		[[ ${t} == - && ${BASH_REMATCH[5]} == " link to "* ]] && t=h
 		case "${t}" in
