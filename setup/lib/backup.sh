@@ -2502,6 +2502,14 @@ vstacklet::backup::agerestore() {
 		if ! { vstacklet::backup::agelist config.tar.zst.age "${vsb_work}/list-config" && vstacklet::backup::tarok "${vsb_work}/list-config" "" config; }; then vstacklet::backup::die "the configuration archive of ${vsb_set} is refused: ${vsb_why:-it does not decrypt or list}. Nothing was changed."; fi
 	fi
 	if ((${#dbs[@]})); then vstacklet::backup::agewp restore || vstacklet::backup::die "${vsb_why}. Nothing was changed."; fi
+	# @script-note: the set before the restore: the same databases and folders, where they exist now; in age mode to the keys the schedule saved, else with the gpg key as the gpg restore does; no rotation and no remote copy. The room for it is checked before the plan
+	vsb_take_dbs=() vsb_take_dirs=() vsb_take_pgdbs=()
+	for n in "${dbs[@]}"; do read -r _ n _ <<<"${n}"; grep -qxF -- "${n}" <<<"${have}" && vsb_take_dbs+=("${n}"); done
+	for d in "${dirs[@]}"; do read -r _ d _ <<<"${d}"; [[ -d ${d} ]] && vsb_take_dirs+=("${d}"); done
+	vstacklet::backup::conf_read
+	vsb_recips=() vsb_bundle="" vsb_remote="" vsb_pg=""
+	for x in "${vsb_saved[@]}"; do [[ ${x} == "--backup-recipient "* ]] && vsb_recips+=("${x#--backup-recipient }"); done
+	if ((${#vsb_take_dbs[@]} + ${#vsb_take_dirs[@]})); then vstacklet::backup::room; fi
 	vstacklet::backup::say "${vsb_set} ($(sed -n 's/^host=//p' "${vsb_man}"), $(sed -n 's/^engine=//p' "${vsb_man}")) will be restored. It will:"
 	vstacklet::backup::say " - first take a set of these databases and folders as they are now, and load every dump into a scratch database to check it"
 	((${#dbs[@]})) && vstacklet::backup::say " - create the database accounts in the set that are missing here; existing accounts keep their passwords, and the set's grants on its databases are added to them"
@@ -2520,17 +2528,9 @@ vstacklet::backup::agerestore() {
 	read -r confirm || confirm=""
 	[[ ${confirm} == yes ]] || vstacklet::backup::die "restore cancelled; nothing was changed."
 	trap '' SIGHUP
-	# @script-note: the set before the restore: the same databases and folders, where they exist now; in age mode to the keys the schedule saved, else with the gpg key as the gpg restore does; no rotation and no remote copy
-	vsb_take_dbs=() vsb_take_dirs=() vsb_take_pgdbs=()
-	for n in "${dbs[@]}"; do read -r _ n _ <<<"${n}"; grep -qxF -- "${n}" <<<"${have}" && vsb_take_dbs+=("${n}"); done
-	for d in "${dirs[@]}"; do read -r _ d _ <<<"${d}"; [[ -d ${d} ]] && vsb_take_dirs+=("${d}"); done
 	local keep_set="${vsb_set}" keep_work="${vsb_work}" keep_man pre=""
 	keep_man="${vsb_man}"
 	if ((${#vsb_take_dbs[@]} + ${#vsb_take_dirs[@]})); then
-		vsb_remote="" vsb_pg=""
-		vstacklet::backup::conf_read
-		vsb_recips=()
-		for x in "${vsb_saved[@]}"; do [[ ${x} == "--backup-recipient "* ]] && vsb_recips+=("${x#--backup-recipient }"); done
 		if ((${#vsb_recips[@]})); then
 			vsb_kind=prerestore
 			vstacklet::backup::agemode
