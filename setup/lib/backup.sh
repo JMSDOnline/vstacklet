@@ -2437,6 +2437,12 @@ vstacklet::backup::agewp() {
 			[[ ${1-} == restore ]] || continue
 			cur="/${n}"
 			if [[ -e ${cur} || -L ${cur} ]]; then
+				# @script-note: the site's wp-config.php here is read by the set's rule: a plain file, or a link to a plain file beside it (a name with no / and no ..), read through that file
+				if [[ -L ${cur} ]]; then
+					g="$(readlink -- "${cur}")"
+					[[ ${g} =~ ^[^/]{1,200}$ && ${g} != . && ${g} != .. ]] || { vsb_why="${cur} here is a link to something other than a file beside it"; return 1; }
+					cur="${cur%/*}/${g}"
+				fi
 				[[ -f ${cur} && ! -L ${cur} ]] || { vsb_why="${cur} is here and is not a plain file"; return 1; }
 				owner="$(stat -c %U -- "${cur}")"
 				vals="$(runuser -u "${owner}" -- cat -- "${cur}" 2>/dev/null | vstacklet::backup::wpvals)"
