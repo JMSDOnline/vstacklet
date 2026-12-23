@@ -204,7 +204,7 @@ vstacklet::help::display() {
 	vstacklet::shell::misc::nl
 	vstacklet::shell::text::white " --backup"
 	vstacklet::shell::text::white "    On a finished install: backs up every database (MariaDB or MySQL, and PostgreSQL), /var/www and vStacklet's configuration now, encrypted, to /backup/vstacklet."
-	vstacklet::shell::text::white "    Choose instead with --backup-db NAME and --backup-dir FOLDER (repeat them; none for neither); --backup-keep N keeps the newest N and removes older ones; --backup-remote REMOTE:PATH also copies it to this server's folder (named by its hostname) at an rclone remote."
+	vstacklet::shell::text::white "    Choose instead with --backup-db NAME and --backup-dir FOLDER (repeat them; none for neither); --backup-keep N keeps the newest N and removes older ones (--backup-keep-remote M keeps M at the remotes instead); --backup-remote REMOTE:PATH also copies it to this server's folder (named by its hostname) at an rclone remote."
 	vstacklet::shell::text::white "    The key is /root/vstacklet/backup.key (made the first time): keep a copy away from the server."
 	vstacklet::shell::misc::nl
 	vstacklet::shell::text::white " --backup-check [TIME]"

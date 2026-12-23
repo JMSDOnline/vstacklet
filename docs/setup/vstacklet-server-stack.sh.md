@@ -83,6 +83,7 @@ Options offered in vStacklet 4.2:
 | | --backup-schedule | back up every day at a time (HH:MM), or off |
 | | --backup-db, --backup-dir | choose the databases and folders to back up (none for neither) |
 | | --backup-keep | keep the newest backups (1 to 365) and remove older ones |
+| | --backup-keep-remote | keep another count of the newest backups at the remotes (1 to 365), for a server whose disk holds fewer |
 | | --backup-remote | also copy each backup to an rclone remote (S3, Backblaze B2, Dropbox, Google Drive and others) |
 
 ---

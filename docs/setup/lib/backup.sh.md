@@ -28,6 +28,7 @@ notes:
 -  `--backup-db <name|none>` - back up this database (repeat for more; a name on both MariaDB or MySQL and PostgreSQL takes both); `none` for no database; by default every database
 -  `--backup-dir <folder|none>` - back up this folder (repeat for more); `none` for no folder; by default /var/www
 -  `--backup-keep <1-365>` - keep the newest backups, here and at the remote, and remove older ones (the schedule keeps 7 unless told otherwise)
+-  `--backup-keep-remote <1-365>` - keep this many of the newest backups at each remote instead, so a server with a small disk keeps fewer here than away from it (`--backup-keep` still counts the ones here)
 -  `--backup-remote <remote:path>` - also copy each backup to this rclone remote
 
 #### examples:
@@ -35,6 +36,7 @@ notes:
 ```
  vstacklet --backup
  vstacklet --backup-schedule 02:30 --backup-keep 14 --backup-remote offsite:vstacklet
+ vstacklet --backup-schedule 02:30 --backup-keep 3 --backup-keep-remote 14 --backup-remote offsite:vstacklet
  vstacklet --backup-check
  vstacklet --restore 20261201T023000Z
 ```

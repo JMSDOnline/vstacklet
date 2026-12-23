@@ -255,6 +255,7 @@ What each installer option and each always-run step does in this build. Every ro
 - one folder per run in /backup/vstacklet (700, files 600), built in a mktemp -d folder and renamed into place, with SHA256SUMS
 - a folder holding another mounted file system is refused
 - `--backup-keep` removes older backups here and at the remote, never the one just taken
+- `--backup-keep-remote` (added later) gives the remotes a count of their own, so a small disk keeps fewer sets here than away from it
 - `--backup-remote` copies with rclone (no password prompt) to this server's own folder (remote:path/<hostname>) at a remote from `rclone config` (its config root-only) and compares the copy
 - one command at a time through a lock in /run/vstacklet (700)
 - The 3.x bin/backup/vs-backup stays frozen for 3.x servers and is never installed
