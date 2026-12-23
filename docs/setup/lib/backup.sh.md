@@ -28,6 +28,7 @@ notes:
 -  `--backup-db <name|none>` - back up this database (repeat for more; a name on both MariaDB or MySQL and PostgreSQL takes both); `none` for no database; by default every database
 -  `--backup-dir <folder|none>` - back up this folder (repeat for more); `none` for no folder; by default /var/www
 -  `--backup-keep <1-365>` - keep the newest backups, here and at the remote, and remove older ones (the schedule keeps 7 unless told otherwise)
+-  `--backup-keep-remote <1-365>` - keep this many of the newest backups at each remote instead, so a server with a small disk keeps fewer here than away from it (`--backup-keep` still counts the ones here)
 -  `--backup-remote <remote:path>` - also copy each backup to this rclone remote
 
 #### examples:
@@ -35,6 +36,7 @@ notes:
 ```
  vstacklet --backup
  vstacklet --backup-schedule 02:30 --backup-keep 14 --backup-remote offsite:vstacklet
+ vstacklet --backup-schedule 02:30 --backup-keep 3 --backup-keep-remote 14 --backup-remote offsite:vstacklet
  vstacklet --backup-check
  vstacklet --restore 20261201T023000Z
 ```
@@ -67,7 +69,7 @@ Takes one backup into a new folder /backup/vstacklet/<UTC time>: each database d
 
 ### vstacklet::backup::run()
 
-`vstacklet --backup`: the key (made the first time), the folders, one backup, the copy to the remote when one is given, then the old backups removed when `--backup-keep` is given (here and at the remote).
+`vstacklet --backup`: the key (made the first time), the folders, one backup, the copy to the remote when one is given, then the old backups removed when `--backup-keep` is given (here and at the remote; `--backup-keep-remote` gives the remotes a count of their own).
 
 ### vstacklet::backup::check()
 
@@ -79,6 +81,6 @@ Takes one backup into a new folder /backup/vstacklet/<UTC time>: each database d
 
 ### vstacklet::backup::schedule()
 
-`vstacklet --backup-schedule HH:MM` runs `vstacklet --backup` every day at that time through a systemd timer (Persistent, so a run missed while the server was off happens at the next boot), with the `--backup-` options given beside it and `--backup-keep 7` unless another count is given; its output is in the journal (journalctl -u vstacklet-backup). The options are checked as a run would check them before the timer is written. `vstacklet --backup-schedule off` removes it; vstacklet --rollback removes it too.
+`vstacklet --backup-schedule HH:MM` runs `vstacklet --backup` every day at that time through a systemd timer (Persistent, so a run missed while the server was off happens at the next boot), with the `--backup-` options given beside it and `--backup-keep 7` unless another count is given (`--backup-keep-remote` beside it keeps another count at the remotes); its output is in the journal (journalctl -u vstacklet-backup). The options are checked as a run would check them before the timer is written. `vstacklet --backup-schedule off` removes it; vstacklet --rollback removes it too.
 
 

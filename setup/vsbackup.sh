@@ -27,7 +27,7 @@ set -u
 export LC_ALL=C PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
 conf=/etc/vstacklet/backup.conf lib=/usr/local/lib/vsbackup/backup.sh
 # @script-note: the library's SHA-256, the backup module of the same vStacklet commit; written with the module (developer_resources/pin-modules.sh checks it)
-VSBACKUP_LIB_SHA256=c138612981718bd7e8216631da461dd509a9ccf1c40ce8994d9c5db611df33bc
+VSBACKUP_LIB_SHA256=4b44b2bc54519889566b6d3a3524fbb3c31bd1f4852abc69ed1a91949b7e6eec
 
 usage() {
 	printf '%s\n' "usage: vsbackup <command>" \
@@ -73,9 +73,9 @@ saved() {
 		case "${l}" in
 		"" | \#* | server_id=* | --backup-tz\ * | --backup-delay\ *) ;;
 		--backup-bundle) opts+=(--backup-bundle) ;;
-		--backup-recipient\ * | --backup-remote\ * | --backup-db\ * | --backup-dir\ * | --backup-keep\ *)
-			[[ ${l} =~ ^(--backup-[a-z]+)\ ([A-Za-z0-9_./:+-]{1,200})$ ]] || die "${conf} holds a line vsbackup does not take: ${l:0:60}"
-			opts+=("${BASH_REMATCH[1]}" "${BASH_REMATCH[2]}")
+		--backup-recipient\ * | --backup-remote\ * | --backup-db\ * | --backup-dir\ * | --backup-keep\ * | --backup-keep-remote\ *)
+			[[ ${l} =~ ^(--backup-[a-z]+(-remote)?)\ ([A-Za-z0-9_./:+-]{1,200})$ ]] || die "${conf} holds a line vsbackup does not take: ${l:0:60}"
+			opts+=("${BASH_REMATCH[1]}" "${BASH_REMATCH[3]}")
 			[[ ${BASH_REMATCH[1]} == --backup-recipient ]] && age=1
 			;;
 		*) die "${conf} holds a line vsbackup does not take: ${l:0:60}" ;;
