@@ -1061,7 +1061,11 @@ vstacklet::backup::remotes() {
 		vsb_rn+=("${n}") vsb_rc+=("${vsb_vconf}") vsb_rb+=("${n}:vsbackup/${vsb_sid}") vsb_rh+=("")
 		if [[ ${n} == dropbox ]]; then vsb_rk+=(dropbox); else vsb_rk+=(drive); fi
 	done
-	if [[ -n ${vsb_keep_remote} ]] && ((${#vsb_rn[@]} == 0)); then vstacklet::backup::die "--backup-keep-remote counts the backups at a remote, and none is set for this run (--backup-remote, or one of vsbackup's own). Nothing was changed."; fi
+	# @script-note: a remote count with no remote: setting the schedule is refused, so the mistake shows when it is made; a run says so and goes on, so a remote taken away later never costs the server its own backup
+	if [[ -n ${vsb_keep_remote} ]] && ((${#vsb_rn[@]} == 0)); then
+		[[ ${vsb_mode} == backup-schedule ]] && vstacklet::backup::die "--backup-keep-remote counts the backups at a remote, and none is set for this schedule (--backup-remote, or one of vsbackup's own). No schedule was set."
+		vstacklet::backup::say "note: --backup-keep-remote ${vsb_keep_remote} counts the backups at a remote, and none is set for this run; the backup is taken here and that count is left out."
+	fi
 	return 0
 }
 
